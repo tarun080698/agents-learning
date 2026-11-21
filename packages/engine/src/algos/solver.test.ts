@@ -1,0 +1,330 @@
+import { Activity, DayPlan } from "@trip/protocol";
+import type { DayItem } from "@trip/protocol";
+import { describe, expect, it } from "vitest";
+import { activities, centralRoute, DRAGON_BRIDGE_ID, flightViaIcn, hoiAnBase, LANTERN_BOAT_ID, riversideBoutique, solveArgs, START_DATE } from "./fixtures";
+import { defaultTravelMinutes } from "./geo";
+import { BEST_TIME_WINDOWS, FULL_DAY_ENERGY, MEALS, PACE_ENERGY, solveDays, solveDaysWith } from "./solver";
+import { toMin, weekdayOf } from "./time";
+
+type Solved = ReturnType<typeof solveDays>;
+const byId = new Map(activities.map((a) => [a.id, a]));
+const stops = (items: DayItem[]): DayItem[] => items.filter((i) => i.type === "activity" || i.type === "anchor");
+const allStops = (r: Solved): DayItem[] => r.days.flatMap((d) => stops(d.items));
+const dayOf = (r: Solved, activityId: string): number | null => r.days.find((d) => d.items.some((i) => i.activityId === activityId))?.index ?? null;
+const totalTravel = (r: Solved): number => r.days.reduce((s, d) => s + d.items.reduce((t, i) => t + (i.travelMinFromPrev ?? 0), 0), 0);
+
+/** Invariants every solver output must satisfy, whatever the input. */
+function expectFeasible(r: Solved, pool: Activity[] = activities): void {
+  const acts = new Map(pool.map((a) => [a.id, a]));
+  const seen = new Set<string>();
+  for (const day of r.days) {
+    expect(() => DayPlan.parse(day)).not.toThrow();
+    const ids = day.items.map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    let prevEnd = -1;
+    for (const it of day.items) {
+      const start = toMin(it.start);
+      const end = toMin(it.end);
+      expect(it.start).toMatch(/^\d{2}:\d{2}$/);
+      expect(it.end).toMatch(/^\d{2}:\d{2}$/);
+      expect(end, `${day.index}:${it.id} ends before it starts`).toBeGreaterThanOrEqual(start);
+      expect(start, `${day.index}:${it.id} overlaps the previous item`).toBeGreaterThanOrEqual(prevEnd);
+      if (it.travelMinFromPrev !== null && prevEnd >= 0) expect(start - prevEnd, `${day.index}:${it.id} leaves no time to get there`).toBeGreaterThanOrEqual(it.travelMinFromPrev);
+      prevEnd = end;
+
+      if (it.type === "meal") {
+        const meal = MEALS.find((m) => m.title === it.title);
+        expect(meal).toBeDefined();
+        if (meal) {
+          expect(start).toBeGreaterThanOrEqual(meal.windowStart);
+          expect(end).toBeLessThanOrEqual(meal.windowEnd);
+        }
+      }
+      if (it.type !== "activity" && it.type !== "anchor") continue;
+      const a = acts.get(it.activityId ?? "");
+      expect(a, `unknown activity ${it.activityId}`).toBeDefined();
+      if (!a) continue;
+      expect(seen.has(a.id), `${a.id} scheduled twice`).toBe(false);
+      seen.add(a.id);
+      expect(end - start).toBe(a.durationMin);
+      expect(end).toBeLessThanOrEqual(toMin("21:30"));
+      if (a.openDays) expect(a.openDays, `${a.id} is closed on weekday ${weekdayOf(day.date)}`).toContain(weekdayOf(day.date));
+      if (a.openHours) {
+        expect(start, `${a.id} starts before it opens`).toBeGreaterThanOrEqual(toMin(a.openHours.open));
+        expect(end, `${a.id} ends after it closes`).toBeLessThanOrEqual(toMin(a.openHours.close));
+      }
+      if (a.bestTime !== "any" && !(it.note ?? "").includes("Outside its usual")) {
+        const [ws, we] = BEST_TIME_WINDOWS[a.bestTime];
+        expect(start, `${a.id} starts before its ${a.bestTime} window`).toBeGreaterThanOrEqual(ws);
+        expect(start, `${a.id} starts after its ${a.bestTime} window`).toBeLessThan(we);
+      }
+      expect(it.lat).toBe(a.lat);
+      expect(it.lng).toBe(a.lng);
+      expect(it.cost).toBe(a.price ? a.price.amount : null);
+    }
+    expect(day.items.filter((i) => i.title === "Lunch").length).toBeLessThanOrEqual(1);
+    expect(day.items.filter((i) => i.title === "Dinner").length).toBeLessThanOrEqual(1);
+  }
+  // Every activity is either scheduled exactly once or reported unused.
+  expect([...seen, ...r.unusedActivityIds].sort()).toEqual(pool.map((a) => a.id).sort());
+}
+
+describe("solveDays: Vietnam central route", () => {
+  const r = solveDays(solveArgs());
+
+  it("builds one day per night plus the departure day, following the bases in order", () => {
+    expect(r.days.map((d) => d.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(r.days.map((d) => d.date)).toEqual(["2027-02-22", "2027-02-23", "2027-02-24", "2027-02-25", "2027-02-26"]);
+    expect(r.days.map((d) => d.baseId)).toEqual(["hoi-an", "hoi-an", "hoi-an", "da-nang", "da-nang"]);
+    for (const d of r.days) {
+      expect(d.title.length).toBeGreaterThan(0);
+      expect(d.summary.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("produces feasible days at every pace: no overlaps, opening days and hours honored, travel time respected", () => {
+    for (const pace of ["relaxed", "moderate", "packed"] as const) expectFeasible(solveDays(solveArgs({ pace })));
+  });
+
+  it("starts day 0 after landing + 60 min + the transfer to the stay", () => {
+    const [arrival, transfer, ...rest] = r.days[0]?.items ?? [];
+    expect(arrival).toMatchObject({ type: "arrival", title: "Arrive at DAD", start: "10:40", end: "11:40" });
+    expect(transfer).toMatchObject({ type: "transfer", start: "11:40", end: "12:25", lat: riversideBoutique.lat, lng: riversideBoutique.lng });
+    expect(transfer?.title).toContain(riversideBoutique.name);
+    for (const it of rest) expect(toMin(it.start)).toBeGreaterThanOrEqual(toMin("12:25"));
+  });
+
+  it("keeps the lantern-boat anchor on day 0 at sunset", () => {
+    const anchor = r.days[0]?.items.find((i) => i.activityId === LANTERN_BOAT_ID);
+    expect(anchor?.type).toBe("anchor");
+    expect(toMin(anchor?.start ?? "00:00")).toBeGreaterThanOrEqual(toMin("17:00"));
+    expect(toMin(anchor?.end ?? "23:59")).toBeLessThanOrEqual(toMin("18:30"));
+    expect(allStops(r).filter((i) => i.type === "anchor")).toHaveLength(1);
+  });
+
+  it("keeps day 0 light: half the energy budget, less than any full day carries", () => {
+    const energyOf = (items: DayItem[], type: DayItem["type"]): number => items.filter((i) => i.type === type).reduce((s, i) => s + (byId.get(i.activityId ?? "")?.energy ?? 0), 0);
+    for (const pace of ["relaxed", "moderate", "packed"] as const) {
+      const days = solveDays(solveArgs({ pace })).days;
+      expect(energyOf(days[0]?.items ?? [], "activity") + energyOf(days[0]?.items ?? [], "anchor")).toBeLessThanOrEqual(PACE_ENERGY[pace] * 0.5 + 1e-9);
+      for (const d of days) expect(energyOf(d.items, "activity")).toBeLessThanOrEqual((d.index === 0 ? 0.5 : 1) * PACE_ENERGY[pace] + 1e-9);
+    }
+    const fullDayEnergy = [1, 2].map((i) => energyOf(r.days[i]?.items ?? [], "activity"));
+    expect(energyOf(r.days[0]?.items ?? [], "activity") + energyOf(r.days[0]?.items ?? [], "anchor")).toBeLessThan(Math.min(...fullDayEnergy));
+  });
+
+  it("moves between bases on the base-change day and schedules only that base's activities", () => {
+    const day3 = r.days[3];
+    expect(day3?.items[0]).toMatchObject({ type: "transfer", title: "Transfer to Da Nang", start: "08:30" });
+    for (const d of r.days) for (const it of stops(d.items)) expect(byId.get(it.activityId ?? "")?.baseId).toBe(d.baseId);
+    expect(r.days.slice(0, 3).flatMap((d) => d.items).filter((i) => i.type === "transfer" && i.id !== "d0-transfer")).toHaveLength(0);
+  });
+
+  it("ends the last day 3 h before the flight with a departure item", () => {
+    const last = r.days[4];
+    const dep = last?.items[last.items.length - 1];
+    expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:30", end: "13:30" });
+    for (const it of last?.items.slice(0, -1) ?? []) expect(toMin(it.end)).toBeLessThanOrEqual(toMin("10:30"));
+    expect(last?.items.some((i) => i.type === "meal")).toBe(false); // no lunch fits before 10:30
+  });
+
+  it("does not place the Dragon Bridge fire show (Sat/Sun only) on Thursday or Friday", () => {
+    expect(weekdayOf("2027-02-25")).toBe(4);
+    expect(dayOf(r, DRAGON_BRIDGE_ID)).toBeNull();
+    expect(r.unusedActivityIds).toContain(DRAGON_BRIDGE_ID);
+  });
+
+  it("places the Dragon Bridge fire show when the Da Nang night falls on a Saturday", () => {
+    const shifted = solveDays(solveArgs({ startDate: "2027-02-24", flights: null }));
+    expectFeasible(shifted);
+    const day = shifted.days[dayOf(shifted, DRAGON_BRIDGE_ID) ?? -1];
+    expect(day?.baseId).toBe("da-nang");
+    expect(weekdayOf(day?.date ?? START_DATE)).toBe(6);
+    expect(day?.items.find((i) => i.activityId === DRAGON_BRIDGE_ID)).toMatchObject({ start: "21:00", end: "21:30" });
+  });
+
+  it("schedules My Son in the morning after it opens, with the drive accounted for", () => {
+    const item = allStops(r).find((i) => i.activityId === "my-son");
+    expect(item).toBeDefined();
+    expect(toMin(item?.start ?? "00:00")).toBeGreaterThanOrEqual(toMin("08:00"));
+    expect(item?.travelMinFromPrev).toBe(defaultTravelMinutes(riversideBoutique, byId.get("my-son") ?? riversideBoutique));
+  });
+
+  it("fits fewer stops at a relaxed pace than at a packed one", () => {
+    const relaxed = solveDays(solveArgs({ pace: "relaxed" }));
+    const moderate = solveDays(solveArgs({ pace: "moderate" }));
+    const packed = solveDays(solveArgs({ pace: "packed" }));
+    expect(allStops(relaxed).length).toBeLessThan(allStops(packed).length);
+    expect(allStops(relaxed).length).toBeLessThanOrEqual(allStops(moderate).length);
+    expect(relaxed.unusedActivityIds.length).toBeGreaterThan(packed.unusedActivityIds.length);
+  });
+
+  it("prefers high-priority activities when not everything fits", () => {
+    const relaxed = solveDays(solveArgs({ pace: "relaxed" }));
+    for (const id of ["my-son", "old-town-walk", "marble-mountains"]) expect(dayOf(relaxed, id), id).not.toBeNull();
+  });
+
+  it("is deterministic and independent of the order activities arrive in", () => {
+    expect(solveDays(solveArgs())).toEqual(r);
+    const reversed = solveDays(solveArgs({ activities: [...activities].reverse() }));
+    expect(reversed.days).toEqual(r.days);
+    expect([...reversed.unusedActivityIds].sort()).toEqual([...r.unusedActivityIds].sort());
+    expect(JSON.stringify(solveDays(solveArgs({ pace: "packed" })))).toBe(JSON.stringify(solveDays(solveArgs({ pace: "packed" }))));
+  });
+
+  it("does not mutate its input", () => {
+    const args = solveArgs();
+    const snapshot = JSON.stringify(args);
+    solveDays(args);
+    expect(JSON.stringify(args)).toBe(snapshot);
+  });
+});
+
+describe("solveDays: hints and edge cases", () => {
+  it("drops activities on request and reports them unused", () => {
+    const r = solveDays(solveArgs({ drop: ["cooking-class", LANTERN_BOAT_ID] }));
+    expectFeasible(r);
+    expect(dayOf(r, "cooking-class")).toBeNull();
+    expect(dayOf(r, LANTERN_BOAT_ID)).toBeNull(); // drop wins over the anchor
+    expect(r.unusedActivityIds).toEqual(expect.arrayContaining(["cooking-class", LANTERN_BOAT_ID]));
+  });
+
+  it("pins an activity to a day", () => {
+    for (const dayIndex of [1, 2]) {
+      const r = solveDays(solveArgs({ pin: [{ activityId: "an-bang", dayIndex }] }));
+      expectFeasible(r);
+      expect(dayOf(r, "an-bang")).toBe(dayIndex);
+      expect(r.days[dayIndex]?.items.find((i) => i.activityId === "an-bang")?.type).toBe("activity");
+    }
+  });
+
+  it("never pins onto a day the place is closed", () => {
+    const r = solveDays(solveArgs({ pin: [{ activityId: DRAGON_BRIDGE_ID, dayIndex: 3 }] }));
+    expectFeasible(r);
+    expect(dayOf(r, DRAGON_BRIDGE_ID)).toBeNull();
+  });
+
+  it("honors per-day energy overrides (0..1 = share of a fully packed day, above 1 = absolute)", () => {
+    const energyOn = (r: Solved, day: number): number => stops(r.days[day]?.items ?? []).reduce((s, i) => s + (byId.get(i.activityId ?? "")?.energy ?? 0), 0);
+    const normal = solveDays(solveArgs());
+    const slower = solveDays(solveArgs({ energyBudgetByDay: { 1: 0.35 } }));
+    const fuller = solveDays(solveArgs({ energyBudgetByDay: { 1: 0.9 } }));
+    expectFeasible(slower);
+    expectFeasible(fuller);
+    expect(energyOn(slower, 1)).toBeLessThanOrEqual(FULL_DAY_ENERGY * 0.35 + 1e-9);
+    expect(energyOn(slower, 1)).toBeLessThan(energyOn(normal, 1));
+    expect(energyOn(fuller, 1)).toBeLessThanOrEqual(FULL_DAY_ENERGY * 0.9 + 1e-9);
+    expect(energyOn(fuller, 1)).toBeGreaterThanOrEqual(energyOn(normal, 1)); // 0.9 lifts a moderate day (0.72), it never shrinks it
+    // JSON records arrive with string keys.
+    expect(solveDays(solveArgs({ energyBudgetByDay: { "1": 0.35 } }))).toEqual(slower);
+
+    const rest = solveDays(solveArgs({ energyBudgetByDay: { 2: 0 } }));
+    expectFeasible(rest);
+    expect(stops(rest.days[2]?.items ?? [])).toHaveLength(0);
+    expect(rest.days[2]?.items.map((i) => i.title)).toEqual(["Lunch", "Dinner"]);
+
+    const light = solveDays(solveArgs({ pace: "packed", energyBudgetByDay: { 1: 0.3 } }));
+    const energy = stops(light.days[1]?.items ?? []).reduce((s, i) => s + (byId.get(i.activityId ?? "")?.energy ?? 0), 0);
+    expect(energy).toBeLessThanOrEqual(PACE_ENERGY.packed * 0.3 + 1e-9);
+
+    const big = solveDays(solveArgs({ pace: "relaxed", energyBudgetByDay: { 0: 2.5 } }));
+    expect(stops(big.days[0]?.items ?? []).length).toBeGreaterThan(stops(solveDays(solveArgs({ pace: "relaxed" })).days[0]?.items ?? []).length);
+  });
+
+  it("assumes a 10:00 arrival and an 18:00 departure without flight details", () => {
+    const r = solveDays(solveArgs({ flights: null }));
+    expectFeasible(r);
+    expect(r.days[0]?.items[0]).toMatchObject({ type: "arrival", start: "10:00", end: "11:00" });
+    expect(r.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:45" });
+    const last = r.days[4]?.items ?? [];
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "15:00", end: "18:00" });
+  });
+
+  it("uses the supplied travel-time function", () => {
+    const r = solveDays(solveArgs({ travelMinutes: () => 30 }));
+    expectFeasible(r);
+    for (const it of allStops(r)) expect(it.travelMinFromPrev).toBe(30);
+    expect(r.days[3]?.items[0]).toMatchObject({ type: "transfer", start: "08:30", end: "09:00" });
+  });
+
+  it("copes with a late-night arrival: nothing scheduled, anchor reported unused", () => {
+    const late = { ...flightViaIcn, outbound: { ...flightViaIcn.outbound, arriveLocal: "2027-02-22T21:30" } };
+    const r = solveDays(solveArgs({ flights: late }));
+    expectFeasible(r);
+    expect(r.days[0]?.items.map((i) => i.type)).toEqual(["arrival", "transfer"]);
+    expect(r.unusedActivityIds).toContain(LANTERN_BOAT_ID);
+  });
+
+  it("gives a full last day when the flight leaves after midnight", () => {
+    const overnight = { ...flightViaIcn, inbound: { ...flightViaIcn.inbound, departLocal: "2027-02-27T00:40" } };
+    const r = solveDays(solveArgs({ flights: overnight }));
+    expectFeasible(r);
+    const last = r.days[4]?.items ?? [];
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "21:40", end: "23:59" });
+    expect(last.some((i) => i.title === "Dinner")).toBe(true);
+  });
+
+  it("falls back to the base centre when a stay is not chosen yet, and handles a single-base trip", () => {
+    const oneBase = { ...centralRoute, bases: centralRoute.bases.slice(0, 1) };
+    const r = solveDays(solveArgs({ route: oneBase, stays: [] }));
+    expectFeasible(r);
+    expect(r.days.map((d) => d.baseId)).toEqual(["hoi-an", "hoi-an", "hoi-an", "hoi-an"]);
+    expect(r.days[0]?.items[1]?.title).toBe("Transfer to Hoi An");
+    for (const id of ["marble-mountains", "han-market"]) expect(dayOf(r, id), id).not.toBeNull(); // unknown base ids attach to the nearest base
+  });
+
+  it("keeps an anchor on its day even when its time-of-day window is gone, and says so", () => {
+    // Zero nights: the only day ends at 15:00, so a sunset slot does not exist. Opening hours still hold.
+    const r = solveDays(solveArgs({ route: { ...centralRoute, bases: [{ ...hoiAnBase, nights: 0 }] }, flights: null }));
+    expectFeasible(r);
+    const anchor = r.days[0]?.items.find((i) => i.activityId === LANTERN_BOAT_ID);
+    expect(anchor?.type).toBe("anchor");
+    expect(anchor?.note).toContain("Outside its usual sunset window");
+    expect(toMin(anchor?.end ?? "23:59")).toBeLessThanOrEqual(toMin("15:00"));
+  });
+
+  it("flags stops that need booking", () => {
+    const r = solveDays(solveArgs());
+    expect(allStops(r).find((i) => i.activityId === "cooking-class")?.note).toContain("Book ahead");
+    expect(allStops(r).find((i) => i.activityId === "my-son")?.note).toBeNull();
+  });
+
+  it("returns everything unused for an empty pool or zero nights without throwing", () => {
+    expect(solveDays(solveArgs({ activities: [], anchors: [] })).unusedActivityIds).toEqual([]);
+    const zero = solveDays(solveArgs({ route: { ...centralRoute, bases: [{ ...hoiAnBase, nights: 0 }] }, flights: null, anchors: [] }));
+    expect(zero.days).toHaveLength(1);
+    expectFeasible(zero);
+  });
+});
+
+describe("solveDays: local search", () => {
+  // One base, two full days that hold two stops each. Cluster A lies east, cluster B west, `mid` sits by the stay.
+  // Greedy puts `mid` with a1 (cheapest at that moment), which forces a2 across town with b1. One swap fixes it.
+  const base = { id: "town", name: "Town", nights: 3, lat: 16, lng: 108.3, why: "" };
+  const route = { ...centralRoute, bases: [base] };
+  const mk = (id: string, lng: number, priority: number): Activity =>
+    Activity.parse({ id, baseId: "town", name: id, blurb: "", lat: 16, lng, durationMin: 90, priority, energy: 0.6, openDays: [2, 3] }); // Tue, Wed = days 1 and 2
+  const pool = [mk("a1", 108.4, 0.9), mk("b1", 108.2, 0.8), mk("mid", 108.31, 0.7), mk("a2", 108.41, 0.6)];
+  const args = { startDate: START_DATE, route, flights: null, stays: [], activities: pool, anchors: [], pace: "relaxed" as const };
+
+  it("swaps activities between days of the same base when that cuts travel", () => {
+    const greedy = solveDaysWith(args, { localSearch: false });
+    const improved = solveDays(args);
+    expectFeasible(greedy, pool);
+    expectFeasible(improved, pool);
+    expect(greedy.unusedActivityIds).toEqual([]);
+    expect(improved.unusedActivityIds).toEqual([]);
+    expect(dayOf(greedy, "a1")).not.toBe(dayOf(greedy, "a2"));
+    expect(dayOf(improved, "a1")).toBe(dayOf(improved, "a2"));
+    expect(dayOf(improved, "b1")).toBe(dayOf(improved, "mid"));
+    expect(totalTravel(improved)).toBeLessThan(totalTravel(greedy));
+  });
+
+  it("never makes the Vietnam plan worse", () => {
+    for (const pace of ["relaxed", "moderate", "packed"] as const) {
+      const greedy = solveDaysWith(solveArgs({ pace }), { localSearch: false });
+      const improved = solveDays(solveArgs({ pace }));
+      expect(allStops(improved).length).toBeGreaterThanOrEqual(allStops(greedy).length);
+    }
+  });
+});

@@ -1,0 +1,113 @@
+import { AGENT_IO, TaskMessage } from "@trip/protocol";
+import type { AgentId } from "@trip/protocol";
+import type { ClaimedTask, Db, WorkerApi } from "./contracts";
+import { jsonb, queueName } from "./db";
+import { EngineError } from "./errors";
+import { isActive } from "./ops";
+import { applyFailure, applyResult } from "./results";
+import { tick } from "./tick";
+
+/** A task is tried at most this many times (claims), then its slot fails. */
+export const MAX_ATTEMPTS = 2;
+/** A `running` task older than this may be claimed again (its worker is presumed gone). Keep the queue's vt above it. */
+const staleSeconds = (): number => Number(process.env.TASK_STALE_SECONDS ?? 180);
+
+async function readQueue(db: Db, args: { qty: number; vtSeconds: number }): Promise<{ msgId: number; taskId: string }[]> {
+  if (args.qty <= 0) return [];
+  const queue = queueName();
+  const rows = await db`select msg_id, message from pgmq.read(${queue}, ${Math.max(1, Math.floor(args.vtSeconds))}::integer, ${Math.floor(args.qty)}::integer)`;
+  const out: { msgId: number; taskId: string }[] = [];
+  for (const r of rows) {
+    const msg = TaskMessage.safeParse(r.message);
+    if (msg.success) out.push({ msgId: Number(r.msg_id), taskId: msg.data.taskId });
+    else await db`select pgmq.archive(${queue}, ${String(r.msg_id)}::bigint)`; // not ours: park it
+  }
+  return out;
+}
+
+async function archiveMessage(db: Db, msgId: number): Promise<void> {
+  await db`select pgmq.archive(${queueName()}, ${String(msgId)}::bigint)`;
+}
+
+async function claimTask(db: Db, taskId: string): Promise<ClaimedTask | null> {
+  const rows = await db`
+    update tasks set status = 'running', attempt = attempt + 1, started_at = now(), error = null
+    where id = ${taskId}
+      and (status = 'pending' or (status = 'running' and started_at < now() - make_interval(secs => ${staleSeconds()}::double precision)))
+    returning id, trip_id, agent, input, attempt`;
+  const r = rows[0];
+  if (!r) return null;
+  return { taskId: r.id as string, tripId: r.trip_id as string, agent: r.agent as AgentId, input: r.input as unknown, attempt: Number(r.attempt) };
+}
+
+async function reportProgress(db: Db, taskId: string, note: string): Promise<void> {
+  const entry = [{ at: new Date().toISOString(), note: note.slice(0, 280) }];
+  await db`
+    update tasks
+    set progress = (case when jsonb_array_length(progress) >= 20 then progress - 0 else progress end) || ${jsonb(db, entry)}
+    where id = ${taskId} and status = 'running'`;
+}
+
+async function taskRef(db: Db, taskId: string): Promise<{ tripId: string; agent: AgentId } | null> {
+  const rows = await db`select trip_id, agent from tasks where id = ${taskId}`;
+  const r = rows[0];
+  return r ? { tripId: r.trip_id as string, agent: r.agent as AgentId } : null;
+}
+
+async function completeTask(db: Db, args: { taskId: string; output: unknown; usage?: Record<string, unknown> }): Promise<void> {
+  const ref = await taskRef(db, args.taskId);
+  if (!ref) return;
+  const schema = AGENT_IO[ref.agent]?.out;
+  const parsed = schema ? schema.safeParse(args.output) : null;
+  if (!parsed || !parsed.success) {
+    const why = parsed ? parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : "unknown agent";
+    return failTask(db, { taskId: args.taskId, error: `invalid output (${why})`, retryable: true });
+  }
+  const output: unknown = parsed.data;
+  try {
+    await tick(db, ref.tripId, { kind: "agent", id: ref.agent }, (s) => {
+      const task = s.task(args.taskId);
+      // Cancelled (inputs changed) or already finished: the result is discarded.
+      if (!task || !isActive(task)) return;
+      task.status = "done";
+      task.finishedAt = s.clock();
+      task.error = null;
+      task.output = output;
+      if (args.usage) s.costRows.push({ taskId: task.id, agent: task.agent, usage: args.usage });
+      s.event("task.done", { taskId: task.id, agent: task.agent, slotId: task.slotId });
+      applyResult(s, task, output);
+    });
+  } catch (err) {
+    if (err instanceof EngineError && err.code === "not_found") return;
+    throw err;
+  }
+}
+
+async function failTask(db: Db, args: { taskId: string; error: string; retryable: boolean }): Promise<void> {
+  const ref = await taskRef(db, args.taskId);
+  if (!ref) return;
+  try {
+    await tick(db, ref.tripId, { kind: "agent", id: ref.agent }, (s) => {
+      const task = s.task(args.taskId);
+      if (!task || !isActive(task)) return;
+      const error = args.error.slice(0, 2000);
+      if (args.retryable && task.attempt < MAX_ATTEMPTS) {
+        task.status = "pending";
+        task.error = error;
+        task.startedAt = null;
+        s.enqueue.push(task.id);
+        s.event("task.retry", { taskId: task.id, agent: task.agent, attempt: task.attempt, error: error.slice(0, 300) });
+        return;
+      }
+      task.status = "failed";
+      task.error = error;
+      task.finishedAt = s.clock();
+      applyFailure(s, task, error);
+    });
+  } catch (err) {
+    if (err instanceof EngineError && err.code === "not_found") return;
+    throw err;
+  }
+}
+
+export const workerApi: WorkerApi = { readQueue, archiveMessage, claimTask, reportProgress, completeTask, failTask };

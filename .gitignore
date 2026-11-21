@@ -42,3 +42,8 @@ next-env.d.ts
 !.env.example
 supabase/.temp/
 .turbo/
+.logs/
+node_modules/.vite/
+**/.vite/
+test-results/
+playwright-report/

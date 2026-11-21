@@ -15,7 +15,8 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "db:types": "supabase gen types typescript --local > packages/protocol/src/db.types.ts",
-    "env:sync": "node scripts/sync-env.mjs"
+    "env:sync": "node scripts/sync-env.mjs",
+    "db:seed": "node --env-file=.env.local scripts/seed-user.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

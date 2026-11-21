@@ -1,0 +1,323 @@
+import { AGENT_IO } from "@trip/protocol";
+import type { Activity, AgentId, AgentInput, AgentOutput, Source, StayData } from "@trip/protocol";
+
+/**
+ * Deterministic agent outputs for the Vietnam walkthrough (central route Hoi An 3N + Da Nang 1N, JFK <-> DAD via
+ * ICN $1,120, riverside boutique $78, My Khe beachfront $65, lantern-boat discovery, Dragon Bridge weekday
+ * finding, e-visa / eSIM checklist). Every output is validated against AGENT_IO[agent].out before it is returned.
+ */
+
+const AT = "2026-11-20T14:02:00.000Z";
+const src = (slug: string, title: string): Source => ({ url: `https://example.test/${slug}`, title, retrievedAt: AT });
+
+const addDays = (iso: string, n: number): string => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/* ---------------- intake ---------------- */
+export const intake = (): AgentOutput<"intake"> => ({
+  briefPatch: {
+    destination: { query: "Vietnam", country: "Vietnam" },
+    origin: { city: "New York", airport: "JFK" },
+    nights: 4,
+    travelers: { adults: 1, children: 0 },
+    budget: { level: "mid" },
+    pace: "relaxed",
+    interests: ["old towns", "street food"],
+    passportCountry: "US",
+  },
+  assumptions: [
+    { field: "travelers", label: "Solo", confidence: 0.9, source: "inferred" },
+    { field: "origin", label: "From JFK", confidence: 0.8, source: "memory" },
+    { field: "budget", label: "Mid budget", confidence: 0.6, source: "default" },
+  ],
+  blockers: ["dates"],
+  title: "Vietnam · 4 nights",
+  ack: "Vietnam in four nights, great call. I'm sketching three ways to do it.",
+});
+
+/* ---------------- strategist ---------------- */
+export function strategist(input: AgentInput<"strategist">): AgentOutput<"strategist"> {
+  const n = input.brief.nights ?? 4;
+  const main = Math.max(1, n - 1);
+  return {
+    shapes: [
+      {
+        id: "north", title: "North",
+        data: {
+          kind: "route", name: "North",
+          bases: [
+            { id: "hanoi", name: "Hanoi", nights: main, lat: 21.0285, lng: 105.8542, why: "Old Quarter food and lakeside mornings" },
+            { id: "ha-long", name: "Ha Long Bay", nights: 1, lat: 20.9101, lng: 107.1839, why: "One night on the water" },
+          ],
+          entryAirport: "HAN", exitAirport: "HAN", seasonNote: "Cool and often misty in late February",
+          highlights: ["Old Quarter", "Ha Long Bay cruise"], tradeoffs: { pros: ["Big food scene"], cons: ["Grey skies likely"] },
+          traitTags: { culture: 0.8, food_adventure: 0.8, beach: 0.1, crowds: 0.7 },
+        },
+        sources: [src("north", "Northern Vietnam in February")],
+      },
+      {
+        id: "central", title: "Central",
+        data: {
+          kind: "route", name: "Central",
+          bases: [
+            { id: "hoi-an", name: "Hoi An", nights: main, lat: 15.8801, lng: 108.338, why: "Lantern-lit old town you can walk end to end" },
+            { id: "da-nang", name: "Da Nang", nights: 1, lat: 16.0544, lng: 108.2022, why: "Beach night next to the airport" },
+          ],
+          entryAirport: "DAD", exitAirport: "DAD", seasonNote: "Warm and mostly dry in late February",
+          highlights: ["Hoi An Old Town", "My Son", "Marble Mountains"], tradeoffs: { pros: ["One airport, no internal flights"], cons: ["Skips Hanoi and Saigon"] },
+          traitTags: { culture: 0.8, walkability: 0.9, beach: 0.6, pace: 0.3, food_adventure: 0.7 },
+        },
+        sources: [src("central", "Central Vietnam in February")],
+      },
+      {
+        id: "south", title: "South",
+        data: {
+          kind: "route", name: "South",
+          bases: [
+            { id: "saigon", name: "Ho Chi Minh City", nights: main, lat: 10.7769, lng: 106.7009, why: "Big-city energy and street food" },
+            { id: "can-tho", name: "Can Tho", nights: 1, lat: 10.0452, lng: 105.7469, why: "Floating markets at dawn" },
+          ],
+          entryAirport: "SGN", exitAirport: "SGN", seasonNote: "Hot and dry",
+          highlights: ["District 1", "Mekong Delta"], tradeoffs: { pros: ["Guaranteed sun"], cons: ["Heat", "Traffic"] },
+          traitTags: { nightlife: 0.8, crowds: 0.8, food_adventure: 0.8, pace: 0.7 },
+        },
+        sources: [src("south", "Southern Vietnam in February")],
+      },
+    ],
+    recommendedId: "central",
+    because: "Warm and mostly dry in late February, one airport, no internal flights",
+  };
+}
+
+/* ---------------- flights ---------------- */
+export function flightScout(input: AgentInput<"flight_scout">, o: { priceFactor?: number } = {}): AgentOutput<"flight_scout"> {
+  const from = input.brief.origin?.airport ?? "JFK";
+  const to = input.route.entryAirport;
+  const start = input.brief.dates.start ?? "2027-02-22";
+  const end = input.brief.dates.end ?? addDays(start, 4);
+  const f = o.priceFactor ?? 1;
+  const leg = (
+    id: string, title: string, via: string, airline: string, price: number,
+    out: { dep: string; arr: string; hours: number }, back: { dep: string; hours: number; via?: string[] },
+  ): AgentOutput<"flight_scout">["candidates"][number] => ({
+    id, title,
+    data: {
+      kind: "flights", summary: title,
+      outbound: { from, to, stops: 1, via: [via], departLocal: `${addDays(start, -1)}T${out.dep}`, arriveLocal: `${start}T${out.arr}`, durationHours: out.hours, airline },
+      inbound: { from: to, to: from, stops: (back.via ?? [via]).length, via: back.via ?? [via], departLocal: `${end}T${back.dep}`, arriveLocal: `${addDays(end, 1)}T07:05`, durationHours: back.hours, airline },
+      price: { amount: Math.round(price * f), currency: "USD", basis: "total", freshness: "estimate", checkedAt: AT },
+      baggageNote: "1 checked bag included",
+    },
+    sources: [src(`flights-${id}`, `${from} to ${to} ${title}`)],
+  });
+  return {
+    candidates: [
+      leg("icn", "1 stop via ICN", "ICN", "Korean Air", 1120, { dep: "12:50", arr: "10:40", hours: 21.5 }, { dep: "19:30", hours: 22 }),
+      leg("tpe", "1 stop via TPE", "TPE", "EVA Air", 940, { dep: "00:55", arr: "22:15", hours: 33 }, { dep: "06:10", hours: 34, via: ["TPE", "LAX"] }),
+      leg("seoul-stopover", "Seoul stopover", "ICN", "Asiana", 1180, { dep: "09:15", arr: "13:05", hours: 39 }, { dep: "17:45", hours: 26 }),
+    ],
+  };
+}
+
+/* ---------------- stays ---------------- */
+const stay = (baseId: string, id: string, name: string, area: string, lat: number, lng: number, price: number, walk: number, rating: number, reviews: number, tags: StayData["traitTags"], facts: string[]): AgentOutput<"stay_scout">["candidates"][number] => ({
+  id, title: name,
+  data: {
+    kind: "stay", baseId, placeId: `place-${id}`, name, area, lat, lng, rating, reviewCount: reviews,
+    price: { amount: price, currency: "USD", basis: "per_night", freshness: "recent", checkedAt: AT },
+    walkMinToCenter: walk, facts, photos: [], traitTags: tags, bookingUrl: `https://example.test/book/${id}`,
+  },
+  sources: [src(`stay-${id}`, name)],
+});
+
+const HOI_AN = [
+  stay("hoi-an", "riverside", "Riverside boutique, An Hoi", "An Hoi", 15.8759, 108.3262, 78, 8, 4.7, 1840, { walkability: 0.9, comfort: 0.7, culture: 0.7 }, ["River-view rooms", "8-min walk to Old Town"]),
+  stay("hoi-an", "garden", "Garden homestay, Tra Que", "Tra Que", 15.9005, 108.3372, 41, 35, 4.8, 620, { walkability: 0.2, nature: 0.8, budget: 0.2, novelty: 0.7 }, ["Free bikes", "Herb-garden breakfast"]),
+  stay("hoi-an", "beach-villa", "Beach villa, An Bang", "An Bang", 15.9139, 108.3411, 96, 55, 4.6, 410, { walkability: 0.1, beach: 0.95, comfort: 0.8 }, ["Pool on the sand"]),
+  stay("hoi-an", "heritage", "Heritage house hotel, Old Town", "Old Town", 15.8773, 108.3285, 132, 2, 4.4, 980, { walkability: 1, comfort: 0.6, crowds: 0.8 }, ["Inside the pedestrian zone"]),
+  stay("hoi-an", "lantern-lane", "Lantern Lane guesthouse", "Cam Pho", 15.8786, 108.3229, 54, 9, 4.5, 730, { walkability: 0.85, budget: 0.3 }, ["Quiet lane", "Family run"]),
+  stay("hoi-an", "rice-field", "Rice-field lodge, Cam Chau", "Cam Chau", 15.8872, 108.3447, 62, 22, 4.6, 510, { walkability: 0.4, nature: 0.8 }, ["Paddy views"]),
+];
+const DA_NANG = [
+  stay("da-nang", "my-khe", "Beachfront, My Khe", "My Khe", 16.0617, 108.2466, 65, 6, 4.6, 2210, { walkability: 0.8, comfort: 0.7, beach: 0.5 }, ["On the sand", "6 minutes from the Dragon Bridge"]),
+  stay("da-nang", "city", "City hotel, Hai Chau", "Hai Chau", 16.0678, 108.2208, 38, 22, 3.9, 310, { walkability: 0.3, budget: 0.2, nightlife: 0.7, crowds: 0.8 }, ["Near Han Market"]),
+  stay("da-nang", "loft", "Riverside loft, Han River", "An Hai", 16.0712, 108.2296, 88, 10, 4.6, 340, { comfort: 0.8, nightlife: 0.7, novelty: 0.6 }, ["Bridge views"]),
+];
+
+export function stayScout(input: AgentInput<"stay_scout">, o: { priceFactor?: number } = {}): AgentOutput<"stay_scout"> {
+  const f = o.priceFactor ?? 1;
+  const excluded = new Set(input.excludeNames.map((n) => n.toLowerCase()));
+  let pool: AgentOutput<"stay_scout">["candidates"];
+  if (input.base.id === "hoi-an") pool = excluded.size === 0 ? HOI_AN.slice(0, 4) : HOI_AN;
+  else if (input.base.id === "da-nang") pool = DA_NANG;
+  else {
+    pool = [
+      stay(input.base.id, `${input.base.id}-a`, `${input.base.name} central hotel`, "Center", input.base.lat + 0.002, input.base.lng + 0.002, 70, 6, 4.5, 900, { walkability: 0.8 }, []),
+      stay(input.base.id, `${input.base.id}-b`, `${input.base.name} budget inn`, "Center", input.base.lat - 0.004, input.base.lng + 0.001, 35, 12, 4.2, 400, { budget: 0.2 }, []),
+      stay(input.base.id, `${input.base.id}-c`, `${input.base.name} design loft`, "Riverside", input.base.lat + 0.01, input.base.lng - 0.006, 95, 18, 4.7, 250, { comfort: 0.8, novelty: 0.7 }, []),
+    ];
+  }
+  const candidates = pool
+    .filter((c) => !excluded.has(c.data.name.toLowerCase()))
+    .map((c) => ({ ...c, data: { ...c.data, price: { ...c.data.price, amount: Math.round(c.data.price.amount * f) } } }));
+  return { candidates, areaNote: `Walkable to the heart of ${input.base.name} at night, quiet lanes after ten.` };
+}
+
+/* ---------------- experiences ---------------- */
+const act = (a: Partial<Activity> & Pick<Activity, "id" | "baseId" | "name" | "lat" | "lng" | "durationMin">): Activity => ({
+  placeId: null, blurb: `${a.name}.`, bestTime: "any", openDays: null, openHours: null, price: null, needsBooking: false, priority: 0.5, energy: 0.3,
+  indoor: false, photos: [], traitTags: {}, sources: [src(`act-${a.id}`, a.name)], ...a,
+});
+const usd = (amount: number): Activity["price"] => ({ amount, currency: "USD", basis: "per_person", freshness: "recent", checkedAt: AT });
+
+export const ACTIVITIES: Activity[] = [
+  act({ id: "old-town-walk", baseId: "hoi-an", name: "Hoi An Old Town on foot", lat: 15.8771, lng: 108.326, durationMin: 150, bestTime: "afternoon", price: usd(5), priority: 0.95, energy: 0.35, traitTags: { culture: 0.9, walkability: 0.9 } }),
+  act({ id: "my-son", baseId: "hoi-an", name: "My Son Sanctuary at opening", lat: 15.7636, lng: 108.1242, durationMin: 150, bestTime: "morning", openHours: { open: "06:00", close: "17:00" }, price: usd(6), priority: 0.85, energy: 0.55, traitTags: { culture: 0.9, early_bird: 0.7 } }),
+  act({ id: "cooking-class", baseId: "hoi-an", name: "Tra Que cooking class", lat: 15.901, lng: 108.338, durationMin: 210, bestTime: "afternoon", price: usd(35), needsBooking: true, priority: 0.75, energy: 0.4, traitTags: { food_adventure: 0.8 } }),
+  act({ id: "basket-boats", baseId: "hoi-an", name: "Cam Thanh basket boats", lat: 15.877, lng: 108.375, durationMin: 90, bestTime: "morning", openHours: { open: "07:00", close: "17:00" }, price: usd(8), priority: 0.7, energy: 0.3, traitTags: { nature: 0.7, novelty: 0.6 } }),
+  act({ id: "an-bang", baseId: "hoi-an", name: "An Bang Beach afternoon", lat: 15.9137, lng: 108.3407, durationMin: 180, bestTime: "afternoon", priority: 0.65, energy: 0.2, traitTags: { beach: 0.9, pace: 0.2 } }),
+  act({ id: "central-market", baseId: "hoi-an", name: "Central Market breakfast", lat: 15.8772, lng: 108.3312, durationMin: 60, bestTime: "morning", openHours: { open: "06:00", close: "18:00" }, priority: 0.55, energy: 0.2, indoor: true, traitTags: { food_adventure: 0.8 } }),
+  act({ id: "bike-loop", baseId: "hoi-an", name: "Rice-paddy bike loop", lat: 15.8935, lng: 108.3385, durationMin: 120, bestTime: "morning", priority: 0.5, energy: 0.5, traitTags: { nature: 0.8 } }),
+  act({ id: "night-market", baseId: "hoi-an", name: "An Hoi night market", lat: 15.8756, lng: 108.3262, durationMin: 60, bestTime: "evening", openHours: { open: "17:00", close: "22:00" }, priority: 0.45, energy: 0.15, traitTags: { food_adventure: 0.6 } }),
+  act({ id: "marble-mountains", baseId: "da-nang", name: "Marble Mountains", lat: 16.0035, lng: 108.264, durationMin: 150, bestTime: "morning", openHours: { open: "07:00", close: "17:30" }, price: usd(2), priority: 0.85, energy: 0.6, traitTags: { nature: 0.7, culture: 0.6 } }),
+  act({ id: "dragon-bridge", baseId: "da-nang", name: "Dragon Bridge fire show", lat: 16.0611, lng: 108.2274, durationMin: 30, bestTime: "evening", openDays: [6, 0], openHours: { open: "21:00", close: "21:30" }, priority: 0.7, energy: 0.1, traitTags: { nightlife: 0.6 } }),
+  act({ id: "river-cruise", baseId: "da-nang", name: "Han River night cruise", lat: 16.074, lng: 108.225, durationMin: 75, bestTime: "evening", openHours: { open: "18:00", close: "22:00" }, price: usd(6), priority: 0.55, energy: 0.1, traitTags: { nightlife: 0.5 } }),
+  act({ id: "han-market", baseId: "da-nang", name: "Han Market", lat: 16.0685, lng: 108.2243, durationMin: 60, bestTime: "morning", openHours: { open: "06:00", close: "19:00" }, priority: 0.55, energy: 0.2, indoor: true, traitTags: { food_adventure: 0.6 } }),
+];
+
+export function experienceCurator(input: AgentInput<"experience_curator">): AgentOutput<"experience_curator"> {
+  const bases = new Set(input.route.bases.map((b) => b.id));
+  const mine = ACTIVITIES.filter((a) => bases.has(a.baseId));
+  if (mine.length >= 3) return { activities: mine };
+  // Other shapes: three generic stops per base so the journey still works.
+  return {
+    activities: input.route.bases.flatMap((b) =>
+      ["Morning market", "Old quarter walk", "Riverside sunset"].map((name, i) =>
+        act({ id: `${b.id}-${i}`, baseId: b.id, name: `${b.name}: ${name}`, lat: b.lat + 0.003 * (i + 1), lng: b.lng + 0.002 * i, durationMin: 90, bestTime: i === 0 ? "morning" : i === 1 ? "afternoon" : "sunset", priority: 0.8 - i * 0.1 }),
+      ),
+    ),
+  };
+}
+
+/* ---------------- discovery ---------------- */
+export function discoveryScout(input: AgentInput<"discovery_scout">): AgentOutput<"discovery_scout"> {
+  if (!input.route.bases.some((b) => b.id === "hoi-an")) return { discoveries: [] };
+  return {
+    discoveries: [
+      {
+        id: "disc-lantern-boat", title: "Lantern boats on the river",
+        detail: "Hoi An's Old Town glows with lanterns every evening, and small boats on the river sell paper lanterns to float.",
+        image: null, baseId: "hoi-an", suggestedDayIndex: 0, bestTime: "evening", durationMin: 45, location: { lat: 15.8766, lng: 108.3271 },
+        price: { amount: 6, currency: "USD", basis: "per_person", freshness: "recent", checkedAt: AT },
+        traitTags: { culture: 0.7, novelty: 0.5 }, sources: [src("lantern-boat", "Hoai River lantern boats")],
+      },
+    ],
+  };
+}
+
+/* ---------------- logistics ---------------- */
+export function logisticsOfficer(input: AgentInput<"logistics_officer">): AgentOutput<"logistics_officer"> {
+  const start = input.brief.dates.start ?? "2027-02-22";
+  return {
+    items: [
+      { id: "e-visa", category: "entry", title: "e-visa", detail: "US passports need an e-visa; allow three working days.", deadline: addDays(start, -7), cost: 25, choices: ["remind", "done"], choice: null, sources: [src("evisa", "Vietnam e-visa portal")] },
+      { id: "esim", category: "connectivity", title: "eSIM · 10 GB", detail: "Data-only eSIM that activates on landing.", deadline: null, cost: 21, choices: ["add", "skip"], choice: null, sources: [src("esim", "eSIM plans for Vietnam")] },
+      { id: "money", category: "money", title: "Cash for markets, cards elsewhere", detail: "ATMs are easy to find in both towns.", deadline: null, cost: null, choices: [], choice: null, sources: [src("money", "Money in Vietnam")] },
+      { id: "insurance", category: "insurance", title: "Travel insurance", detail: "Medical cover for five days.", deadline: null, cost: 45, choices: ["add", "skip"], choice: null, sources: [src("insurance", "Travel insurance basics")] },
+    ],
+    notices: [{ severity: "info", title: "Clear of Tet", detail: "Tet falls on 6 Feb 2027, so late February is clear of holiday closures.", sources: [src("tet", "Vietnamese public holidays 2027")] }],
+  };
+}
+
+/* ---------------- composer / critic / food ---------------- */
+const DAY_TITLES = ["Lanterns and a soft landing", "Temples at opening", "Boats and the beach", "Marble and the river", "Market and wheels up"];
+
+export function composer(input: AgentInput<"composer">): AgentOutput<"composer"> {
+  const only = input.refine?.dayIndex ?? null;
+  const slower = !!input.refine && /slow|relax|easy|lighter/i.test(input.refine.text);
+  return {
+    days: input.schedule
+      .filter((d) => only == null || d.index === only)
+      .map((d) => {
+        const stops = d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => i.title);
+        return {
+          index: d.index,
+          title: only != null && slower ? "A slower day" : DAY_TITLES[d.index] ?? `Day ${d.index + 1}`,
+          summary: only != null && slower ? "One unhurried stop, a long lunch, and the afternoon free" : stops.length > 0 ? stops.join(", ") : "Time to wander",
+          itemNotes: {},
+        };
+      }),
+    solverHints: only != null && slower ? { energyBudgetByDay: { [String(only)]: 0.16 }, drop: [], pin: [] } : null,
+  };
+}
+
+export function critic(input: AgentInput<"critic">, o: { blocker?: boolean } = {}): AgentOutput<"critic"> {
+  if (input.scope === "days") {
+    return {
+      findings: [
+        {
+          id: "dragon-bridge-weekday", severity: "warning", slotId: "days", title: "Dragon Bridge show is weekends only",
+          detail: "The Dragon Bridge fire show runs on weekend nights; your Da Nang night is a Thursday. The Han River night cruise takes its place.",
+          fix: { label: "Keep the river cruise", instruction: "Keep the Han River night cruise on day 4 instead of the Dragon Bridge show" },
+          sources: [src("dragon-bridge", "Dragon Bridge show times")],
+        },
+      ],
+    };
+  }
+  return {
+    findings: [
+      { id: "evisa-deadline", severity: "warning", slotId: "logistics", title: "e-visa by Feb 15", detail: "Apply at least a week before departure.", fix: null, sources: [src("evisa", "Vietnam e-visa portal")] },
+      ...(o.blocker ? [{ id: "blocker", severity: "blocker" as const, slotId: "flights", title: "Fare no longer available", detail: "The chosen fare is gone.", fix: null, sources: [] }] : []),
+    ],
+  };
+}
+
+export function foodScout(input: AgentInput<"food_scout">): AgentOutput<"food_scout"> {
+  const NAMES = ["Banh mi counter", "Cao lau house", "Riverside grill", "White rose kitchen", "Mi quang stall", "Seafood shack", "Market pho", "Garden cafe"];
+  const picks: AgentOutput<"food_scout">["picks"] = [];
+  for (const d of input.days.slice(0, 4)) {
+    for (const meal of ["lunch", "dinner"] as const) {
+      const i = picks.length;
+      picks.push({
+        id: `eat-${d.index}-${meal}`, dayIndex: d.index, meal, name: NAMES[i % NAMES.length] ?? "Local spot", placeId: null,
+        lat: 15.877 + i * 0.001, lng: 108.327 + i * 0.001, dish: meal === "lunch" ? "Banh mi" : "Cao lau", why: "On that day's route",
+        priceLevel: "$", estCost: meal === "lunch" ? 6 : 14, needsBooking: i === 3 || i === 5, rating: 4.5, photos: [], sources: [src(`eat-${i}`, NAMES[i % NAMES.length] ?? "Local spot")],
+      });
+    }
+  }
+  const book = picks.filter((p) => p.needsBooking).length;
+  return { picks, summary: `${picks.length} places woven into your days, all on your route. ${book} need booking ahead.` };
+}
+
+export function concierge(input: AgentInput<"concierge">): AgentOutput<"concierge"> {
+  const card = input.visibleCards.find((c) => c.type === "options" && c.slotId);
+  if (/you pick/i.test(input.message) && card?.slotId) return { reply: "Happy to choose.", actions: [{ type: "delegate", slotId: card.slotId }] };
+  return { reply: "Noted. I'll keep that in mind.", actions: [] };
+}
+
+export interface FixtureOptions { priceFactor?: number; blocker?: boolean }
+
+/** Output for any agent given its stored task input. Throws if a fixture drifts from the contract. */
+export function fixtureFor(agent: AgentId, input: unknown, o: FixtureOptions = {}): unknown {
+  const make = (): unknown => {
+    switch (agent) {
+      case "intake": return intake();
+      case "strategist": return strategist(input as AgentInput<"strategist">);
+      case "flight_scout": return flightScout(input as AgentInput<"flight_scout">, o);
+      case "stay_scout": return stayScout(input as AgentInput<"stay_scout">, o);
+      case "experience_curator": return experienceCurator(input as AgentInput<"experience_curator">);
+      case "discovery_scout": return discoveryScout(input as AgentInput<"discovery_scout">);
+      case "logistics_officer": return logisticsOfficer(input as AgentInput<"logistics_officer">);
+      case "composer": return composer(input as AgentInput<"composer">);
+      case "critic": return critic(input as AgentInput<"critic">, o);
+      case "food_scout": return foodScout(input as AgentInput<"food_scout">);
+      case "concierge": return concierge(input as AgentInput<"concierge">);
+      case "memory_keeper": return { proposals: [] };
+      default: throw new Error(`no fixture for ${agent}`);
+    }
+  };
+  return AGENT_IO[agent].out.parse(make());
+}

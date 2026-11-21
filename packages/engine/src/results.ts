@@ -1,0 +1,420 @@
+import { Brief, Finding } from "@trip/protocol";
+import type { AgentOutput, OptionData, OptionRole, Source } from "@trip/protocol";
+import { algos, inputsHash } from "./algos";
+import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief";
+import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, diningSummary, fallbackSource } from "./cards";
+import type { Ranked } from "./contracts";
+import { applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
+import { EngineError } from "./errors";
+import { clearOptions, decide, emitCard, retireSlotCards, say } from "./ops";
+import { applyAction } from "./reducer";
+import { curatorKey, kindOf, rejectedNames, routeKey, workingRoute } from "./slots";
+import type { OptionRec, SlotRec, TaskRec, TripState } from "./state";
+import { taskKey } from "./tasks";
+import { becauseFor, money } from "./text";
+
+type Cand<D extends OptionData = OptionData> = { id: string; title: string; data: D; sources: Source[] };
+
+const ROLES: OptionRole[] = ["best_fit", "best_value", "wildcard"];
+
+/** Keeps the ranker's order, makes roles unique, and guarantees a best fit. */
+function normalizeRoles(ranked: Ranked[], preferredId?: string): Ranked[] {
+  const seen = new Set<OptionRole>();
+  let out = ranked.map((r) => {
+    if (r.role && !seen.has(r.role)) { seen.add(r.role); return { ...r }; }
+    return { ...r, role: null };
+  });
+  const preferred = preferredId ? out.find((r) => r.id === preferredId) : undefined;
+  if (preferred && preferred.role !== "best_fit") {
+    // The strategist's recommendation leads; the rest keep their relative order.
+    const rest = out.filter((r) => r.id !== preferred.id);
+    out = [{ ...preferred, role: "best_fit" }, ...rest.map((r, i) => ({ ...r, role: ROLES[i + 1] ?? null }))];
+  } else if (!out.some((r) => r.role === "best_fit") && out[0]) {
+    out = out.map((r, i) => ({ ...r, role: ROLES[i] ?? null }));
+  }
+  return out;
+}
+
+function insertOptions(s: TripState, slot: SlotRec, cands: Cand[], ranked: Ranked[], because: (c: Cand) => string, task: TaskRec, skipIds: Set<string> = new Set()): OptionRec[] {
+  const byId = new Map(cands.map((c) => [c.id, c] as const));
+  const order = [...ranked.map((r) => r.id), ...cands.map((c) => c.id).filter((id) => !ranked.some((r) => r.id === id))];
+  let ord = Math.max(-1, ...s.options.map((o) => o.ord)) + 1;
+  const out: OptionRec[] = [];
+  for (const id of order) {
+    const c = byId.get(id);
+    if (!c || skipIds.has(id)) continue;
+    const r = ranked.find((x) => x.id === id);
+    const sources = c.sources.length > 0 ? c.sources : [fallbackSource(s)];
+    const opt: OptionRec = {
+      id: s.uuid(), slotId: slot.slotId, role: r?.role ?? null, title: c.title, because: because(c) || null, data: c.data, scores: r?.scores ?? null,
+      sources, status: "proposed", rejection: null, runId: task.runId, srcId: c.id, ord: ord++, createdAt: s.clock(),
+    };
+    s.options.push(opt);
+    out.push(opt);
+  }
+  if (out.length > 0) s.event("options.proposed", { slotId: slot.slotId, optionIds: out.map((o) => o.id), agent: task.agent });
+  return out;
+}
+
+const isCurrent = (task: TaskRec, slot: SlotRec | undefined): slot is SlotRec => !!slot && !!slot.inputsHash && task.key === taskKey(task.agent, slot.slotId, slot.inputsHash);
+
+const nameOf = (d: OptionData): string => (d.kind === "stay" ? d.name : d.kind === "flights" ? d.summary : d.kind === "route" ? d.name : "");
+
+function emitNotice(s: TripState, key: string, n: { severity: "info" | "warning" | "critical"; title: string; detail: string; sources?: Source[]; choices?: { value: string; label: string }[] }, meta: { actions?: Record<string, unknown>; defaultChoice?: string } = {}, slotId: string | null = null): void {
+  if (s.meta.notices.includes(key)) return;
+  s.meta.notices.push(key);
+  emitCard(s, { type: "notice", severity: n.severity, title: n.title, detail: n.detail, choices: n.choices ?? [], sources: n.sources ?? [] }, { slotId, meta: { key, ...meta }, score: { urgency: n.severity === "critical" ? 1 : n.severity === "warning" ? 0.7 : 0.4 } });
+}
+
+/* ------------------------------------------------------------------ */
+/* Completed tasks                                                      */
+/* ------------------------------------------------------------------ */
+
+export function applyResult(s: TripState, task: TaskRec, output: unknown): void {
+  switch (task.agent) {
+    case "intake": return onIntake(s, output as AgentOutput<"intake">);
+    case "concierge": return onConcierge(s, output as AgentOutput<"concierge">);
+    case "strategist": return onStrategist(s, task, output as AgentOutput<"strategist">);
+    case "flight_scout": return onScout(s, task, (output as AgentOutput<"flight_scout">).candidates);
+    case "stay_scout": return onScout(s, task, (output as AgentOutput<"stay_scout">).candidates);
+    case "experience_curator": return onCurator(s, task, output as AgentOutput<"experience_curator">);
+    case "discovery_scout": return onDiscovery(s, task, output as AgentOutput<"discovery_scout">);
+    case "logistics_officer": return onLogistics(s, task, output as AgentOutput<"logistics_officer">);
+    case "composer": return applyComposer(s, task.key.split(":").slice(2).join(":"), output as AgentOutput<"composer">);
+    case "critic": return onCritic(s, task, output as AgentOutput<"critic">);
+    case "food_scout": return onFood(s, task, output as AgentOutput<"food_scout">);
+    case "memory_keeper": return onMemoryKeeper(s, output as AgentOutput<"memory_keeper">);
+    case "pack_builder": return; // packs are built offline; nothing to do inside a trip
+  }
+}
+
+export function initGraph(s: TripState): void {
+  s.addSlot({ slotId: "route", kind: "route", required: true, dependsOn: ["brief"] });
+  s.addSlot({ slotId: "flights", kind: "flights", required: true, dependsOn: ["route"] });
+  s.addSlot({ slotId: "logistics", kind: "logistics", required: true, dependsOn: ["route"] });
+  s.addSlot({ slotId: "days", kind: "days", required: true, dependsOn: ["route", "flights"] });
+  s.addSlot({ slotId: "dining", kind: "dining", required: false, dependsOn: ["days"] });
+  s.addSlot({ slotId: "review", kind: "review", required: true, dependsOn: ["flights", "days", "logistics"] });
+  s.event("slots.created", { slotIds: s.slots.map((x) => x.slotId) });
+}
+
+function onIntake(s: TripState, out: AgentOutput<"intake">): void {
+  if (s.meta.intakeDone) return;
+  const { rawPrompt: _raw, ...patch } = out.briefPatch;
+  const merged = Brief.safeParse(deepMerge(s.trip.brief, patch));
+  let brief = merged.success ? merged.data : s.trip.brief;
+  if (out.assumptions.length > 0) brief = { ...brief, assumptions: out.assumptions };
+  brief = normalizeBrief(brief, "nights");
+  s.meta.intakeDone = true;
+  s.meta.titleHead = out.title.split("·")[0]?.trim() || out.title.trim() || null;
+  s.trip.title = out.title.trim() || s.trip.title;
+  s.trip.brief = brief;
+  s.event("brief.updated", { fields: ["intake"], dates: brief.dates, nights: brief.nights });
+  s.taste = algos.initialTaste(s.memories.map((m) => ({ key: m.key, value: m.value })));
+  initGraph(s);
+  if (brief.dates.start) refreshTitle(s);
+  say(s, out.ack);
+  updateBlockers(s);
+}
+
+function onConcierge(s: TripState, out: AgentOutput<"concierge">): void {
+  if (out.reply.trim()) say(s, out.reply);
+  const agent = s.actor;
+  for (const action of out.actions) {
+    if (action.type === "say") continue;
+    try {
+      // The Concierge acts on the traveler's behalf: same rules, same ledger attribution.
+      s.actor = { kind: "user", id: s.trip.ownerId };
+      applyAction(s, action);
+    } catch (err) {
+      if (!(err instanceof EngineError)) throw err;
+      s.actor = agent;
+      s.event("action.rejected", { action, error: err.code, via: "concierge" });
+    } finally {
+      s.actor = agent;
+    }
+  }
+}
+
+function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist">): void {
+  const slot = s.slot("route");
+  if (!isCurrent(task, slot)) return;
+  const cands: Cand<Extract<OptionData, { kind: "route" }>>[] = out.shapes;
+  const ranked = normalizeRoles(algos.rankRoutes(cands.map((c) => ({ id: c.id, title: c.title, data: c.data })), { taste: s.taste, brief: s.trip.brief }), out.recommendedId);
+  const because = (c: Cand): string => (c.id === out.recommendedId && out.because.trim() ? out.because.trim() : becauseFor(c.data, s.taste));
+  const prior = s.slotMeta("route").prior;
+  const old = s.option(prior?.optionId);
+
+  if (slot.status === "stale" && prior && old && old.data.kind === "route") {
+    const key = routeKey(old.data);
+    const same = cands.find((c) => c.data.name === prior.name && routeKey(c.data) === key);
+    if (same) {
+      old.data = same.data; old.title = same.title; old.sources = same.sources;
+      const r = ranked.find((x) => x.id === same.id);
+      old.scores = r?.scores ?? old.scores;
+      old.role = r?.role ?? null;
+      clearOptions(s, "route", { remove: false });
+      insertOptions(s, slot, cands, ranked, because, task, new Set([same.id]));
+      slot.status = "decided";
+      s.slotMeta("route").prior = null;
+      s.event("decision.restored", { slotId: "route", optionId: old.id });
+      return;
+    }
+    old.status = "expired"; old.role = null;
+    slot.decision = null;
+    s.slotMeta("route").prior = null;
+    s.event("slot.reopened", { slotId: "route", reason: "no_longer_holds" });
+    clearOptions(s, "route", { remove: false });
+    insertOptions(s, slot, cands, ranked, because, task);
+    slot.status = "options_ready";
+    buildOptionsCard(s, "route", { pre: "That change reshapes the route, so here are fresh shapes to pick from." });
+    return;
+  }
+
+  clearOptions(s, "route", { remove: false, includeChosen: true });
+  insertOptions(s, slot, cands, ranked, because, task);
+  slot.status = "options_ready";
+  buildOptionsCard(s, "route");
+}
+
+/** Flights and stays: filter rejected, rank, store everything, offer three. Stale slots try to keep the earlier pick. */
+function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
+  const slot = task.slotId ? s.slot(task.slotId) : undefined;
+  if (!isCurrent(task, slot)) return;
+  const R = workingRoute(s);
+  const rejected = new Set(rejectedNames(s, slot.slotId).map((n) => n.toLowerCase()));
+  const cands = raw.filter((c) => !rejected.has(nameOf(c.data).toLowerCase()));
+  if (cands.length === 0) return applyFailure(s, task, "Every candidate matched something you already rejected.");
+
+  let ranked: Ranked[];
+  if (kindOf(slot.slotId) === "stay") {
+    const baseId = slot.slotId.slice("stay:".length);
+    const base = R?.data.bases.find((b) => b.id === baseId);
+    const first = cands[0]?.data;
+    const center = base ? { lat: base.lat, lng: base.lng } : first && first.kind === "stay" ? { lat: first.lat, lng: first.lng } : { lat: 0, lng: 0 };
+    const stays = cands.flatMap((c) => (c.data.kind === "stay" ? [{ id: c.id, title: c.title, data: c.data }] : []));
+    ranked = algos.rankStays(stays, { taste: s.taste, brief: s.trip.brief, center });
+  } else {
+    const flights = cands.flatMap((c) => (c.data.kind === "flights" ? [{ id: c.id, title: c.title, data: c.data }] : []));
+    ranked = algos.rankFlights(flights, { taste: s.taste, brief: s.trip.brief });
+  }
+  ranked = normalizeRoles(ranked);
+  const because = (c: Cand): string => becauseFor(c.data, s.taste);
+  const label = s.slotMeta(slot.slotId).label;
+  const prior = s.slotMeta(slot.slotId).prior;
+  const old = s.option(prior?.optionId);
+
+  if (slot.status === "stale" && prior && old) {
+    const priceOf = (d: OptionData): number | null => (d.kind === "stay" || d.kind === "flights" ? d.price.amount : null);
+    const same = cands.find((c) => {
+      const p = priceOf(c.data);
+      return nameOf(c.data) === prior.name && p != null && prior.amount != null && Math.abs(p - prior.amount) <= prior.amount * 0.1;
+    });
+    if (same) {
+      // Same option, price within 10%: keep the decision and refresh its facts in place.
+      const r = ranked.find((x) => x.id === same.id);
+      const newPrice = priceOf(same.data);
+      old.data = same.data; old.title = same.title; old.sources = same.sources.length > 0 ? same.sources : old.sources;
+      old.scores = r?.scores ?? old.scores; old.because = because(same) || old.because; old.srcId = same.id; old.role = r?.role ?? null;
+      clearOptions(s, slot.slotId, { remove: false });
+      insertOptions(s, slot, cands, ranked, because, task, new Set([same.id]));
+      slot.status = "decided";
+      s.slotMeta(slot.slotId).prior = null;
+      s.event("decision.restored", { slotId: slot.slotId, optionId: old.id, price: newPrice, was: prior.amount });
+      if (newPrice != null && prior.amount != null && Math.round(newPrice) !== Math.round(prior.amount)) {
+        const key = `price:${slot.slotId}:${inputsHash({ at: slot.inputsHash })}`;
+        emitNotice(s, key, { severity: "info", title: `Price moved · ${label}`, detail: `${old.title} is now ${money(newPrice)} (was ${money(prior.amount)}). Still within range, so I kept your pick.`, sources: old.sources.slice(0, 1) });
+      }
+      return;
+    }
+    old.status = "expired"; old.role = null;
+    slot.decision = null;
+    s.slotMeta(slot.slotId).prior = null;
+    s.event("slot.reopened", { slotId: slot.slotId, reason: "no_longer_holds" });
+    clearOptions(s, slot.slotId, { remove: false });
+    insertOptions(s, slot, cands, ranked, because, task);
+    slot.status = "options_ready";
+    buildOptionsCard(s, slot.slotId, { pre: `After that change your earlier pick for ${label} no longer holds on the same terms. Here are fresh options.` });
+    return;
+  }
+
+  clearOptions(s, slot.slotId, { remove: false, includeChosen: true });
+  insertOptions(s, slot, cands, ranked, because, task);
+  slot.status = "options_ready";
+  slot.decision = null;
+  buildOptionsCard(s, slot.slotId);
+}
+
+function onCurator(s: TripState, task: TaskRec, out: AgentOutput<"experience_curator">): void {
+  const R = workingRoute(s);
+  if (!R) return;
+  const key = curatorKey(s, R.data);
+  if (task.key !== taskKey("experience_curator", "days", key)) return;
+  s.meta.activities = { key, items: out.activities };
+  s.event("activities.curated", { count: out.activities.length });
+}
+
+function onDiscovery(s: TripState, task: TaskRec, out: AgentOutput<"discovery_scout">): void {
+  const key = s.meta.discovery.key;
+  if (!key || task.key !== taskKey("discovery_scout", null, key)) return;
+  const R = workingRoute(s);
+  const bases = new Set((R?.data.bases ?? []).map((b) => b.id));
+  const maxDay = (s.trip.brief.nights ?? 0);
+  s.meta.discovery.pool = out.discoveries
+    .filter((d) => bases.size === 0 || bases.has(d.baseId))
+    .map((d) => ({ ...d, suggestedDayIndex: Math.max(0, Math.min(maxDay, d.suggestedDayIndex)) }));
+  s.event("discoveries.found", { count: s.meta.discovery.pool.length });
+}
+
+function onLogistics(s: TripState, task: TaskRec, out: AgentOutput<"logistics_officer">): void {
+  const slot = s.slot("logistics");
+  if (!isCurrent(task, slot)) return;
+  const prior = s.slotMeta("logistics").prior;
+  const old = s.option(prior?.optionId);
+  const sources: Source[] = [];
+  for (const it of out.items) for (const src of it.sources) if (!sources.some((x) => x.url === src.url) && sources.length < 8) sources.push(src);
+  if (sources.length === 0) sources.push(fallbackSource(s, "Compiled by the Logistics Officer"));
+  const title = "Before you go";
+
+  // Tied to the slot: while logistics is speculative (route not chosen) these stay in the queue.
+  out.notices.forEach((n) => emitNotice(s, `logistics:${inputsHash({ t: n.title, d: n.detail })}`, n, {}, "logistics"));
+
+  if (slot.status === "stale" && prior && old && old.data.kind === "logistics") {
+    // Quiet re-check: keep the traveler's choices, refresh the facts in place.
+    const prev = new Map(old.data.items.map((i) => [i.id, i.choice] as const));
+    old.data = { kind: "logistics", items: out.items.map((i) => ({ ...i, choice: prev.get(i.id) ?? i.choice })) };
+    old.sources = sources;
+    for (const c of s.cards) if (c.payload.type === "checklist" && c.state === "answered" && c.payload.optionId === old.id) c.payload.items = old.data.items;
+    slot.status = "decided";
+    s.slotMeta("logistics").prior = null;
+    s.event("decision.restored", { slotId: "logistics", optionId: old.id });
+    return;
+  }
+
+  clearOptions(s, "logistics", { remove: false, includeChosen: true });
+  const opt: OptionRec = {
+    id: s.uuid(), slotId: "logistics", role: "best_fit", title, because: null, data: { kind: "logistics", items: out.items }, scores: null, sources,
+    status: "proposed", rejection: null, runId: task.runId, srcId: null, ord: Math.max(-1, ...s.options.map((o) => o.ord)) + 1, createdAt: s.clock(),
+  };
+  s.options.push(opt);
+  s.event("options.proposed", { slotId: "logistics", optionIds: [opt.id], agent: task.agent });
+  slot.status = "options_ready";
+  slot.decision = null;
+  buildChecklistCard(s, opt);
+}
+
+function onFood(s: TripState, task: TaskRec, out: AgentOutput<"food_scout">): void {
+  const slot = s.slot("dining");
+  if (!isCurrent(task, slot)) return;
+  const prior = s.slotMeta("dining").prior;
+  const sources: Source[] = [];
+  for (const p of out.picks) for (const src of p.sources) if (!sources.some((x) => x.url === src.url) && sources.length < 8) sources.push(src);
+  if (sources.length === 0) sources.push(fallbackSource(s, "Compiled by the Food Scout"));
+  const wasStale = slot.status === "stale" && !!prior;
+  clearOptions(s, "dining", { remove: false, includeChosen: true });
+  const opt: OptionRec = {
+    id: s.uuid(), slotId: "dining", role: "best_fit", title: `${out.picks.length} places to eat`, because: out.summary || null, data: { kind: "dining", picks: out.picks },
+    scores: null, sources, status: "proposed", rejection: null, runId: task.runId, srcId: null, ord: Math.max(-1, ...s.options.map((o) => o.ord)) + 1, createdAt: s.clock(),
+  };
+  s.options.push(opt);
+  s.event("options.proposed", { slotId: "dining", optionIds: [opt.id], agent: task.agent });
+  if (wasStale && prior) {
+    // Days moved under a decided dining list: refresh it quietly.
+    const old = [...s.cards].reverse().find((c) => c.payload.type === "dining" && c.state === "answered");
+    if (old && old.payload.type === "dining") { old.payload.optionId = opt.id; old.payload.picks = out.picks; old.payload.summary = diningSummary(opt, out.summary); }
+    decide(s, slot, { optionId: opt.id, by: prior.by, reason: prior.reason, quiet: true });
+    s.event("decision.restored", { slotId: "dining", optionId: opt.id });
+    return;
+  }
+  slot.status = "options_ready";
+  slot.decision = null;
+  buildDiningCard(s, opt, diningSummary(opt, out.summary));
+}
+
+function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void {
+  const known = new Set(s.slots.map((x) => x.slotId));
+  const findings = out.findings.map((f) => Finding.parse(f)).map((f) => (known.has(f.slotId) ? f : { ...f, slotId: task.slotId ?? "review" }));
+  if (task.slotId === "days") {
+    const opt = s.optionsOf("days").filter((o) => o.status === "proposed").pop();
+    if (!opt || opt.data.kind !== "days" || task.key !== criticDaysKey(opt.data.days)) return;
+    finishDays(s, findings);
+    return;
+  }
+  const slot = s.slot("review");
+  if (!isCurrent(task, slot)) return;
+  s.meta.findings.final = findings;
+  slot.status = "options_ready";
+  buildReviewCard(s, findings);
+  s.event("review.ready", { blockers: findings.filter((f) => f.severity === "blocker").length, warnings: findings.filter((f) => f.severity === "warning").length });
+}
+
+function onMemoryKeeper(s: TripState, out: AgentOutput<"memory_keeper">): void {
+  const p = out.proposals[0];
+  if (!p || s.meta.memoryPrompted || s.memories.some((m) => m.key === p.key)) return;
+  s.meta.memoryPrompted = true;
+  emitCard(s, { type: "memory_prompt", key: p.key, label: p.label, value: p.value }, { state: "shown" });
+}
+
+/* ------------------------------------------------------------------ */
+/* Failed tasks (after retries)                                         */
+/* ------------------------------------------------------------------ */
+
+export function applyFailure(s: TripState, task: TaskRec, error: string): void {
+  s.event("task.failed", { taskId: task.id, agent: task.agent, slotId: task.slotId, error: error.slice(0, 300) });
+  switch (task.agent) {
+    case "intake": {
+      if (s.meta.intakeDone) return;
+      // No brief from the model: fall back to asking for the essentials directly.
+      s.meta.intakeDone = true;
+      s.meta.titleHead = "New trip";
+      s.taste = algos.initialTaste(s.memories.map((m) => ({ key: m.key, value: m.value })));
+      initGraph(s);
+      say(s, "I couldn't quite read that, so a few quick questions and I'll get going.");
+      updateBlockers(s);
+      return;
+    }
+    case "concierge":
+      say(s, "Sorry, I couldn't work that out. Use the buttons on the card, or try saying it another way.");
+      return;
+    case "composer": {
+      const hash = task.key.split(":").slice(2).join(":");
+      if (s.meta.days?.hash === hash) applyComposer(s, hash, fallbackNarrative(s));
+      return;
+    }
+    case "critic": {
+      // A missing second opinion never blocks the journey.
+      applyResult(s, task, { findings: [] });
+      return;
+    }
+    case "discovery_scout":
+    case "memory_keeper":
+    case "pack_builder":
+      return;
+    default: {
+      const slot = task.slotId ? s.slot(task.slotId) : undefined;
+      if (!slot) return;
+      if (task.agent === "experience_curator") {
+        const R = workingRoute(s);
+        if (!R || task.key !== taskKey("experience_curator", "days", curatorKey(s, R.data))) return;
+      } else if (!isCurrent(task, slot)) return;
+      const label = s.slotMeta(slot.slotId).label;
+      if (slot.status === "stale" && isDecidedOption(s, slot)) {
+        // Could not re-check: keep what was decided and say so.
+        slot.status = "decided";
+        s.slotMeta(slot.slotId).prior = null;
+        emitNotice(s, `recheck:${slot.slotId}:${slot.inputsHash}`, { severity: "warning", title: `Couldn't re-check ${label}`, detail: "I kept your earlier pick, but its price and availability are not confirmed for the new plan. Reopen it to look again." });
+        return;
+      }
+      retireSlotCards(s, slot.slotId);
+      slot.status = "failed";
+      s.event("slot.failed", { slotId: slot.slotId, agent: task.agent });
+      if (!slot.required) return;
+      const choices = [{ value: "retry", label: "Try again" }];
+      const actions: Record<string, unknown> = { retry: { type: "reopen", slotId: slot.slotId } };
+      if (slot.kind !== "route") { choices.push({ value: "skip", label: "Skip for now" }); actions.skip = { type: "waive", slotId: slot.slotId }; }
+      emitNotice(s, `failed:${slot.slotId}:${slot.inputsHash}:${task.id}:${task.finishedAt ?? ""}`, { severity: "warning", title: `${label} research hit a snag`, detail: "The search did not come back with usable results.", choices }, { actions }, slot.slotId);
+    }
+  }
+}
+
+const isDecidedOption = (s: TripState, slot: SlotRec): boolean => !!slot.decision && (slot.decision.optionId == null || s.option(slot.decision.optionId)?.status === "chosen");

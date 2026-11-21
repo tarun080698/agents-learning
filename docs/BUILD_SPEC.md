@@ -96,3 +96,22 @@ Supabase email + password, no email confirmation. Seeded test user: `test@trip.l
 | `packages/engine/src/**` (everything else), `packages/engine/test/**` | engine agent |
 | `packages/tools`, `packages/agents`, `packages/knowledge`, `apps/worker` | agents agent |
 | `apps/web`, `packages/ui`, `e2e/` | web agent |
+
+## M7: real-world trial runs (owner requirement, last build item)
+Before calling the build done, run 5–7 complete trips end to end **in the UI with real agents** (no mocks) and check that each plan
+makes sense in the real world. Cover: a short domestic hop (JFK → Chicago, 2 nights), long-haul (Vietnam 4N), a European city break,
+a family beach trip, a multi-base trip (10+ nights), a non-US origin, and one deliberately awkward request.
+Each run is judged on: correct parsing of origin/destination/dates; flights that a person would actually take (sane routing and
+duration for the distance, right airports, no detours through another continent); real, open venues near each other; day plans that
+fit opening hours and travel times; prices in a believable range; totals that add up; nothing left over from another destination.
+Fix every defect found, then re-run that trip.
+
+Engine rules that follow from this:
+- **Everything stays editable** at any point: origin and destination airports, dates, travelers, budget, each decision. Changing the
+  origin airport re-researches flights only.
+- **Flight sanity checks in code** (reject the candidate, do not show it): total duration must be within a believable band for the
+  great-circle distance (roughly distance/800 km/h + 1 h per stop + 2 h, with a hard ceiling of 2.2× the nonstop estimate);
+  every connection airport must lie reasonably along the way (detour ratio ≤ 1.6 on short/medium haul, ≤ 1.35 on long haul);
+  domestic and short-haul routes (< 3,000 km) allow at most one stop; origin/destination airports must match the brief.
+- **Mocks must never look like real research for a different trip.** Outside the Vietnam fixture story, mock output is derived from
+  the actual brief (right cities and airports, plausible distance-based durations) and the Studio shows a visible "Demo data" badge.

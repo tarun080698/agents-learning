@@ -1,0 +1,267 @@
+import type { Base, Brief, DaysData, FlightData, RouteData, SlotKind, StayData } from "@trip/protocol";
+import { inputsHash } from "./algos";
+import { addDays } from "./dates";
+import { cancelTasks, isDecided, isExternal, isLocked, isSettled, removeSlot, resetSlot, retireCard, retireSlotCards } from "./ops";
+import type { OptionRec, SlotRec, TripState } from "./state";
+
+export const STAY = "stay:";
+export const kindOf = (slotId: string): SlotKind => (slotId.startsWith(STAY) ? "stay" : (slotId as SlotKind));
+export const staySlotId = (baseId: string): string => `${STAY}${baseId}`;
+
+/* ------------------------------------------------------------------ */
+/* Lookups                                                              */
+/* ------------------------------------------------------------------ */
+
+/** The route everything downstream is researched for: the decided one, else the recommended (speculative) one. */
+export function workingRoute(s: TripState): (OptionRec & { data: RouteData }) | null {
+  const slot = s.slot("route");
+  if (!slot) return null;
+  const decided = s.option(slot.decision?.optionId);
+  if (decided && decided.data.kind === "route" && (isDecided(slot) || slot.status === "stale")) return decided as OptionRec & { data: RouteData };
+  const best = s.optionsOf("route").find((o) => o.status === "proposed" && o.role === "best_fit" && o.data.kind === "route");
+  return (best as (OptionRec & { data: RouteData }) | undefined) ?? null;
+}
+
+export const routeDecided = (s: TripState): boolean => isDecided(s.slot("route"));
+
+/** The option a slot will most likely end up with: the decision, else the current best fit. */
+export function likelyOption(s: TripState, slotId: string): OptionRec | null {
+  const slot = s.slot(slotId);
+  if (!slot) return null;
+  const decided = s.option(slot.decision?.optionId);
+  if (decided && (isDecided(slot) || slot.status === "stale")) return decided;
+  const proposed = s.optionsOf(slotId).filter((o) => o.status === "proposed");
+  return proposed.find((o) => o.role === "best_fit") ?? proposed[0] ?? null;
+}
+
+/**
+ * The day plan dining is researched against: the decided plan, or (speculatively) the one on offer.
+ * Null while the plan itself is still being composed.
+ */
+export function daysBasis(s: TripState): OptionRec | null {
+  const days = s.slot("days");
+  if (!days) return null;
+  if (isDecided(days) || days.status === "stale") return s.option(days.decision?.optionId) ?? null;
+  if (days.status !== "options_ready") return null;
+  return s.optionsOf("days").filter((o) => o.status === "proposed").pop() ?? null;
+}
+
+export function chosenOption(s: TripState, slotId: string): OptionRec | null {
+  const slot = s.slot(slotId);
+  if (!slot || !(isDecided(slot) || slot.status === "stale")) return null;
+  return s.option(slot.decision?.optionId) ?? null;
+}
+
+export function stayWindow(brief: Brief, route: RouteData, baseId: string): { checkIn: string; checkOut: string; base: Base } | null {
+  if (!brief.dates.start) return null;
+  let offset = 0;
+  for (const b of route.bases) {
+    if (b.id === baseId) return { checkIn: addDays(brief.dates.start, offset), checkOut: addDays(brief.dates.start, offset + b.nights), base: b };
+    offset += b.nights;
+  }
+  return null;
+}
+
+/** Route identity for downstream inputs: content, not the option row, so re-proposed identical shapes keep research valid. */
+export const routeKey = (r: RouteData): string => inputsHash({ bases: r.bases.map((b) => ({ id: b.id, nights: b.nights })), entry: r.entryAirport, exit: r.exitAirport });
+
+export const rejectedNames = (s: TripState, slotId: string): string[] =>
+  s.options.filter((o) => o.slotId === slotId && o.status === "rejected").map((o) => ("name" in o.data ? String(o.data.name) : o.title)).sort();
+
+export const curatorKey = (s: TripState, route: RouteData, brief: Brief = s.trip.brief): string =>
+  inputsHash({ route: routeKey(route), interests: brief.interests, pace: brief.pace, mustDo: brief.hard.mustDo, avoid: brief.hard.avoid, accessibility: brief.hard.accessibility, travelers: brief.travelers });
+
+export const discoveryKey = (s: TripState, route: RouteData, brief: Brief = s.trip.brief): string =>
+  inputsHash({ route: routeKey(route), start: brief.dates.start, end: brief.dates.end });
+
+const SLOT_ORDER: Record<string, number> = { brief: 0, route: 1, flights: 2, stay: 3, days: 4, dining: 5, logistics: 6, review: 7 };
+
+/** Slots in journey order (stays in route order), with their current labels. */
+export function orderedSlots(s: TripState): SlotRec[] {
+  const bases = workingRoute(s)?.data.bases.map((b) => staySlotId(b.id)) ?? [];
+  const key = (x: SlotRec): number => (SLOT_ORDER[x.kind] ?? 9) * 100 + Math.max(0, bases.indexOf(x.slotId));
+  return s.slots.map((x) => ({ ...x, label: s.slotMeta(x.slotId).label })).sort((a, b) => key(a) - key(b));
+}
+
+/* ------------------------------------------------------------------ */
+/* Inputs hashes                                                        */
+/* ------------------------------------------------------------------ */
+
+/** The exact inputs a slot is researched with. Null = not computable yet (something upstream is missing). */
+export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.brief): Record<string, unknown> | null {
+  const c = s.meta.slots[slotId]?.constraints ?? [];
+  const kind = kindOf(slotId);
+  if (kind === "route") {
+    if (!brief.destination || brief.nights == null) return null;
+    // Same fields the impact preview uses for a route: a new destination or trip length reshapes it; nothing else does.
+    return { destination: brief.destination.query.trim().toLowerCase(), nights: brief.nights, c };
+  }
+  const R = workingRoute(s);
+  if (!R) return null;
+  const route = R.data;
+  switch (kind) {
+    case "flights": {
+      if (!brief.dates.start || !brief.dates.end || !(brief.origin?.airport || brief.origin?.city)) return null;
+      return { entry: route.entryAirport, exit: route.exitAirport, origin: brief.origin, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, level: brief.budget.level, c };
+    }
+    case "stay": {
+      const w = stayWindow(brief, route, slotId.slice(STAY.length));
+      if (!w) return null;
+      return {
+        base: { id: w.base.id, nights: w.base.nights }, checkIn: w.checkIn, checkOut: w.checkOut, travelers: brief.travelers,
+        budget: { level: brief.budget.level, cap: brief.budget.cap }, accessibility: brief.hard.accessibility, c, exclude: rejectedNames(s, slotId),
+      };
+    }
+    case "logistics": {
+      if (!brief.dates.start || !brief.destination) return null;
+      return { route: routeKey(route), destination: brief.destination.query.trim().toLowerCase(), start: brief.dates.start, end: brief.dates.end, passport: brief.passportCountry, c };
+    }
+    case "days": {
+      if (!brief.dates.start) return null;
+      const pool = s.meta.activities;
+      if (!pool || pool.key !== curatorKey(s, route, brief)) return null;
+      const stays: Record<string, string> = {};
+      for (const b of route.bases) {
+        const slot = s.slot(staySlotId(b.id));
+        if (!slot) return null;
+        if (slot.status === "waived" || isExternal(slot)) { stays[b.id] = "none"; continue; }
+        const o = likelyOption(s, slot.slotId);
+        if (!o) return null;
+        stays[b.id] = o.id;
+      }
+      const fl = s.slot("flights");
+      let flights = "none";
+      if (fl && fl.status !== "waived" && fl.status !== "failed" && !isExternal(fl)) {
+        const o = likelyOption(s, "flights");
+        if (!o) return null;
+        flights = o.id;
+      }
+      return {
+        route: routeKey(route), start: brief.dates.start, pace: brief.pace ?? "moderate", travelers: brief.travelers, activities: pool.key, stays, flights,
+        anchors: s.meta.discovery.accepted.map((d) => `${d.id}@${d.suggestedDayIndex}`).sort(), c,
+      };
+    }
+    case "dining": {
+      const o = daysBasis(s);
+      if (!o || o.data.kind !== "days") return null;
+      return { days: inputsHash(o.data.days), dietary: brief.hard.dietary, level: brief.budget.level, travelers: brief.travelers, c };
+    }
+    case "review": {
+      const decisions: unknown[] = [];
+      for (const slot of [...s.slots].sort((a, b) => a.slotId.localeCompare(b.slotId))) {
+        if (slot.kind === "review" || slot.kind === "brief") continue;
+        if (slot.required && !isSettled(slot)) return null;
+        if (!slot.required && (slot.status === "researching" || slot.status === "options_ready" || slot.status === "stale")) return null;
+        const o = s.option(slot.decision?.optionId);
+        decisions.push([slot.slotId, slot.status === "waived" ? "waived" : slot.decision?.by ?? null, o?.id ?? null, o && slot.kind !== "logistics" ? inputsHash(o.data) : null]);
+      }
+      if (!isSettled(s.slot("brief"))) return null;
+      return { decisions, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, cap: brief.budget.cap };
+    }
+    default:
+      return null;
+  }
+}
+
+export function expectedHash(s: TripState, slotId: string, brief: Brief = s.trip.brief): string | null {
+  const inputs = slotInputs(s, slotId, brief);
+  return inputs ? inputsHash(inputs) : null;
+}
+
+/** Decided slots whose inputs would change if the brief became `next`. Drives the gate before a consequential edit. */
+export function affectedByBrief(s: TripState, next: Brief): SlotRec[] {
+  return s.slots.filter((slot) => {
+    if (slot.kind === "brief" || slot.kind === "review" || !isDecided(slot) || isExternal(slot)) return false;
+    const before = expectedHash(s, slot.slotId);
+    const after = expectedHash(s, slot.slotId, next);
+    return before !== after;
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Staleness resolver                                                   */
+/* ------------------------------------------------------------------ */
+
+function syncStaySlots(s: TripState): void {
+  const R = workingRoute(s);
+  const wanted = new Map((R?.data.bases ?? []).map((b) => [staySlotId(b.id), b] as const));
+  for (const slot of [...s.slots]) if (slot.kind === "stay" && !wanted.has(slot.slotId)) removeSlot(s, slot.slotId);
+  const spec = !routeDecided(s);
+  for (const [slotId, b] of wanted) {
+    const label = `Stay · ${b.name}`;
+    const slot = s.slot(slotId) ?? s.addSlot({ slotId, kind: "stay", required: true, dependsOn: ["route"], speculative: spec, label });
+    s.slotMeta(slotId).label = label;
+    slot.label = label;
+  }
+}
+
+function syncSpeculative(s: TripState): void {
+  const routeOk = routeDecided(s);
+  const stays = s.slots.filter((x) => x.kind === "stay");
+  const staysOk = stays.every((x) => isSettled(x));
+  for (const slot of s.slots) {
+    if (slot.kind === "flights" || slot.kind === "stay" || slot.kind === "logistics") slot.speculative = !routeOk;
+    else if (slot.kind === "days") slot.speculative = !routeOk || !staysOk;
+    else if (slot.kind === "dining") slot.speculative = !isDecided(s.slot("days"));
+    else slot.speculative = false;
+  }
+}
+
+/** Decided slot whose inputs changed: keep the decision visible, remember it, and let the planner re-validate quietly. */
+export function markStale(s: TripState, slot: SlotRec): void {
+  const o = s.option(slot.decision?.optionId);
+  const d = o?.data;
+  s.slotMeta(slot.slotId).prior = {
+    optionId: o?.id ?? null, by: slot.decision?.by ?? "user", reason: slot.decision?.reason ?? null,
+    name: d ? (d.kind === "stay" ? d.name : d.kind === "flights" ? d.summary : d.kind === "route" ? d.name : o?.title ?? null) : null,
+    amount: d && (d.kind === "stay" || d.kind === "flights") ? d.price.amount : null,
+  };
+  slot.status = "stale";
+  cancelTasks(s, (t) => t.slotId === slot.slotId && t.agent !== "experience_curator");
+  retireSlotCards(s, slot.slotId);
+  s.event("slot.stale", { slotId: slot.slotId });
+}
+
+/**
+ * Runs on every tick before planning: keeps stay slots in step with the working route, keeps `speculative`
+ * flags right, and compares each slot's stored inputs hash with what its inputs are now.
+ */
+export function reconcile(s: TripState): void {
+  if (!s.meta.intakeDone || isLocked(s)) return;
+  syncStaySlots(s);
+  const R = workingRoute(s);
+
+  // Discoveries belong to one route + dates; anything else is dropped.
+  const dKey = R ? discoveryKey(s, R.data) : null;
+  if (s.meta.discovery.key && s.meta.discovery.key !== dKey) {
+    cancelTasks(s, (t) => t.agent === "discovery_scout");
+    for (const c of s.cards) if (c.payload.type === "discovery" && (c.state === "shown" || c.state === "candidate")) retireCard(s, c);
+    const baseIds = new Set((R?.data.bases ?? []).map((b) => b.id));
+    s.meta.discovery = { key: null, pool: [], shown: [], chapters: s.meta.discovery.chapters, accepted: s.meta.discovery.accepted.filter((d) => baseIds.has(d.baseId)) };
+  }
+  // Same for the activity pool: curated for one route and one set of interests.
+  const cKey = R ? curatorKey(s, R.data) : null;
+  cancelTasks(s, (t) => t.agent === "experience_curator" && t.key !== `experience_curator:days:${cKey}`);
+  if (s.meta.activities && s.meta.activities.key !== cKey) s.meta.activities = null;
+
+  for (const slot of [...s.slots]) {
+    if (slot.kind === "brief" || slot.status === "waived" || isExternal(slot) || slot.inputsHash == null) continue;
+    const expected = expectedHash(s, slot.slotId);
+    if (expected === slot.inputsHash) continue;
+    if (isDecided(slot)) {
+      if (expected != null) markStale(s, slot);
+    } else if (slot.status === "stale") {
+      if (expected != null) cancelTasks(s, (t) => t.slotId === slot.slotId && t.agent !== "experience_curator");
+    } else if (slot.status === "researching" || slot.status === "options_ready" || slot.status === "failed") {
+      const keep = R ? `experience_curator:days:${curatorKey(s, R.data)}` : null;
+      resetSlot(s, slot, { keepTask: (t) => t.key === keep });
+    }
+  }
+  syncSpeculative(s);
+}
+
+export function daysOf(o: OptionRec | null | undefined): DaysData["days"] {
+  return o && o.data.kind === "days" ? o.data.days : [];
+}
+export const asStay = (o: OptionRec | null | undefined): StayData | null => (o && o.data.kind === "stay" ? o.data : null);
+export const asFlights = (o: OptionRec | null | undefined): FlightData | null => (o && o.data.kind === "flights" ? o.data : null);
