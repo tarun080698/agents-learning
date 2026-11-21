@@ -1,0 +1,201 @@
+import type { Action, Card, TripOption, TripView } from "@trip/protocol";
+
+export interface ActionMeta {
+  /** For edit_brief coming from an assumption chip: what the chip should read while the engine catches up. */
+  assumption?: { field: string; label: string };
+}
+
+export interface PendingAction {
+  id: number;
+  action: Action;
+  at: string;
+  meta?: ActionMeta;
+}
+
+function findCard(view: TripView, cardId: string): Card | undefined {
+  return view.feed.find((c) => c.id === cardId);
+}
+
+function estimateCost(view: TripView, option: TripOption): { amount: number; freshness: "live" | "recent" | "estimate" } | null {
+  const d = option.data;
+  if (d.kind === "flights") return { amount: d.price.amount, freshness: d.price.freshness };
+  if (d.kind === "stay") {
+    let nights = 1;
+    for (const o of Object.values(view.options)) {
+      if (o.data.kind !== "route") continue;
+      const base = o.data.bases.find((b) => b.id === d.baseId);
+      if (base && (o.status === "chosen" || nights === 1)) nights = base.nights;
+    }
+    return { amount: d.price.amount * (d.price.basis === "per_night" ? nights : 1), freshness: d.price.freshness };
+  }
+  return null;
+}
+
+function decideSlot(view: TripView, slotId: string, optionId: string | null, by: "user" | "delegated", at: string): void {
+  const slot = view.slots.find((s) => s.slotId === slotId);
+  if (slot) {
+    const wasDecided = slot.status === "decided" || slot.status === "locked";
+    slot.status = "decided";
+    slot.decision = { optionId, by, reason: null, external: null, at };
+    if (!wasDecided && slot.required) view.progress.decided = Math.min(view.progress.required, view.progress.decided + 1);
+  }
+  if (!optionId) return;
+  const option = view.options[optionId];
+  if (!option) return;
+  for (const o of Object.values(view.options)) {
+    if (o.slotId === slotId && o.status === "chosen") o.status = "proposed";
+  }
+  option.status = "chosen";
+
+  const cost = estimateCost(view, option);
+  if (cost && !view.budget.lines.some((l) => l.slotId === slotId)) {
+    view.budget.lines.push({ slotId, label: slot?.label ?? option.title, amount: cost.amount, freshness: cost.freshness });
+    view.budget.total += cost.amount;
+  }
+
+  // Map: the chosen candidate becomes a real pin, the other candidates of that slot go away.
+  const siblings = new Set(Object.values(view.options).filter((o) => o.slotId === slotId).map((o) => o.id));
+  view.map = view.map.filter((f) => !(f.kind === "pin" && f.role === "candidate" && f.optionId && siblings.has(f.optionId) && f.optionId !== optionId));
+  for (const f of view.map) {
+    if (f.kind === "pin" && f.role === "candidate" && f.optionId === optionId) f.role = option.data.kind === "stay" ? "stay" : "base";
+  }
+}
+
+function mutate(view: TripView, p: PendingAction): void {
+  const a = p.action;
+  switch (a.type) {
+    case "say": {
+      view.feed.push({
+        id: `optimistic-${p.id}`, tripId: view.trip.id, slotId: null, state: "shown",
+        payload: { type: "user_message", text: a.text }, score: {}, shownAt: p.at, createdAt: p.at,
+      });
+      return;
+    }
+    case "answer": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "ask") return;
+      for (const q of card.payload.questions) {
+        const v = a.answers[q.id];
+        if (v != null) q.answer = v;
+      }
+      if (card.payload.questions.every((q) => q.answer != null)) card.state = "answered";
+      return;
+    }
+    case "edit_brief": {
+      // Reflect the edit on any visible assumption chip; the engine reconciles the real brief.
+      const edit = p.meta?.assumption;
+      if (!edit) return;
+      const { field, label } = edit;
+      for (const card of view.feed) {
+        if (card.payload.type !== "ask") continue;
+        for (const as of card.payload.assumptions) if (as.field === field) { as.label = label; as.source = "stated"; as.confidence = 1; }
+      }
+      return;
+    }
+    case "duel_pick": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "duel") return;
+      card.payload.picked = a.choice;
+      card.state = "answered";
+      return;
+    }
+    case "choose":
+    case "delegate": {
+      const card = [...view.feed].reverse().find((c) => c.payload.type === "options" && c.payload.slotId === a.slotId && c.state === "shown");
+      const optionId = a.type === "choose" ? a.optionId : card && card.payload.type === "options" ? card.payload.pickId : null;
+      if (card && card.payload.type === "options" && optionId) {
+        card.payload.chosenId = optionId;
+        card.payload.delegated = a.type === "delegate";
+        card.state = "answered";
+      }
+      if (optionId) decideSlot(view, a.slotId, optionId, a.type === "delegate" ? "delegated" : "user", p.at);
+      return;
+    }
+    case "reject": {
+      const option = view.options[a.optionId];
+      if (option) { option.status = "rejected"; option.rejection = a.reason ?? null; }
+      view.map = view.map.filter((f) => !(f.kind === "pin" && f.role === "candidate" && f.optionId === a.optionId));
+      return;
+    }
+    case "accept": {
+      const card = findCard(view, a.cardId);
+      if (!card) return;
+      const pl = card.payload;
+      if (pl.type === "day_plan" || pl.type === "dining" || pl.type === "checklist") {
+        pl.accepted = true;
+        card.state = "answered";
+        decideSlot(view, pl.slotId, pl.optionId, "user", p.at);
+      }
+      return;
+    }
+    case "discovery": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "discovery") return;
+      card.payload.accepted = a.accept;
+      card.state = "answered";
+      return;
+    }
+    case "notice_choice": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "notice") return;
+      card.payload.choice = a.choice;
+      card.state = "answered";
+      return;
+    }
+    case "checklist_set": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "checklist") return;
+      const item = card.payload.items.find((i) => i.id === a.itemId);
+      if (item) item.choice = a.choice;
+      return;
+    }
+    case "memory_answer": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "memory_prompt") return;
+      card.payload.choice = a.choice;
+      card.state = "answered";
+      return;
+    }
+    case "gate": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "gate") return;
+      card.payload.accepted = a.accept;
+      card.state = "answered";
+      return;
+    }
+    case "lock": {
+      const card = [...view.feed].reverse().find((c) => c.payload.type === "review");
+      if (card && card.payload.type === "review") { card.payload.locked = true; card.state = "answered"; }
+      return;
+    }
+    case "reopen": {
+      const slot = view.slots.find((s) => s.slotId === a.slotId);
+      if (slot && (slot.status === "decided" || slot.status === "locked")) {
+        slot.status = "options_ready";
+        if (slot.required) view.progress.decided = Math.max(0, view.progress.decided - 1);
+      }
+      return;
+    }
+    case "waive": {
+      const slot = view.slots.find((s) => s.slotId === a.slotId);
+      if (slot) slot.status = "waived";
+      return;
+    }
+    default:
+      return; // refine, express, undo, focus, explain, amend, bring_own: the engine answers; the lane shows who is working
+  }
+}
+
+/** Server view + every in-flight action replayed on top. Pure: never mutates its input. */
+export function applyOptimistic(server: TripView, pending: PendingAction[]): TripView {
+  if (pending.length === 0) return server;
+  const view = structuredClone(server);
+  for (const p of pending) {
+    try {
+      mutate(view, p);
+    } catch {
+      /* an optimistic patch must never break rendering; the next server view corrects it */
+    }
+  }
+  return view;
+}

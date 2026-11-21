@@ -1,0 +1,128 @@
+"use client";
+
+import type { Card, CardPayload } from "@trip/protocol";
+import { ArrowRight, Check, Link2, Plane } from "lucide-react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { clock, hashString, money } from "@/lib/format";
+import { useStudio } from "../studio/context";
+import { useToast } from "../ui/Toast";
+
+type Reveal = Extract<CardPayload, { type: "reveal" }>;
+
+const CONFETTI_COLORS = ["var(--accent)", "var(--d0)", "var(--d1)", "var(--d2)", "var(--d3)", "var(--paper)"];
+
+function Confetti({ seed }: { seed: string }) {
+  const pieces = useMemo(() => {
+    const h = hashString(seed);
+    return Array.from({ length: 28 }, (_, i) => {
+      const r = (n: number) => ((Math.imul(h ^ (i * 2654435761), n) >>> 0) % 1000) / 1000;
+      const angle = r(31) * Math.PI * 2;
+      const dist = 120 + r(17) * 220;
+      return { id: i, tx: Math.cos(angle) * dist, ty: Math.sin(angle) * dist * 0.7 - 60, rot: (r(7) - 0.5) * 900, delay: 380 + r(13) * 160, color: CONFETTI_COLORS[i % CONFETTI_COLORS.length], w: 5 + r(5) * 6, round: i % 3 === 0 };
+    });
+  }, [seed]);
+  return (
+    <div className="pointer-events-none absolute right-[18%] top-1/2 z-30" aria-hidden>
+      {pieces.map((p) => (
+        <span
+          key={p.id} className="absolute block"
+          style={{ width: p.w, height: p.round ? p.w : p.w * 1.8, borderRadius: p.round ? 999 : 1.5, background: p.color, opacity: 0, animation: `confetti 1100ms cubic-bezier(0.15,0.8,0.3,1) ${p.delay}ms both`, ["--tx" as string]: `${p.tx}px`, ["--ty" as string]: `${p.ty}px`, ["--rot" as string]: `${p.rot}deg` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** The one celebratory moment: the plan becomes a boarding pass and gets its stamp. */
+export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
+  const { view, fixture, isLive } = useStudio();
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const live = isLive(card.id);
+
+  const flight = Object.values(view.options).find((o) => o.data.kind === "flights" && o.status === "chosen");
+  const route = Object.values(view.options).find((o) => o.data.kind === "route" && o.status === "chosen");
+  const from = flight?.data.kind === "flights" ? flight.data.outbound.from : view.trip.brief.origin?.airport ?? null;
+  const to = flight?.data.kind === "flights" ? flight.data.outbound.to : route?.data.kind === "route" ? route.data.entryAirport : null;
+  const elapsed = card.shownAt ? (Date.parse(card.shownAt) - Date.parse(view.trip.createdAt)) / 1000 : null;
+  const dossierHref = fixture ? "/dev/dossier" : `/trips/${view.trip.id}/dossier`;
+  const token = payload.shareToken ?? view.trip.shareToken;
+  const sharePath = token ? (fixture ? "/dev/share" : `/share/${token}`) : null;
+
+  const copy = async () => {
+    if (!sharePath) return;
+    const url = `${window.location.origin}${sharePath}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      toast.ok("Share link copied");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt("Copy the share link", url);
+    }
+  };
+
+  return (
+    <section aria-label={`${payload.title} is ready`} className="relative" data-testid="reveal">
+      {live ? <Confetti seed={card.id} /> : null}
+      <div className="relative overflow-hidden rounded-[26px] bg-ink text-paper shadow-pop">
+        <div className="pointer-events-none absolute -right-14 -top-16 size-40 rounded-full bg-accent" aria-hidden />
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+          <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/10 to-transparent" style={{ animation: live ? "sheen 1400ms ease-out 700ms both" : undefined, transform: "translateX(-120%)" }} />
+        </div>
+        <div className="relative grid desk:grid-cols-[1fr_auto]">
+          <div className="p-5 desk:p-7">
+            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] opacity-60"><Plane size={12} aria-hidden />Boarding pass · Trip Studio</div>
+            <h3 className="mt-3 font-display text-[44px] leading-[0.98] tracking-[-0.015em] desk:text-[58px]">{payload.title}</h3>
+            <div className="mt-3 flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[15px] opacity-75">{payload.subtitle}</p>
+                {from && to ? (
+                  <div className="mt-4 flex items-center gap-3 font-mono">
+                    <span className="text-[24px] font-medium tracking-wide">{from}</span>
+                    <span className="relative h-px w-16 bg-paper/35 desk:w-28"><Plane size={14} className="absolute left-1/2 top-1/2 box-content -translate-x-1/2 -translate-y-1/2 rotate-45 bg-ink px-1" aria-hidden /></span>
+                    <span className="text-[24px] font-medium tracking-wide">{to}</span>
+                  </div>
+                ) : null}
+              </div>
+              <div className={`pointer-events-none relative grid size-[88px] shrink-0 place-items-center rounded-full border-[3px] border-accent-ink/90 bg-accent text-center text-accent-ink ${live ? "anim-stamp" : "-rotate-[9deg]"}`} data-testid="stamp" aria-hidden>
+                <span className="absolute inset-[5px] rounded-full border border-dashed border-accent-ink/60" />
+                <span className="font-mono text-[9px] uppercase leading-tight tracking-[0.18em]">Plan<br /><b className="font-display text-[22px] font-normal normal-case tracking-normal">Locked</b><br />v{payload.version}</span>
+              </div>
+            </div>
+          </div>
+          <div className="relative flex items-stretch desk:w-[230px]">
+            <div className="absolute inset-x-5 top-0 border-t border-dashed border-paper/30 desk:inset-x-auto desk:inset-y-5 desk:left-0 desk:border-l desk:border-t-0" aria-hidden />
+            <span className="absolute -left-3 -top-3 size-6 rounded-full bg-paper desk:left-[-12px] desk:top-[-12px]" aria-hidden />
+            <span className="absolute -right-3 -top-3 size-6 rounded-full bg-paper desk:bottom-[-12px] desk:left-[-12px] desk:right-auto desk:top-auto" aria-hidden />
+            <div className="relative flex w-full flex-row items-end justify-between gap-4 p-5 desk:flex-col desk:items-start desk:justify-between desk:p-7">
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 desk:grid-cols-1">
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Status</dt><dd className="font-display text-[24px] leading-tight">Ready · v{payload.version}</dd></div>
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Total</dt><dd className="font-display text-[24px] leading-tight tnum">{money(payload.total, payload.currency)}</dd></div>
+                {elapsed != null && elapsed > 0 && elapsed < 3600 ? <div className="hidden desk:block"><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Planned in</dt><dd className="font-mono text-[15px] tnum">{clock(elapsed)}</dd></div> : null}
+              </dl>
+              <div className="barcode h-9 w-24 shrink-0 opacity-70 desk:w-full" aria-hidden />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Link href={dossierHref} className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="open-dossier">
+          Open the dossier <ArrowRight size={16} aria-hidden />
+        </Link>
+        {sharePath ? (
+          <button type="button" onClick={() => void copy()} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold transition-transform duration-100 hover:bg-sunken active:scale-[0.96]" data-testid="copy-share">
+            {copied ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}{copied ? "Copied" : "Copy share link"}
+          </button>
+        ) : null}
+        <span className="hidden flex-wrap gap-1.5 desk:flex">
+          {[["Itinerary", "itinerary"], ["Calendar", "itinerary"], ["Checklist", "checklist"], ["Taxi sheet", "taxi"], ["Packing", "packing"]].map(([label, tab]) => (
+            <Link key={label} href={`${dossierHref}?tab=${tab}`} className="inline-flex h-8 items-center rounded-full bg-sunken px-3 text-[12.5px] font-medium text-ink-2 hover:text-ink">{label}</Link>
+          ))}
+        </span>
+      </div>
+    </section>
+  );
+}

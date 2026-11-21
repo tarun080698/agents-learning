@@ -1,0 +1,65 @@
+{
+  "note": "Fixture photos for /dev routes only. All from Wikimedia Commons under CC0 or public domain.",
+  "photos": {
+    "lanterns.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Hoi_An_-_HoiAn1435.jpg",
+      "title": "File:Hoi An - HoiAn1435.jpg",
+      "license": "CC0"
+    },
+    "lanterns2.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Glowing_Paper_Lanterns_(Unsplash).jpg",
+      "title": "File:Glowing Paper Lanterns (Unsplash).jpg",
+      "license": "CC0"
+    },
+    "beach.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Bai_bien_My_Khe.jpg",
+      "title": "File:Bai bien My Khe.jpg",
+      "license": "Public domain"
+    },
+    "mykhe.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Da_Nang,_Vietnam.jpg",
+      "title": "File:Da Nang, Vietnam.jpg",
+      "license": "CC0"
+    },
+    "dragon.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Dragon_Bridge,_Da_Nang,_2026_04_30_Reunification_Day_anniversary.jpg",
+      "title": "File:Dragon Bridge, Da Nang, 2026 04 30 Reunification Day anniversary.jpg",
+      "license": "CC0"
+    },
+    "river.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Hoi_An_-_HoiAn1441.jpg",
+      "title": "File:Hoi An - HoiAn1441.jpg",
+      "license": "CC0"
+    },
+    "streetfood.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Special_Baguette_(B%C3%A1nh_m%C3%AC)_-_Banh_Mi_Ancient_Saigon_2024-12-20.jpg",
+      "title": "File:Special Baguette (B\u00e1nh m\u00ec) - Banh Mi Ancient Saigon 2024-12-20.jpg",
+      "license": "CC0"
+    },
+    "myson.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Yoni_(My_Son).JPG",
+      "title": "File:Yoni (My Son).JPG",
+      "license": "Public domain"
+    },
+    "marble.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Ngu_hanh_son_toan_canh.jpg",
+      "title": "File:Ngu hanh son toan canh.jpg",
+      "license": "Public domain"
+    },
+    "basket.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Basket_Boat_and_the_Bamboo_forest_(Unsplash).jpg",
+      "title": "File:Basket Boat and the Bamboo forest (Unsplash).jpg",
+      "license": "CC0"
+    },
+    "market.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Street_market_-_Da_Nang,_Vietnam_-_DSC02400.JPG",
+      "title": "File:Street market - Da Nang, Vietnam - DSC02400.JPG",
+      "license": "CC0"
+    },
+    "oldtown.jpg": {
+      "source": "https://commons.wikimedia.org/wiki/File:Hoi_An_-_HoiAn1457.jpg",
+      "title": "File:Hoi An - HoiAn1457.jpg",
+      "license": "CC0"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "@trip/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p ${WEB_PORT:-4100}",
+    "build": "next build",
+    "start": "next start -p ${WEB_PORT:-4100}",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.119.2",
+    "@trip/engine": "workspace:*",
+    "@trip/protocol": "workspace:*",
+    "@trip/tools": "workspace:*",
+    "@vis.gl/react-google-maps": "^1.10.2",
+    "lucide-react": "^1.76.0",
+    "motion": "^14.14.0",
+    "next": "^16.4.6",
+    "postgres": "^3.4.9",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/google.maps": "^3.67.0",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
+  }
+}
