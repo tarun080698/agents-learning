@@ -1,0 +1,3 @@
+{ "name": "@trip/evals", "version": "0.0.0", "private": true, "type": "module",
+  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run --passWithNoTests" },
+  "dependencies": { "@trip/protocol": "workspace:*", "@trip/engine": "workspace:*", "@trip/agents": "workspace:*" } }

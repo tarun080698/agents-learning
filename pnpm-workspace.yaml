@@ -1,5 +1,8 @@
 packages:
-  - .
-ignoredBuiltDependencies:
-  - sharp
-  - unrs-resolver
+  - apps/*
+  - packages/*
+  - evals
+allowBuilds:
+  esbuild: true
+  sharp: true
+  unrs-resolver: false

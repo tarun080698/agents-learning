@@ -1,0 +1,156 @@
+import { z } from "zod";
+import { Assumption, BudgetSummary, ChecklistItem, DayPlan, DiningPick, Finding, Source, Trait } from "./domain";
+
+/**
+ * Cards are everything the conversation lane shows. The Director creates them as `candidate`
+ * and releases them (`shown`). Answered cards stay in the feed, read-only.
+ * The feed = cards with state shown|answered, ordered by shownAt.
+ */
+
+const base = { title: z.string().nullable().default(null) };
+
+export const UserMessageCard = z.object({ type: z.literal("user_message"), text: z.string() });
+export const MessageCard = z.object({ type: z.literal("message"), text: z.string() }); // Concierge, <= 2 sentences
+
+export const AskCard = z.object({
+  type: z.literal("ask"),
+  ...base,
+  assumptions: z.array(Assumption).default([]), // editable chips shown above the questions
+  questions: z.array(z.object({
+    id: z.string(), // "dates" | "origin" | "destination" | "nights" | custom
+    prompt: z.string(),
+    input: z.enum(["chips", "date_range", "text"]),
+    chips: z.array(z.object({ value: z.string(), label: z.string() })).default([]),
+    answer: z.string().nullable().default(null),
+  })).max(2),
+});
+
+export const DuelCard = z.object({
+  type: z.literal("duel"),
+  trait: Trait,
+  infoGain: z.number(),
+  a: z.object({ label: z.string(), image: z.string().nullable().default(null), delta: z.number() }), // delta applied to trait mean if picked
+  b: z.object({ label: z.string(), image: z.string().nullable().default(null), delta: z.number() }),
+  picked: z.enum(["a", "b", "skip"]).nullable().default(null),
+});
+
+export const OptionsCard = z.object({
+  type: z.literal("options"),
+  ...base,
+  slotId: z.string(),
+  optionIds: z.array(z.string()).min(1).max(3), // order: best_fit, best_value, wildcard
+  pickId: z.string(), // the recommendation
+  because: z.string(),
+  refineChips: z.array(z.string()).default([]),
+  chosenId: z.string().nullable().default(null),
+  delegated: z.boolean().default(false),
+});
+
+export const NoticeCard = z.object({
+  type: z.literal("notice"),
+  severity: z.enum(["info", "warning", "critical"]),
+  title: z.string(),
+  detail: z.string(),
+  choices: z.array(z.object({ value: z.string(), label: z.string() })).default([]),
+  choice: z.string().nullable().default(null),
+  sources: z.array(Source).default([]),
+});
+
+export const DiscoveryCard = z.object({
+  type: z.literal("discovery"),
+  discoveryId: z.string(),
+  title: z.string(),
+  detail: z.string(),
+  image: z.string().nullable().default(null),
+  addLabel: z.string(), // "Add to Day 1"
+  accepted: z.boolean().nullable().default(null),
+  sources: z.array(Source).default([]),
+});
+
+export const DayPlanCard = z.object({
+  type: z.literal("day_plan"),
+  ...base,
+  slotId: z.literal("days"),
+  optionId: z.string(),
+  days: z.array(DayPlan),
+  findings: z.array(Finding).default([]), // Critic notes attached to the plan
+  accepted: z.boolean().default(false),
+});
+
+export const DiningCard = z.object({
+  type: z.literal("dining"),
+  slotId: z.literal("dining"),
+  optionId: z.string(),
+  picks: z.array(DiningPick),
+  summary: z.string(),
+  accepted: z.boolean().default(false),
+});
+
+export const ChecklistCard = z.object({
+  type: z.literal("checklist"),
+  slotId: z.literal("logistics"),
+  optionId: z.string(),
+  items: z.array(ChecklistItem),
+  accepted: z.boolean().default(false),
+});
+
+export const MemoryPromptCard = z.object({
+  type: z.literal("memory_prompt"),
+  key: z.string(),
+  label: z.string(), // "Remember that you like staying walkable to the center?"
+  value: z.unknown(),
+  choice: z.enum(["remember", "trip_only"]).nullable().default(null),
+});
+
+export const ImpactPreview = z.object({ reopens: z.array(z.string()), rechecks: z.array(z.string()), keeps: z.array(z.string()) }); // slot labels
+export type ImpactPreview = z.infer<typeof ImpactPreview>;
+
+export const GateCard = z.object({
+  type: z.literal("gate"),
+  gate: z.enum(["change_brief", "lock", "amend", "express"]),
+  title: z.string(),
+  detail: z.string(),
+  impact: ImpactPreview.nullable().default(null),
+  pendingAction: z.unknown().nullable().default(null), // the action applied on accept
+  confirmLabel: z.string(),
+  cancelLabel: z.string().default("Cancel"),
+  accepted: z.boolean().nullable().default(null),
+});
+
+export const ReviewCard = z.object({
+  type: z.literal("review"),
+  findings: z.array(Finding),
+  budget: BudgetSummary,
+  canLock: z.boolean(),
+  locked: z.boolean().default(false),
+});
+
+export const RevealCard = z.object({
+  type: z.literal("reveal"),
+  title: z.string(),
+  subtitle: z.string(),
+  version: z.number().int(),
+  total: z.number(),
+  currency: z.string(),
+  shareToken: z.string().nullable().default(null),
+});
+
+export const CardPayload = z.discriminatedUnion("type", [
+  UserMessageCard, MessageCard, AskCard, DuelCard, OptionsCard, NoticeCard, DiscoveryCard, DayPlanCard,
+  DiningCard, ChecklistCard, MemoryPromptCard, GateCard, ReviewCard, RevealCard,
+]);
+export type CardPayload = z.infer<typeof CardPayload>;
+export type CardType = CardPayload["type"];
+
+export const CardState = z.enum(["candidate", "shown", "answered", "retired"]);
+export const Card = z.object({
+  id: z.string(),
+  tripId: z.string(),
+  slotId: z.string().nullable(),
+  state: CardState,
+  payload: CardPayload,
+  score: z.object({ readiness: z.number(), leverage: z.number(), infoGain: z.number(), urgency: z.number() }).partial().default({}),
+  shownAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Card = z.infer<typeof Card>;

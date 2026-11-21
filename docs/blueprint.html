@@ -1,0 +1,1686 @@
+<title>Agentic Trip Engine</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root {
+  /* Layout: long-form product + engineering blueprint. Contents rail on wide screens, one column on phones; the Studio simulator and diagrams scroll inside their own frames. */
+  --bg: #F4F7F5;
+  --surface: #FFFFFF;
+  --surface-2: #E9EFEC;
+  --ink: #13201C;
+  --muted: #56665F;
+  --line: #D3DDD8;
+  --edge: #8A9A93;
+  --accent: #0A7A60;
+  --accent-soft: #DCEFE8;
+  --on-accent: #FFFFFF;
+  --gate: #A86400;
+  --gate-soft: #FAEBD2;
+  --info: #2C5BB0;
+  --info-soft: #E2E9F7;
+  --stale: #BE3B28;
+  --stale-soft: #FAE1DC;
+  --sea: #D9E8EC;
+  --land: #F1F5F0;
+  --land-line: #AFC1B9;
+  --river: #9CC3D1;
+  --day1: #0A7A60; --day2: #A86400; --day3: #2C5BB0; --day4: #A8366A; --day5: #4C5C55;
+  --font-display: "Bricolage Grotesque", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F1513; --surface: #151D1A; --surface-2: #1C2723; --ink: #E3ECE8; --muted: #9AAAA3;
+    --line: #2B3934; --edge: #64766F; --accent: #3FC79F; --accent-soft: #15382E; --on-accent: #0F1513; --gate: #EFA640;
+    --gate-soft: #3A2B12; --info: #86AAF2; --info-soft: #1A2740; --stale: #F27E69; --stale-soft: #3E1F1A;
+    --sea: #10202A; --land: #1B2723; --land-line: #3C4F48; --river: #2F5566;
+    --day1: #3FC79F; --day2: #EFA640; --day3: #86AAF2; --day4: #E77BAA; --day5: #A9B8B1;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F1513; --surface: #151D1A; --surface-2: #1C2723; --ink: #E3ECE8; --muted: #9AAAA3;
+  --line: #2B3934; --edge: #64766F; --accent: #3FC79F; --accent-soft: #15382E; --on-accent: #0F1513; --gate: #EFA640;
+  --gate-soft: #3A2B12; --info: #86AAF2; --info-soft: #1A2740; --stale: #F27E69; --stale-soft: #3E1F1A;
+  --sea: #10202A; --land: #1B2723; --land-line: #3C4F48; --river: #2F5566;
+  --day1: #3FC79F; --day2: #EFA640; --day3: #86AAF2; --day4: #E77BAA; --day5: #A9B8B1;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { background: var(--bg); color: var(--ink); font: 400 15.5px/1.62 var(--font-body); -webkit-font-smoothing: antialiased; }
+.page { max-width: 1260px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 96px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+:not(pre) > code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+h1, h2, h3, h4 { font-family: var(--font-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+p { margin: 0; }
+.eyebrow { font: 500 12px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); }
+.small { font-size: 13.5px; }
+
+/* Header */
+.hero { display: grid; gap: 22px; padding-bottom: 36px; border-bottom: 1px solid var(--line); margin-bottom: 40px; }
+.hero h1 { font-size: clamp(38px, 6vw, 64px); font-weight: 700; line-height: 1.02; }
+.hero .lede { font-size: 18px; max-width: 66ch; color: var(--muted); }
+.hero .lede strong { color: var(--ink); font-weight: 600; }
+.pass { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; max-width: 1000px; }
+.pass > div { padding: 18px 22px; display: grid; gap: 10px; min-width: 0; }
+.pass .out { border-left: 2px dashed var(--line); background: var(--accent-soft); }
+.pass .k { font: 500 11px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.pass .quote { font: 500 19px/1.35 var(--font-display); }
+.pass .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font: 400 12px/1.5 var(--font-mono); color: var(--muted); }
+.pass .facts b { color: var(--ink); font-weight: 500; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.newbox { max-width: 1000px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 14px 18px; display: grid; gap: 8px; }
+.newbox ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; font-size: 14px; }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+@media (min-width: 1120px) { .layout { grid-template-columns: 196px minmax(0, 1fr); gap: 52px; } }
+.toc { font-size: 13.5px; }
+.toc .eyebrow { margin-bottom: 10px; }
+.toc ol { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.toc a { display: block; color: var(--muted); text-decoration: none; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
+.toc a:hover { color: var(--ink); }
+@media (min-width: 1120px) {
+  .toc nav { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); }
+  .toc ol { flex-direction: column; gap: 1px; }
+  .toc a { border: 0; background: none; padding: 4px 10px; border-left: 2px solid transparent; border-radius: 0; }
+  .toc a.active { color: var(--ink); border-left-color: var(--accent); font-weight: 500; }
+}
+main { min-width: 0; display: grid; gap: 76px; }
+section { display: grid; gap: 20px; min-width: 0; scroll-margin-top: 24px; }
+section > header { display: grid; gap: 8px; }
+section h2 { font-size: clamp(26px, 3.4vw, 34px); font-weight: 700; line-height: 1.12; }
+section > header p { color: var(--muted); max-width: 70ch; font-size: 16px; }
+h3 { font-size: 18px; font-weight: 700; line-height: 1.3; }
+.prose { display: grid; gap: 12px; max-width: 72ch; min-width: 0; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 900px) { .split.two { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
+
+/* Chips & buttons */
+.chip { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1 var(--font-mono); padding: 6px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); white-space: nowrap; }
+.chip .d { width: 8px; height: 8px; border-radius: 50%; background: var(--edge); flex: none; }
+.chip.ok { background: var(--accent-soft); border-color: transparent; } .chip.ok .d { background: var(--accent); }
+.chip.gate { background: var(--gate-soft); border-color: transparent; } .chip.gate .d { background: var(--gate); }
+.chip.info { background: var(--info-soft); border-color: transparent; } .chip.info .d { background: var(--info); }
+.chip.bad { background: var(--stale-soft); border-color: transparent; } .chip.bad .d { background: var(--stale); }
+.chips, .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.btn { font: 600 14px/1 var(--font-body); padding: 11px 16px; border-radius: 8px; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; }
+.btn:hover { opacity: .9; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn.small { padding: 9px 13px; font-size: 13.5px; }
+.btn:disabled { opacity: .4; cursor: default; }
+.mbtn { font: 600 12.5px/1 var(--font-body); padding: 8px 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); white-space: nowrap; }
+.mbtn.primary, .mbtn.picked { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { font: 500 11px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); }
+td:first-child { font-weight: 600; }
+.wide { min-width: 820px; }
+td .mono { white-space: nowrap; }
+
+/* Metric strip */
+.targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.targets div { background: var(--surface); padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+.targets b { font: 700 26px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.targets span { font-size: 13px; color: var(--muted); }
+
+/* Tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.tile.hi { border-color: var(--accent); }
+.tile .tag { font: 500 11px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.tile p, .tile li { font-size: 14px; color: var(--muted); }
+.tile ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.tile li b, .tile p b { color: var(--ink); font-weight: 600; }
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.principles div { background: var(--surface); padding: 16px 18px; display: grid; gap: 6px; align-content: start; }
+.principles b { font-family: var(--font-display); font-size: 16.5px; font-weight: 700; }
+.principles span { color: var(--muted); font-size: 14px; }
+
+/* ---------- Studio simulator ---------- */
+.sim { display: grid; gap: 14px; }
+.sim-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sim-controls .hint { font: 400 12px var(--font-mono); color: var(--muted); margin-left: auto; }
+.studio { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.s-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.s-trip { display: grid; gap: 2px; min-width: 0; margin-right: auto; }
+.s-trip b { font: 700 15.5px/1.2 var(--font-display); }
+.s-trip span { font: 400 11.5px/1.2 var(--font-mono); color: var(--muted); }
+.ring { --p: 0; width: 40px; height: 40px; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--surface-2) 0); display: grid; place-items: center; flex: none; }
+.ring span { width: 31px; height: 31px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; font: 600 10px var(--font-mono); font-variant-numeric: tabular-nums; }
+.meter { display: grid; gap: 5px; min-width: 140px; }
+.meter .lab { font: 500 10.5px/1 var(--font-mono); color: var(--muted); display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.meter .track { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.meter .fill { height: 100%; width: 0; background: var(--accent); transition: width .45s ease; }
+.s-clock { display: grid; gap: 4px; }
+.s-clock b { font: 600 18px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.s-clock small { font: 400 10.5px/1 var(--font-mono); color: var(--muted); }
+.crewbar { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 600 9.5px/1 var(--font-mono); background: var(--surface-2); color: var(--muted); border: 2px solid transparent; flex: none; }
+.av.work { border-color: var(--info); color: var(--info); background: var(--info-soft); animation: pulse 1.4s ease-in-out infinite; }
+.av.done { background: var(--accent-soft); color: var(--accent); }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 4px var(--info-soft); } }
+.s-main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.s-feed { background: var(--bg); padding: 14px; display: flex; flex-direction: column; gap: 10px; height: 500px; overflow-y: auto; }
+.s-side { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+.s-map { background: var(--sea); position: relative; }
+.s-map svg { display: block; width: 100%; height: 300px; }
+.maptag { position: absolute; left: 10px; top: 10px; font: 500 10.5px/1 var(--font-mono); background: var(--surface); padding: 5px 7px; border-radius: 5px; color: var(--muted); }
+.s-board { padding: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; flex: 1; border-top: 1px solid var(--line); }
+.s-board .eyebrow { width: 100%; font-size: 10.5px; }
+.slot { font: 500 11.5px/1 var(--font-mono); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.slot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--edge); }
+.slot.research { background: var(--info-soft); border-color: transparent; color: var(--info); } .slot.research::before { background: var(--info); border-color: var(--info); }
+.slot.options { background: var(--gate-soft); border-color: transparent; color: var(--gate); } .slot.options::before { background: var(--gate); border-color: var(--gate); }
+.slot.decided { background: var(--accent-soft); border-color: transparent; color: var(--accent); } .slot.decided::before { background: var(--accent); border-color: var(--accent); }
+.slot.locked { background: var(--ink); border-color: var(--ink); color: var(--bg); } .slot.locked::before { background: var(--bg); border-color: var(--bg); }
+.s-input { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.s-input .box { flex: 1 1 220px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: var(--muted); font-size: 13.5px; background: var(--bg); }
+@media (max-width: 780px) {
+  .s-main { grid-template-columns: minmax(0, 1fr); }
+  .s-side { border-left: 0; border-top: 1px solid var(--line); }
+  .s-feed { height: 440px; }
+  .s-map svg { height: 240px; }
+}
+
+/* Feed items */
+.msg { font-size: 14px; line-height: 1.45; }
+.msg.you { align-self: flex-end; background: var(--ink); color: var(--bg); padding: 8px 12px; border-radius: 14px 14px 4px 14px; max-width: 85%; }
+.msg.co { align-self: flex-start; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; max-width: 94%; }
+.msg.co > div { background: var(--surface); border: 1px solid var(--line); padding: 8px 12px; border-radius: 4px 14px 14px 14px; }
+.fcard { margin-left: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 9px; font-size: 13.5px; min-width: 0; }
+.ctag { font: 500 10.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.fq { font-weight: 600; }
+.ph { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45); }
+.ph-lantern { background: linear-gradient(135deg, #6e1c10, #c9702a 60%, #e8b44a); }
+.ph-beach { background: linear-gradient(160deg, #0d566a, #2f9590 55%, #c9ad74); }
+.ph-street { background: linear-gradient(140deg, #4f240a, #b24f17 60%, #e0913f); }
+.ph-tasting { background: linear-gradient(140deg, #1d1326, #4f2648 60%, #8f4b6c); }
+.ph-sunrise { background: linear-gradient(170deg, #35265a, #b14f70 55%, #e08f4f); }
+.ph-slow { background: linear-gradient(160deg, #2a4339, #587b5f 60%, #a59a6f); }
+.ph-river { background: linear-gradient(160deg, #0f2d46, #1d6580 60%, #4f9ca3); }
+.ph-mountain { background: linear-gradient(160deg, #1d382b, #3a634a 60%, #7c9470); }
+.ph-oldtown { background: linear-gradient(150deg, #57210f, #a65a25 55%, #d49c45); }
+.ph-city { background: linear-gradient(150deg, #141b2e, #2f4066 60%, #74679a); }
+.ph-market { background: linear-gradient(150deg, #452610, #93592a 60%, #c49c4c); }
+.ph-plane { background: linear-gradient(160deg, #16304b, #365f88 60%, #7e9fbd); }
+.duel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.side { border-radius: 9px; min-height: 54px; display: flex; align-items: flex-end; padding: 8px 10px; font-weight: 600; font-size: 12.5px; opacity: .5; }
+.side.picked { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.taste { display: grid; gap: 5px; }
+.taste div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.taste i { display: block; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) calc(var(--v) * 100%), var(--surface-2) 0); }
+.opt3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.o { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: grid; background: var(--surface); align-content: start; }
+.o .ph { height: 50px; display: flex; align-items: flex-start; padding: 6px; }
+.o .ph em { font: 600 9.5px/1 var(--font-mono); font-style: normal; text-transform: uppercase; letter-spacing: .06em; background: rgba(0,0,0,.45); color: #fff; padding: 3px 5px; border-radius: 4px; text-shadow: none; }
+.o .ob { padding: 7px 8px 9px; display: grid; gap: 2px; font-size: 12px; }
+.o .ob b { font-size: 12.5px; }
+.o .ob span { color: var(--muted); }
+.o.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.disc { height: 66px; border-radius: 9px; display: flex; align-items: flex-end; padding: 8px 10px; font-weight: 600; }
+.shape { display: grid; gap: 3px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; }
+.shape.rec { border-color: var(--accent); background: var(--accent-soft); }
+.shape b { font-size: 13.5px; }
+.shape span { font-size: 12.5px; color: var(--muted); }
+.day { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; font-size: 12.5px; padding: 5px 0; border-top: 1px dashed var(--line); }
+.day:first-of-type { border-top: 0; }
+.day .dn { font: 500 11px/1.7 var(--font-mono); }
+.dd1 { color: var(--day1); } .dd2 { color: var(--day2); } .dd3 { color: var(--day3); } .dd4 { color: var(--day4); } .dd5 { color: var(--day5); }
+.day s { color: var(--muted); }
+.check { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.check li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; font-size: 13px; }
+.reveal { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.reveal > div { padding: 12px; display: grid; gap: 3px; }
+.reveal .rv-r { border-left: 2px dashed var(--line); background: var(--accent-soft); }
+.reveal .k { font: 500 10px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.reveal b { font: 700 18px/1.15 var(--font-display); }
+.reveal .sub { font-size: 12.5px; color: var(--muted); }
+.vibe { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.vibe div { height: 48px; border-radius: 8px; display: flex; align-items: flex-end; padding: 6px 8px; font-size: 11.5px; font-weight: 600; opacity: .55; }
+.vibe div.picked { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+
+/* Map */
+.land { fill: var(--land); stroke: var(--land-line); stroke-width: 1; stroke-linejoin: round; }
+.river { fill: none; stroke: var(--river); stroke-width: 3; stroke-linecap: round; }
+.mp { opacity: 0; transition: opacity .45s ease; }
+.mp.on { opacity: 1; }
+.pin { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
+.pin.hot { fill: var(--accent); }
+.pin.stay { fill: var(--gate); }
+.plbl { font-family: var(--font-body); font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--land); stroke-width: 3px; stroke-linejoin: round; }
+.ring-c { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; stroke-width: 1.5; }
+.arc { fill: none; stroke: var(--gate); stroke-width: 1.8; stroke-dasharray: 5 4; }
+.dpath { fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.p1 { stroke: var(--day1); } .p2 { stroke: var(--day2); } .p3 { stroke: var(--day3); } .p4 { stroke: var(--day4); } .p5 { stroke: var(--day5); }
+
+/* Beats + notes */
+.beats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+.beat { width: 100%; text-align: left; font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 7px 9px; display: grid; gap: 3px; cursor: pointer; }
+.beat .bt { font: 500 11px/1 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.beat .bn { font-size: 13px; font-weight: 600; line-height: 1.25; }
+.beat.past { background: var(--surface-2); }
+.beat.on { border-color: var(--accent); background: var(--accent-soft); }
+.sim-notes { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+.sim-notes h3 { font-size: 19px; margin: 4px 0 6px; }
+.sim-notes p { font-size: 14.5px; color: var(--muted); }
+.saved { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; align-content: flex-start; }
+.saved code { font-size: 11.5px; background: var(--surface-2); }
+.k { font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+@media (max-width: 780px) { .sim-notes { grid-template-columns: minmax(0, 1fr); } }
+
+/* Studio anatomy */
+.wire { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .wire { grid-template-columns: minmax(0, 1fr); } }
+.wf-desk { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-areas: "bar bar" "feed map" "feed board" "input board"; }
+.wf-phone { border: 1px solid var(--line); border-radius: 24px; background: var(--surface); padding: 14px 10px; display: grid; gap: 6px; width: 100%; max-width: 250px; justify-self: center; }
+.wf { border: 1.5px dashed var(--line); border-radius: 8px; padding: 9px 10px; display: grid; gap: 3px; align-content: start; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.wf b { font: 700 13.5px/1.25 var(--font-display); color: var(--ink); }
+.wf.bar { grid-area: bar; } .wf.feed { grid-area: feed; min-height: 200px; } .wf.map { grid-area: map; background: var(--sea); min-height: 110px; } .wf.board { grid-area: board; } .wf.input { grid-area: input; }
+.catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.cat { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.cat .fcard { margin-left: 0; }
+.cat p { font-size: 13px; color: var(--muted); }
+.cat h4 { font: 700 15px/1.2 var(--font-display); }
+
+/* Diagrams */
+figure { margin: 0; display: grid; gap: 10px; min-width: 0; }
+figcaption { font-size: 13.5px; color: var(--muted); max-width: 74ch; }
+.figure-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 14px; }
+.figure-scroll svg { display: block; width: 100%; min-width: 820px; height: auto; }
+.dg text { font-family: var(--font-body); }
+.dg .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.dg .arrowhead { fill: var(--edge); }
+.dg .lbl { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+.dg .st rect { stroke-width: 1.5; }
+.dg .st text { font-size: 13.5px; font-weight: 600; text-anchor: middle; fill: var(--ink); }
+.st-empty rect { fill: var(--surface-2); stroke: var(--line); }
+.st-research rect { fill: var(--info-soft); stroke: var(--info); }
+.st-options rect { fill: var(--gate-soft); stroke: var(--gate); }
+.st-decided rect { fill: var(--accent-soft); stroke: var(--accent); }
+.st-locked rect { fill: var(--ink); stroke: var(--ink); }
+.dg .st-locked text { fill: var(--bg); }
+.st-stale rect { fill: var(--stale-soft); stroke: var(--stale); }
+.st-failed rect { fill: var(--stale-soft); stroke: var(--stale); stroke-dasharray: 5 4; }
+.dg .note { font-size: 12px; fill: var(--muted); font-style: italic; }
+.gnode rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; transition: fill .25s, stroke .25s; }
+.gnode .t { font-size: 13.5px; font-weight: 600; fill: var(--ink); }
+.gnode .s { font-size: 11.5px; fill: var(--muted); }
+.gnode .dot { fill: var(--accent); }
+.gnode.is-options .dot { fill: var(--gate); }
+.gnode.is-empty .dot { fill: var(--surface-2); stroke: var(--edge); stroke-width: 1.5; }
+.gnode .s-sim { display: none; }
+.gnode { transition: opacity .25s; }
+.sim-on .gnode .s-sim { display: inline; }
+.sim-on .gnode .s-norm { display: none; }
+.sim-on .gnode[data-sim="changed"] rect { fill: var(--gate-soft); stroke: var(--gate); }
+.sim-on .gnode[data-sim="changed"] .dot { fill: var(--gate); }
+.sim-on .gnode[data-sim="stale"] rect { fill: var(--stale-soft); stroke: var(--stale); }
+.sim-on .gnode[data-sim="stale"] .dot { fill: var(--stale); stroke: none; }
+.sim-on .gnode[data-sim="recheck"] rect { fill: var(--info-soft); stroke: var(--info); }
+.sim-on .gnode[data-sim="recheck"] .dot { fill: var(--info); }
+.sim-on .gnode[data-sim="kept"] rect { stroke: var(--accent); }
+.sim-on .gnode[data-sim="none"] { opacity: .5; }
+.graph-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.legend .lab { font: 500 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-right: 4px; }
+.mock { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; font-size: 14px; min-width: 0; align-content: start; }
+.mock .mh { font: 600 15px/1.3 var(--font-display); }
+.mock .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.mock .kv b { font: 500 11px/1.8 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+/* Crew */
+.crew-group { display: grid; gap: 12px; }
+.crew-group > h3 { font-size: 13px; font-family: var(--font-mono); font-weight: 500; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.agent { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.agent.lead { border-color: var(--accent); }
+.agent.new { border-style: dashed; border-color: var(--accent); }
+.agent .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.agent h4 { font: 700 17px/1.2 var(--font-display); }
+.agent .model { font: 500 11px/1 var(--font-mono); color: var(--muted); white-space: nowrap; }
+.agent .persona { font-size: 14px; font-style: italic; color: var(--muted); }
+.agent dl { margin: 0; display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.agent dt { font: 500 10.5px/1.9 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.agent dd { margin: 0; }
+
+/* Stack bands */
+.stack { display: grid; gap: 6px; }
+.band { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.band.core { border-color: var(--accent); background: var(--accent-soft); }
+.band-label { display: grid; gap: 2px; }
+.band-label b { font: 700 15px/1.2 var(--font-display); }
+.band-label span { font: 400 11.5px/1.3 var(--font-mono); color: var(--muted); }
+@media (max-width: 640px) { .band { grid-template-columns: minmax(0, 1fr); } }
+
+/* Steps */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; counter-reset: s; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); }
+.steps li:first-child { border-top: 0; }
+.steps li::before { content: counter(s); font: 500 13px/26px var(--font-mono); width: 26px; height: 26px; text-align: center; border-radius: 50%; background: var(--surface-2); color: var(--ink); }
+.steps b { font-weight: 600; }
+.steps p { font-size: 14.5px; color: var(--muted); }
+
+/* Code */
+pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; overflow-x: auto; font: 400 12.5px/1.6 var(--font-mono); color: var(--ink); min-width: 0; }
+pre .c { color: var(--muted); } pre .k { color: var(--accent); } pre .s { color: var(--gate); }
+
+/* Taste + memory */
+.mem-list { display: grid; gap: 6px; }
+.mem { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.mem small { font: 400 11px/1.3 var(--font-mono); color: var(--muted); display: block; }
+.traits { display: grid; gap: 8px; }
+.trait { display: grid; grid-template-columns: 110px minmax(0, 1fr) 110px; gap: 10px; align-items: center; font-size: 12.5px; }
+.trait span:last-child { text-align: right; color: var(--muted); }
+.trait .bar { position: relative; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.trait .bar i { position: absolute; top: -3px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); left: calc(var(--v) * 100% - 7px); box-shadow: 0 0 0 calc(var(--u) * 40px) var(--accent-soft); }
+
+/* Roadmap */
+.miles { display: grid; gap: 10px; }
+.mile { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.mile .id { font: 700 20px/1 var(--font-display); color: var(--accent); }
+.mile h3 { font-size: 16.5px; }
+.mile p { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.mile .exit { font-size: 13.5px; margin-top: 8px; color: var(--ink); }
+.mile .exit b { font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
+
+/* Decisions */
+.settled { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.settled div { background: var(--accent-soft); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 4px; }
+.settled span { font: 500 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.settled b { font-size: 14.5px; }
+.settled small { font-size: 12.5px; color: var(--muted); }
+.decisions { display: grid; gap: 14px; }
+.decision { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 12px; }
+.decision h3 { font-size: 18px; }
+.decision .why { font-size: 14px; color: var(--muted); }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.opt { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 6px; align-content: start; font-size: 13.5px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt b { font-size: 14px; }
+.opt .tagline { font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.opt.rec .tagline { color: var(--accent); }
+.opt span { color: var(--muted); }
+
+@media (max-width: 640px) {
+  .pass { grid-template-columns: minmax(0, 1fr); }
+  .pass .out { border-left: 0; border-top: 2px dashed var(--line); }
+  .trait { grid-template-columns: 92px minmax(0, 1fr); }
+  .trait span:last-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before { transition: none !important; animation: none !important; }
+}
+</style>
+
+<div class="page">
+  <header class="hero">
+    <div class="eyebrow">Blueprint v2 · Travel Agentic Planner · clean-slate rebuild · 20 Nov 2026</div>
+    <h1>Agentic Trip Engine</h1>
+    <p class="lede"><strong>Sign in, type one sentence, and hold a complete, grounded trip in under five minutes,</strong> through a journey that is quick, vivid and genuinely fun to finish. This blueprint covers the experience, the Studio UI, the engine behind it, and how all of it runs on Claude. Nothing from the current code is kept unless it earns its place.</p>
+    <div class="pass" aria-label="Example input and output">
+      <div class="in">
+        <span class="k">In · what you type</span>
+        <span class="quote">“Plan a trip for me to Vietnam, 4 nights and 5 days.”</span>
+        <div class="facts"><span>FIRST REPLY <b>&lt; 1 s</b></span><span>QUESTIONS <b>2 + 3 duels</b></span><span>DEAD WAITS <b>0</b></span></div>
+      </div>
+      <div class="out">
+        <span class="k">Out · 3 min 52 s later</span>
+        <span class="quote">Locked plan v1: route, flights, two stays, five composed days, food, logistics, budget.</span>
+        <div class="facts"><span>VIA <b>16 agents</b></span><span>VOICE <b>1 concierge</b></span><span>AFTER <b>amend · book · watch</b></span></div>
+      </div>
+    </div>
+    <div class="newbox">
+      <span class="k">New in v2, from your review</span>
+      <ul>
+        <li>A hard five-minute target with a time budget per step</li>
+        <li>An interactive simulator of the whole Vietnam journey</li>
+        <li>Engagement design: duels, discoveries, no dead waits</li>
+        <li>The Trip Studio UI: layout, cards, motion, mobile</li>
+        <li>A Director that paces the journey and reads your energy</li>
+        <li>Intelligence layer: destination packs, taste model, ranker, solver</li>
+        <li>Speculative research so the next card is already waiting</li>
+        <li>Quality system: synthetic travelers, judge, funnel analytics</li>
+        <li>A clean-slate stack, repo layout and roadmap</li>
+      </ul>
+    </div>
+    <div class="meta">
+      <span class="chip">Scope: experience · UI · engine · stack</span>
+      <span class="chip">Next.js · TypeScript · Postgres · Claude</span>
+      <span class="chip ok"><span class="d"></span>8 decisions settled</span>
+      <span class="chip gate"><span class="d"></span>1 open</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="toc">
+      <nav aria-label="Contents">
+        <div class="eyebrow">Contents</div>
+        <ol>
+          <li><a href="#bar">The bar</a></li>
+          <li><a href="#journey">Five-minute journey</a></li>
+          <li><a href="#engagement">Engagement design</a></li>
+          <li><a href="#studio">The Trip Studio</a></li>
+          <li><a href="#engine">Engine architecture</a></li>
+          <li><a href="#intelligence">Intelligence</a></li>
+          <li><a href="#crew">The crew</a></li>
+          <li><a href="#runtime">Orchestration &amp; speed</a></li>
+          <li><a href="#lifecycle">Lifecycles</a></li>
+          <li><a href="#graph">Decision graph</a></li>
+          <li><a href="#protocol">Engine ↔ UI</a></li>
+          <li><a href="#memory">Taste &amp; memory</a></li>
+          <li><a href="#trust">Trust &amp; guardrails</a></li>
+          <li><a href="#quality">Quality system</a></li>
+          <li><a href="#claude">Built on Claude</a></li>
+          <li><a href="#stack">Stack &amp; data</a></li>
+          <li><a href="#roadmap">Roadmap</a></li>
+          <li><a href="#decisions">Decisions</a></li>
+        </ol>
+      </nav>
+    </aside>
+
+    <main>
+      <!-- THE BAR -->
+      <section id="bar">
+        <header>
+          <div class="eyebrow">What we are building toward</div>
+          <h2>The bar</h2>
+          <p>The product is judged on one experience. A person signs in, types an idea as loose as “Vietnam, 4 nights”, and within five minutes holds a complete plan they would actually book, having enjoyed getting there. Every part of this blueprint exists to hit these numbers.</p>
+        </header>
+        <div class="targets">
+          <div><b>≤ 5:00</b><span>median from sign-in to a locked trip</span></div>
+          <div><b>≥ 60%</b><span>of started trips reach Lock</span></div>
+          <div><b>&lt; 1 s</b><span>to the first visible reply</span></div>
+          <div><b>0</b><span>waits over 3 s with nothing to look at or do</span></div>
+          <div><b>≈ 15</b><span>taps from prompt to locked plan</span></div>
+          <div><b>100%</b><span>of options sourced and time-stamped</span></div>
+        </div>
+        <div class="tiles">
+          <div class="tile hi">
+            <span class="tag">Guided lane · default</span>
+            <h3>About four minutes, you make every call</h3>
+            <p>Each decision arrives as one card with a clear recommendation. You tap, swap, refine or say “you pick”. The plan builds on the map in front of you.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Express lane · “Plan it for me”</span>
+            <h3>About 90 seconds to a full draft</h3>
+            <p>Available from the first message and at any point after. The engine fills every open slot with its best-fit choice, then shows one review screen where you change what you like and lock.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Clean slate</span>
+            <h3>What goes</h3>
+            <p>The mode-based master agent, the three tool-less specialists, JSON-mode prompts, username login, the three-panel UI and the trip-context blob. Kept: the lessons (never repeat a question, show the agents’ work, offer real alternatives).</p>
+          </div>
+        </div>
+        <div class="principles">
+          <div><b>Five minutes is a constraint</b><span>Every step has a time budget. The engine is never what the person waits on.</span></div>
+          <div><b>Draft first, refine after</b><span>A whole trip takes shape early. The journey is reacting and shaping, never filling in a form.</span></div>
+          <div><b>Never idle</b><span>Every wait carries something to look at or a tap that makes the plan better.</span></div>
+          <div><b>Opinionated</b><span>One recommendation with a reason, at most three options, and “you pick” on every card.</span></div>
+          <div><b>One voice, many hands</b><span>Only the Concierge speaks. Sixteen agents work behind it and show their progress.</span></div>
+          <div><b>Grounded or labelled</b><span>Every venue, fare and rule has a source and a time checked, or it says it is an estimate.</span></div>
+          <div><b>Code for math, models for judgment</b><span>Dates, money, distances, schedules and staleness are deterministic. Agents handle research, taste and language.</span></div>
+          <div><b>Nothing is lost</b><span>Every tap is an event. No save button, instant resume, undo everywhere.</span></div>
+        </div>
+      </section>
+
+      <!-- JOURNEY SIMULATOR -->
+      <section id="journey">
+        <header>
+          <div class="eyebrow">Interactive · your Vietnam prompt, beat by beat</div>
+          <h2>The five-minute journey</h2>
+          <p>Press play or step through the beats. The frame is the Trip Studio as you would see it; below it is what the engine is doing at that moment and what gets written to the ledger. Places are real; times, fares and prices are illustrative.</p>
+        </header>
+        <div class="sim">
+          <div class="sim-controls">
+            <button class="btn small" id="simPlay" type="button">Play the journey</button>
+            <button class="btn small ghost" id="simPrev" type="button">Back</button>
+            <button class="btn small ghost" id="simNext" type="button">Next beat</button>
+            <span class="hint">Keys: ← → to step</span>
+          </div>
+          <div class="studio" aria-label="Trip Studio simulation">
+            <div class="s-bar">
+              <div class="s-trip"><b id="sTrip">Vietnam · 4 nights</b><span id="sSub">Draft · autosaved</span></div>
+              <div class="ring" id="sRing" title="Decisions made"><span id="sPct">0%</span></div>
+              <div class="meter"><div class="lab"><span>Budget</span><span id="sBudget">$0 / $2,000</span></div><div class="track"><div class="fill" id="sFill"></div></div></div>
+              <div class="s-clock"><b id="sClock">0:00</b><small id="sLeft">~4:30 left</small></div>
+              <div class="crewbar" id="sCrew" aria-label="Agent activity"></div>
+            </div>
+            <div class="s-main">
+              <div class="s-feed" id="sFeed" aria-live="polite"></div>
+              <div class="s-side">
+                <div class="s-map">
+                  <span class="maptag" id="sMapTag">Vietnam</span>
+                  <svg id="mapCountry" viewBox="0 0 240 390" role="img" aria-label="Stylized map of Vietnam">
+                    <polygon class="land" points="17,39 39,32 63,29 94,17 128,27 159,58 137,72 125,84 111,99 105,125 120,144 125,156 137,173 149,180 164,190 167,195 178,209 188,245 190,264 188,281 182,299 161,314 137,328 125,341 111,353 94,365 82,370 83,351 84,336 75,327 89,315 116,310 120,293 147,281 149,252 147,224 149,204 140,192 125,180 113,159 101,140 84,125 65,108 77,89 48,77 36,56"/>
+                    <g class="mp" id="m-ring"><circle class="ring-c" cx="166" cy="193" r="17"/></g>
+                    <g class="mp" id="m-han"><circle class="pin" cx="107" cy="72" r="4.5"/><text class="plbl" x="98" y="68" text-anchor="end" font-size="13">Hanoi</text></g>
+                    <g class="mp" id="m-dad"><circle class="pin hot" cx="164" cy="191" r="5"/><text class="plbl" x="154" y="187" text-anchor="end" font-size="13">Da Nang</text><text class="plbl" x="154" y="203" text-anchor="end" font-size="13">Hoi An</text></g>
+                    <g class="mp" id="m-sgn"><circle class="pin" cx="127" cy="318" r="4.5"/><text class="plbl" x="137" y="314" font-size="13">Saigon</text></g>
+                    <g class="mp" id="m-arc"><path class="arc" d="M236 6 C 232 80, 205 150, 168 186"/><text class="plbl" x="232" y="24" text-anchor="end" font-size="13">from JFK</text></g>
+                  </svg>
+                  <svg id="mapLocal" viewBox="0 0 400 260" role="img" aria-label="Stylized map of Da Nang and Hoi An" hidden>
+                    <polygon class="land" points="0,40 60,48 110,52 140,52 160,45 168,30 195,18 220,22 215,40 185,48 168,58 172,80 182,105 198,128 216,148 232,165 246,178 262,196 290,225 318,260 0,260"/>
+                    <path class="river" d="M70 190 C 110 186, 150 182, 200 181 S 236 178, 246 178"/>
+                    <path class="river" d="M150 120 C 149 100, 148 80, 148 54"/>
+                    <g class="mp" id="l-d1"><path class="dpath p1" d="M131 76 C 150 120, 180 160, 196 186 L 210 175"/></g>
+                    <g class="mp" id="l-d2"><path class="dpath p2" d="M196 186 C 160 210, 120 230, 86 244"/></g>
+                    <g class="mp" id="l-d3"><path class="dpath p3" d="M196 186 C 215 194, 228 188, 232 177 C 230 166, 224 160, 218 154"/></g>
+                    <g class="mp" id="l-d4"><path class="dpath p4" d="M196 186 C 186 150, 176 122, 170 100 L 162 64"/></g>
+                    <g class="mp" id="l-d5"><path class="dpath p5" d="M162 64 L 146 61 L 131 76"/></g>
+                    <g class="mp" id="l-dad"><circle class="pin" cx="131" cy="76" r="5"/><text class="plbl" x="124" y="80" text-anchor="end" font-size="11">DAD airport</text></g>
+                    <g class="mp" id="l-old"><circle class="pin hot" cx="210" cy="175" r="4.5"/><text class="plbl" x="218" y="172" font-size="11">Old Town</text></g>
+                    <g class="mp" id="l-hoian"><circle class="pin stay" cx="196" cy="186" r="5.5"/><text class="plbl" x="190" y="200" text-anchor="end" font-size="11">Stay · Hoi An</text></g>
+                    <g class="mp" id="l-danang"><circle class="pin stay" cx="162" cy="64" r="5.5"/><text class="plbl" x="170" y="80" font-size="11">Stay · Da Nang</text></g>
+                    <g class="mp" id="l-poi"><circle class="pin" cx="86" cy="244" r="4"/><text class="plbl" x="94" y="248" font-size="11">My Son</text><circle class="pin" cx="170" cy="100" r="4"/><text class="plbl" x="178" y="104" font-size="11">Marble Mountains</text><circle class="pin" cx="232" cy="177" r="4"/><text class="plbl" x="240" y="190" font-size="11">Cam Thanh</text><circle class="pin" cx="218" cy="154" r="4"/><text class="plbl" x="226" y="150" font-size="11">An Bang</text><circle class="pin" cx="146" cy="61" r="4"/><text class="plbl" x="140" y="50" text-anchor="end" font-size="11">Han Market</text></g>
+                  </svg>
+                </div>
+                <div class="s-board" id="sBoard"><span class="eyebrow">Trip board</span></div>
+              </div>
+            </div>
+            <div class="s-input">
+              <div class="box">Ask, refine, or say “you pick”…</div>
+              <span class="mbtn">Plan it for me</span><span class="mbtn">Undo</span>
+            </div>
+          </div>
+          <div class="sim-notes">
+            <div>
+              <span class="k" id="nClock">0:00 · Spark</span>
+              <h3 id="nTitle">One sentence in</h3>
+              <p id="nBehind"></p>
+            </div>
+            <div class="saved"><span class="k" style="width:100%">Saved to the ledger</span><span id="nSaved" class="saved"></span></div>
+          </div>
+          <ol class="beats" id="beats" aria-label="Journey beats">
+            <li><button class="beat" type="button" data-i="0"><span class="bt">0:00</span><span class="bn">One sentence in</span></button></li>
+            <li><button class="beat" type="button" data-i="1"><span class="bt">0:09</span><span class="bn">Dates in two taps</span></button></li>
+            <li><button class="beat" type="button" data-i="2"><span class="bt">0:16</span><span class="bn">Three quick duels</span></button></li>
+            <li><button class="beat" type="button" data-i="3"><span class="bt">0:38</span><span class="bn">Pick a shape</span></button></li>
+            <li><button class="beat" type="button" data-i="4"><span class="bt">0:52</span><span class="bn">A discovery</span></button></li>
+            <li><button class="beat" type="button" data-i="5"><span class="bt">1:12</span><span class="bn">Flights</span></button></li>
+            <li><button class="beat" type="button" data-i="6"><span class="bt">1:40</span><span class="bn">Stay in Hoi An</span></button></li>
+            <li><button class="beat" type="button" data-i="7"><span class="bt">1:58</span><span class="bn">“You pick”</span></button></li>
+            <li><button class="beat" type="button" data-i="8"><span class="bt">2:20</span><span class="bn">Five days, composed</span></button></li>
+            <li><button class="beat" type="button" data-i="9"><span class="bt">2:48</span><span class="bn">Make day 3 slower</span></button></li>
+            <li><button class="beat" type="button" data-i="10"><span class="bt">3:10</span><span class="bn">Food and logistics</span></button></li>
+            <li><button class="beat" type="button" data-i="11"><span class="bt">3:40</span><span class="bn">Review and lock</span></button></li>
+            <li><button class="beat" type="button" data-i="12"><span class="bt">3:52</span><span class="bn">Your trip is ready</span></button></li>
+          </ol>
+        </div>
+
+        <h3>Time budget</h3>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead><tr><th>Clock</th><th>Chapter</th><th>You</th><th>Engine on the critical path</th><th>What keeps it fast</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">0:00–0:10</td><td>Spark</td><td>Type the idea</td><td>Reply streams in under a second; brief parsed; destination pack loaded; shape ranking starts</td><td>Prompt cache warmed when the input box is focused; pack instead of live research</td></tr>
+              <tr><td class="mono">0:10–0:40</td><td>Dates &amp; vibe</td><td>Pick dates, answer 3 duels</td><td>Flight and stay research start on the most likely shape</td><td>Questions fill the wait; branch prediction</td></tr>
+              <tr><td class="mono">0:40–1:00</td><td>Shape</td><td>Pick a route shape</td><td>Shapes re-ranked by taste; a discovery is surfaced</td><td>Shapes come from the pack; Opus fast mode for the reasoning</td></tr>
+              <tr><td class="mono">1:00–1:30</td><td>Book-ends</td><td>Pick flights</td><td>Ranker returns Best fit, Best value, Wildcard</td><td>Research has been running for about 50 s already</td></tr>
+              <tr><td class="mono">1:30–2:05</td><td>Beds</td><td>Pick or delegate each stay</td><td>Per-base scouts; photos and ratings; memory proposals</td><td>Next base prefetched while you choose this one</td></tr>
+              <tr><td class="mono">2:05–3:00</td><td>Days</td><td>Review, swap, tweak a day</td><td>Solver schedules, Composer narrates, Critic checks</td><td>Composed speculatively from the likely stay</td></tr>
+              <tr><td class="mono">3:00–3:30</td><td>Details</td><td>Accept food and logistics</td><td>Food on each day’s route; official entry rules; budget in code</td><td>Ran in parallel since the shape was chosen</td></tr>
+              <tr><td class="mono">3:30–4:00</td><td>Lock</td><td>Lock and see the reveal</td><td>Final price re-check; dossier render</td><td>Templates; the model writes only short intros</td></tr>
+              <tr><td class="mono">any time</td><td>Express</td><td>“Plan it for me”</td><td>Every open slot filled with Best fit</td><td>About 60–90 s to a full draft, then one review screen</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ENGAGEMENT -->
+      <section id="engagement">
+        <header>
+          <div class="eyebrow">Why nobody leaves halfway</div>
+          <h2>Engagement design</h2>
+          <p>Planning tools lose people in two places: the interrogation at the start, and the wall of mediocre options in the middle. The Studio replaces both with short, vivid, one-tap moments, paced by a Director that watches the clock and the person’s energy.</p>
+        </header>
+        <div class="tiles">
+          <div class="tile"><span class="tag">Speed</span><h3>Draft first</h3><p>A whole trip takes shape in the first minute. From then on you react to something concrete, which is faster and more fun than answering questions into a void.</p></div>
+          <div class="tile"><span class="tag">Delight</span><h3>This-or-that duels</h3><p>Two vivid images, one tap, about two seconds each. Three to five per trip. Each one moves the taste profile and is chosen for how much it changes the ranking.</p></div>
+          <div class="tile"><span class="tag">Delight</span><h3>Vibe board</h3><p>Six to nine photo tiles; tap the ones that feel like your trip. Replaces “what are your interests?” for people who would rather point than type.</p></div>
+          <div class="tile"><span class="tag">Speed</span><h3>Wait-time harvesting</h3><p>When an agent needs more than three seconds, the Director fills the gap with a duel, a discovery or a preview of what is coming. Never a bare spinner.</p></div>
+          <div class="tile"><span class="tag">Delight</span><h3>Discoveries</h3><p>Timely, specific finds from the Discovery Scout: a nightly lantern ritual, a seasonal dish, a festival near your dates. One tap adds it as an anchor for the day plans.</p></div>
+          <div class="tile"><span class="tag">Trust</span><h3>Conviction</h3><p>Every options card leads with one pick and a “because” tied to your taste and real numbers. Three choices at most: Best fit, Best value, Wildcard.</p></div>
+          <div class="tile"><span class="tag">Momentum</span><h3>Live map and meters</h3><p>Every tap visibly changes something: a pin drops, a route draws, the budget meter moves, the progress ring fills. Feedback lands in under 100 ms.</p></div>
+          <div class="tile"><span class="tag">Control</span><h3>“You pick” and Express</h3><p>Any card can be delegated, with the reason shown. “Plan it for me” finishes everything that is left. Decision fatigue never ends a trip.</p></div>
+          <div class="tile"><span class="tag">Control</span><h3>Refine in words or sliders</h3><p>“Cheaper”, “more local”, or drag budget ↔ comfort and pace. Re-ranking happens on the client from cached options, so it is instant.</p></div>
+          <div class="tile"><span class="tag">Momentum</span><h3>Chapters</h3><p>The journey is grouped into short chapters (shape, book-ends, beds, days, details). Finishing one gets a small, quiet acknowledgement and a time-left estimate.</p></div>
+          <div class="tile"><span class="tag">Trust</span><h3>Undo and why</h3><p>Every decision can be undone in one tap, and “why this one?” always has an answer from the ledger.</p></div>
+          <div class="tile"><span class="tag">Delight</span><h3>The reveal</h3><p>Locking turns the plan into a boarding-pass style trip card and a day-by-day storyboard with photos, ready to share. The one big celebratory moment.</p></div>
+        </div>
+        <div class="split two">
+          <div class="tile">
+            <span class="tag">Interaction rules · enforced by the Director in code</span>
+            <ul>
+              <li><b>One thing to do.</b> Every turn ends with exactly one primary action.</li>
+              <li><b>Two sentences.</b> The Concierge says at most two; details live in cards.</li>
+              <li><b>Three options.</b> Best fit, Best value, Wildcard. More only on request.</li>
+              <li><b>Two questions in a row, maximum.</b> Then show something new.</li>
+              <li><b>No dead waits.</b> Anything slower than three seconds gets filled.</li>
+              <li><b>Never ask what can be inferred or looked up.</b></li>
+              <li><b>Instant feedback.</b> Map, meter and board update optimistically.</li>
+              <li><b>Celebrate progress, never nag.</b></li>
+            </ul>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Signal the Director sees</th><th>What it does</th></tr></thead>
+              <tbody>
+                <tr><td>Long hesitation on a card</td><td>Highlights the pick’s reason; offers “compare side by side”</td></tr>
+                <tr><td>Three refines on one slot</td><td>Options are missing the mark: asks one sharper question, widens the search</td></tr>
+                <tr><td>Two “you pick” in a row</td><td>Offers Express: “Want me to finish the rest?”</td></tr>
+                <tr><td>Skips every duel</td><td>Stops serving duels; leans on memory and defaults</td></tr>
+                <tr><td>Backtracking to an earlier slot</td><td>Shows the impact preview before reopening anything</td></tr>
+                <tr><td>Idle for 60 s mid-journey</td><td>Nothing pushy. A resume card waits; a single email if they leave with a draft</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- STUDIO -->
+      <section id="studio">
+        <header>
+          <div class="eyebrow">The web app</div>
+          <h2>The Trip Studio</h2>
+          <p>One screen carries the whole journey. The conversation drives; the map and the trip board show the plan taking shape; a trip bar keeps time, budget, progress and the crew in view. On a phone the same pieces stack, with the map as a strip you can expand.</p>
+        </header>
+        <div class="wire">
+          <div class="wf-desk" aria-label="Desktop layout">
+            <div class="wf bar"><b>Trip bar</b>Name and dates · progress ring · budget meter · time left · crew presence</div>
+            <div class="wf feed"><b>Conversation lane</b>Concierge messages and cards, newest at the bottom. Cards are interactive: duels, options, discoveries, gates. Keyboard: 1–3 to choose, Y to accept the pick, U to undo.</div>
+            <div class="wf map"><b>Live map</b>Pins drop as places are chosen; routes draw per day; hover a card to highlight its place.</div>
+            <div class="wf board"><b>Trip board</b>Every decision slot with its status. Click any slot to jump to it.</div>
+            <div class="wf input"><b>Composer</b>Free text, voice, and quick actions: Plan it for me · Surprise me · Undo</div>
+          </div>
+          <div class="wf-phone" aria-label="Phone layout">
+            <div class="wf"><b>Trip bar</b>compact, sticky</div>
+            <div class="wf" style="background:var(--sea)"><b>Map strip</b>tap to expand</div>
+            <div class="wf" style="min-height:150px"><b>Cards</b>full width, swipe on duels and options</div>
+            <div class="wf"><b>Composer</b>thumb-reach</div>
+            <div class="wf"><b>Board</b>bottom sheet</div>
+          </div>
+        </div>
+
+        <h3>Card catalog</h3>
+        <div class="catalog">
+          <div class="cat">
+            <h4>Ask + assumptions</h4>
+            <div class="fcard"><div class="ctag">Assumed · tap to change</div><div class="row"><span class="chip">Solo ✎</span><span class="chip">From JFK ✎</span><span class="chip">Mid budget ✎</span></div><div class="fq">When are you going?</div><div class="row"><span class="mbtn">Jan</span><span class="mbtn picked">Feb</span><span class="mbtn">Mar</span><span class="mbtn">Pick dates</span></div></div>
+            <p>Only for true blockers. Everything inferred is shown as an editable chip instead of a question.</p>
+          </div>
+          <div class="cat">
+            <h4>Duel</h4>
+            <div class="fcard"><div class="ctag">Duel · 1 of 3</div><div class="duel"><div class="side ph ph-oldtown picked">Lantern-lit old town</div><div class="side ph ph-beach">Beach bungalow</div></div></div>
+            <p>Served while agents work. Picked by expected information gain over the current options.</p>
+          </div>
+          <div class="cat">
+            <h4>Vibe board</h4>
+            <div class="fcard"><div class="ctag">Tap what feels right</div><div class="vibe"><div class="ph ph-oldtown picked">Old towns</div><div class="ph ph-beach">Beaches</div><div class="ph ph-street picked">Street food</div><div class="ph ph-city">Nightlife</div><div class="ph ph-mountain">Mountains</div><div class="ph ph-market picked">Markets</div></div></div>
+            <p>An alternative opener for people who would rather point than type.</p>
+          </div>
+          <div class="cat">
+            <h4>Options</h4>
+            <div class="fcard"><div class="ctag">Stays · Hoi An · 3 nights</div><div class="opt3"><div class="o picked"><div class="ph ph-river"><em>Best fit</em></div><div class="ob"><b>Riverside boutique</b><span>8-min walk · $78</span></div></div><div class="o"><div class="ph ph-slow"><em>Value</em></div><div class="ob"><b>Garden homestay</b><span>bikes · $41</span></div></div><div class="o"><div class="ph ph-beach"><em>Wildcard</em></div><div class="ob"><b>Beach villa</b><span>pool · $96</span></div></div></div><div class="row"><span class="chip">Cheaper</span><span class="chip">Closer to beach</span><span class="chip">You pick</span></div></div>
+            <p>Photos, a freshness badge, the pick’s reason, refine chips. Hover or focus pins it on the map.</p>
+          </div>
+          <div class="cat">
+            <h4>Discovery</h4>
+            <div class="fcard"><div class="ctag">Found for your dates</div><div class="disc ph ph-lantern">Lantern boats on the river</div><div class="row"><span class="mbtn picked">Add to Day 1</span><span class="mbtn">Skip</span></div></div>
+            <p>A small surprise with a one-tap add. At most one per chapter so they stay special.</p>
+          </div>
+          <div class="cat">
+            <h4>Day plan</h4>
+            <div class="fcard"><div class="ctag">Day 2 · Tue</div><div class="day"><span class="dn dd2">06:30</span><span>My Son Sanctuary at opening</span></div><div class="day"><span class="dn dd2">12:00</span><span>Lunch near the Old Town · cao lầu</span></div><div class="day"><span class="dn dd2">15:00</span><span>Cooking class with market visit</span></div></div>
+            <p>A timeline with travel times between stops; drag to reorder, the solver re-packs the day.</p>
+          </div>
+          <div class="cat">
+            <h4>Gate</h4>
+            <div class="fcard"><div class="ctag">Impact preview</div><div class="fq">Move the trip to Mar 1–5?</div><div class="small muted">Reopens flights and stays. Re-checks day plans. Keeps route, transfers and dining.</div><div class="row"><span class="mbtn primary">Move dates</span><span class="mbtn">Cancel</span></div></div>
+            <p>Any consequential change. The impact is computed in code, so it appears instantly.</p>
+          </div>
+          <div class="cat">
+            <h4>Reveal</h4>
+            <div class="fcard"><div class="reveal"><div><span class="k">Trip</span><b>Central Vietnam</b><span class="sub">Feb 22–26 · 5 days</span></div><div class="rv-r"><span class="k">Status</span><b>Ready · v1</b><span class="sub">$1,860</span></div></div></div>
+            <p>The lock moment, then the dossier: itinerary, calendar, checklist, taxi sheet, packing, share link.</p>
+          </div>
+        </div>
+
+        <div class="tiles">
+          <div class="tile"><span class="tag">Other screens</span><ul><li><b>Home:</b> one big “Where to?” box, examples, recent trips with Resume.</li><li><b>Trips:</b> cards with status, progress and next action.</li><li><b>Dossier:</b> the locked trip, tabbed.</li><li><b>Share page:</b> public, read-only, beautiful.</li><li><b>About you:</b> traveler memory, editable.</li></ul></div>
+          <div class="tile"><span class="tag">Motion</span><ul><li>Cards rise 12 px and fade in, 180 ms.</li><li>Pins drop with a small settle; routes draw along their length.</li><li>Meters ease; numbers tick, never jump.</li><li>One celebratory moment: the lock stamp.</li><li>Transforms and opacity only; reduced motion respected.</li></ul></div>
+          <div class="tile"><span class="tag">Access and performance</span><ul><li>Every card fully keyboard-operable.</li><li>Agent progress announced politely; gates assertively.</li><li>Status is always text plus colour.</li><li>Shell renders before data; map loads after the first card.</li><li>Images lazy-loaded with blurred placeholders.</li></ul></div>
+          <div class="tile"><span class="tag">Sign-in</span><ul><li>MVP: an email link through Supabase Auth. Built in, no custom auth code; Google sign-in can come later.</li><li>You can type the first prompt before signing in; the prompt waits and sign-in appears when the draft is first saved.</li><li>Everything stays tied to the account from then on.</li></ul></div>
+        </div>
+      </section>
+
+      <!-- ENGINE ARCHITECTURE -->
+      <section id="engine">
+        <header>
+          <div class="eyebrow">Five layers</div>
+          <h2>Engine architecture</h2>
+          <p>The outer loop is code you can test: it owns state, pacing and scheduling. The inner loops are agents: each calls tools until its typed output validates. Two components sit on top: the Concierge decides what to say, and the Director decides when.</p>
+        </header>
+        <div class="stack" aria-label="Engine layers">
+          <div class="band core"><div class="band-label"><b>Experience</b><span>voice + pacing</span></div><div class="chips"><span class="chip">Concierge</span><span class="chip">Director</span><span class="chip">Card queue</span><span class="chip">Engagement signals</span><span class="chip">Time budget</span></div></div>
+          <div class="band"><div class="band-label"><b>Planning</b><span>deterministic</span></div><div class="chips"><span class="chip">Decision graph</span><span class="chip">Next-best-action planner</span><span class="chip">Speculator</span><span class="chip">Staleness resolver</span><span class="chip">Impact preview</span></div></div>
+          <div class="band"><div class="band-label"><b>Intelligence</b><span>mostly code</span></div><div class="chips"><span class="chip">Destination packs</span><span class="chip">Taste model</span><span class="chip">Ranker</span><span class="chip">Itinerary solver</span><span class="chip">Budget engine</span></div></div>
+          <div class="band"><div class="band-label"><b>Agents</b><span>Claude tool loops</span></div><div class="chips"><span class="chip">Intake</span><span class="chip">Strategist</span><span class="chip">Composer</span><span class="chip">6 scouts</span><span class="chip">Critic</span><span class="chip">Memory</span><span class="chip">Booking</span><span class="chip">Monitor</span></div></div>
+          <div class="band"><div class="band-label"><b>Ground truth</b><span>durable</span></div><div class="chips"><span class="chip">Trip ledger</span><span class="chip">Knowledge store</span><span class="chip">Tool gateway</span><span class="chip">Result cache</span><span class="chip">Traces + cost ledger</span></div></div>
+        </div>
+        <div class="split two">
+          <div class="tile hi">
+            <span class="tag">The Director</span>
+            <h3>Decides what you see, and when</h3>
+            <p>Every agent result becomes a <b>candidate card</b>. The Director, mostly code with a small Haiku 5.5 helper, holds them in a queue and releases one at a time. It scores candidates on:</p>
+            <ul>
+              <li><b>Readiness:</b> complete and validated, or still partial</li>
+              <li><b>Leverage:</b> how much it unblocks (route before flights before stays before days)</li>
+              <li><b>Information gain:</b> for duels and questions, how much the answer would change the ranking</li>
+              <li><b>Urgency:</b> notices with deadlines or price moves first</li>
+              <li><b>Rhythm:</b> alternate heavy choices with light ones</li>
+            </ul>
+            <p>Then it applies the interaction rules: one gate at a time, two questions in a row at most, fill any wait over three seconds, never interrupt a choice in progress.</p>
+          </div>
+          <div class="tiles" style="grid-template-columns: minmax(0,1fr)">
+            <div class="tile"><span class="tag">Trip ledger</span><p>Append-only events: brief edits, options, choices, rejections with reasons, locks. The trip you see is a projection. Drafts, resume, undo, versions and “why?” all come from it.</p></div>
+            <div class="tile"><span class="tag">Decision graph</span><p>The trip as slots with dependencies. Work in any order; a change spreads only along edges; progress is decided ÷ required.</p></div>
+            <div class="tile"><span class="tag">Runs &amp; tasks</span><p>Durable agent work with budgets, retries, idempotency keys and cancellation when inputs change. Survives closed tabs and deploys.</p></div>
+            <div class="tile"><span class="tag">Taste &amp; memory</span><p>A live taste profile for this trip plus durable traveler memory across trips, both visible and editable.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTELLIGENCE -->
+      <section id="intelligence">
+        <header>
+          <div class="eyebrow">What makes it smart, and fast</div>
+          <h2>Intelligence</h2>
+          <p>Good options in five minutes cannot come from live web research alone; it is too slow and too noisy. The engine combines precomputed knowledge, a taste model, deterministic ranking and a scheduling solver, and uses live tools only for what changes.</p>
+        </header>
+        <div class="tiles">
+          <div class="tile hi">
+            <span class="tag">Destination packs</span>
+            <h3>Know the place before the user asks</h3>
+            <p>A verified, versioned knowledge pack per destination, built offline by a Pack Builder agent and checked by the Critic: regions and bases, month-by-month season, classic routes with nights per base, transfer times, neighborhoods and their character, signature experiences with hours and lead times, dishes, holidays and festivals, entry-rule pointers, etiquette and common scams. Every fact has a source.</p>
+            <p>Start with the top 50 destinations, refreshed monthly. A long-tail destination is built on first request (slower, about a minute) and cached for everyone after.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Taste model</span>
+            <h3>About a dozen traits, with uncertainty</h3>
+            <p>Pace, budget sensitivity, comfort, food adventurousness, culture depth, nature ↔ city, nightlife, crowd tolerance, mornings ↔ nights, walkability, luxury, novelty. Each starts from memory and moves with every duel, choice and rejection.</p>
+            <p>Duels are chosen by <b>active learning</b>: ask the question whose answer would most change the current ranking.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Ranker</span>
+            <h3>Scores in code, explained in words</h3>
+            <p><code>score = fit·w₁ + value·w₂ + logistics·w₃ + quality·w₄ − risk·w₅</code>, with weights from the taste profile. It returns three distinct picks: Best fit, Best value, Wildcard (high novelty, still feasible). The model writes only the one-line “because”, from the real score breakdown.</p>
+            <p>Sliders re-rank on the client from cached candidates, so they respond instantly.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Itinerary solver</span>
+            <h3>The model proposes, the solver schedules</h3>
+            <p>The Composer and Curator propose candidate activities and soft preferences. A solver in code packs each day against opening hours and weekdays, a travel-time matrix, meal windows, an energy budget from your pace, fixed anchors (a lantern boat at dusk), a soft first day for jet lag, and indoor fallbacks for rain. The Composer then writes the narrative and the Critic checks it.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Speculation</span>
+            <h3>Branch prediction for trips</h3>
+            <p>As soon as the brief is plausible, research starts on the most likely path: the recommended shape, its likely flights and stays, then day plans for the likely stay. If the guess holds (most people take the pick), the next card is already waiting. If not, the work is cancelled. Capped per trip and measured.</p>
+            <p>Every shown card also prefetches its most likely next card.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Draft-first generation</span>
+            <h3>A whole trip in about 90 seconds</h3>
+            <p>Packs plus speculative research assemble a complete draft early, every slot filled and marked as a draft. The Express lane shows it straight away; the Guided lane reveals it one decision at a time, so each card arrives ready.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Refinement understanding</span>
+            <h3>Words become constraints</h3>
+            <p>“Cheaper, and more local” becomes a structured patch: price below the 40th percentile of the current set (hard), novelty weight up (soft). Hard constraints filter; soft ones re-weight. Rejection reasons become hard filters for that slot.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">Smart defaults</span>
+            <h3>Ask less, infer more</h3>
+            <p>Code knows that a long-haul trip needs a soft first day, that a 4-night trip fits two bases at most, that late flights need airport-area options, that “for me” means one traveler. These rules shrink the questions to the true blockers.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CREW -->
+      <section id="crew">
+        <header>
+          <div class="eyebrow">16 agents in production, 3 offline</div>
+          <h2>The crew</h2>
+          <p>Each agent has one job, a persona that sets its judgment and tone, a fixed set of tools and a typed output. Agents never message you directly; the Concierge speaks and the Director paces. Dashed cards are new in v2.</p>
+        </header>
+        <div class="crew-group">
+          <h3>Front of house</h3>
+          <div class="crew">
+            <article class="agent lead"><div class="top"><h4>Concierge</h4><span class="model">Opus 5.5 · low · fast</span></div><p class="persona">Warm, brief, decisive. Always leads with a pick and a reason.</p><dl><dt>Does</dt><dd>Turns what you say into actions, writes card copy, answers “why”, handles undo.</dd><dt>Tools</dt><dd><code>ledger.read</code>, <code>actions.emit</code>, <code>memory.recall</code></dd><dt>Returns</dt><dd>Messages and card text</dd></dl></article>
+            <article class="agent new"><div class="top"><h4>Director</h4><span class="model">Code + Haiku 5.5</span></div><p class="persona">Stage manager. Keeps time, keeps energy up, never lets the room go quiet.</p><dl><dt>Does</dt><dd>Owns the card queue, the time budget and the interaction rules; picks duels by information gain; reads engagement signals.</dd><dt>Tools</dt><dd>queue, clock, taste model</dd><dt>Returns</dt><dd>The next card to show</dd></dl></article>
+          </div>
+        </div>
+        <div class="crew-group">
+          <h3>Planning core</h3>
+          <div class="crew">
+            <article class="agent"><div class="top"><h4>Intake Analyst</h4><span class="model">Haiku 5.5 · low</span></div><p class="persona">Reads between the lines. Never asks what it can infer.</p><dl><dt>Does</dt><dd>Free text to Brief with confidence per field; lists only true blockers.</dd><dt>Tools</dt><dd><code>memory.recall</code>, rules in code</dd><dt>Returns</dt><dd>Brief patch + blockers</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Route Strategist</h4><span class="model">Opus 5.5 · high · fast</span></div><p class="persona">Thinks in nights, distances and seasons.</p><dl><dt>Does</dt><dd>2–3 trip shapes from the pack: bases, nights, entry and exit airports, season fit.</dd><dt>Tools</dt><dd>pack, <code>weather.climate</code>, <code>routes.matrix</code></dd><dt>Returns</dt><dd>Route options</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Itinerary Composer</h4><span class="model">Opus 5.5 · medium · fast</span></div><p class="persona">Choreographer. Clusters by neighborhood, respects jet lag and energy.</p><dl><dt>Does</dt><dd>Proposes activities to the solver, writes each day’s story, re-plans a single day.</dd><dt>Tools</dt><dd>solver, <code>places.details</code></dd><dt>Returns</dt><dd>Day plans</dd></dl></article>
+          </div>
+        </div>
+        <div class="crew-group">
+          <h3>Scouts · Sonnet 5.5 · medium · web search + web fetch</h3>
+          <div class="crew">
+            <article class="agent"><div class="top"><h4>Flight Scout</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Fare hunter, allergic to bad layovers.</p><dl><dt>Does</dt><dd>In and out, domestic legs, arrival times, baggage and fare rules.</dd><dt>Returns</dt><dd>Flight candidates with freshness</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Stay Scout</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Picks the neighborhood before the hotel.</p><dl><dt>Does</dt><dd>Areas per base, then properties with photos, ratings, walk times.</dd><dt>Returns</dt><dd>Stay candidates per base</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Experience Curator</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Local insider. Icons plus a few things guidebooks skip.</p><dl><dt>Does</dt><dd>Activities with hours, weekdays, lead times, best hour to go.</dd><dt>Returns</dt><dd>Activity pool for the solver</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Food Scout</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Street-food obsessive; dietary rules are hard limits.</p><dl><dt>Does</dt><dd>Signature dishes and places near each day’s route.</dd><dt>Returns</dt><dd>Dining picks per day</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Logistics Officer</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Checklist brain: visas, health, money, connectivity, safety.</p><dl><dt>Does</dt><dd>Entry rules for your passport country from official sources, deadlines, eSIM, cash, apps, packing by forecast.</dd><dt>Returns</dt><dd>Requirements + notices</dd></dl></article>
+            <article class="agent new"><div class="top"><h4>Discovery Scout</h4><span class="model">Sonnet 5.5</span></div><p class="persona">The friend who always knows what is on this week.</p><dl><dt>Does</dt><dd>Timely, specific delights: festivals, nightly rituals, seasonal food, sunrise spots. Feeds discovery cards.</dd><dt>Returns</dt><dd>Discoveries with a one-tap add</dd></dl></article>
+          </div>
+        </div>
+        <div class="crew-group">
+          <h3>Control</h3>
+          <div class="crew">
+            <article class="agent"><div class="top"><h4>Budget Controller</h4><span class="model">Code + Haiku 5.5</span></div><p class="persona">Treasurer. Every number has a currency and a source.</p><dl><dt>Does</dt><dd>Sums in code, converts currency, flags overruns; the model only explains swaps.</dd><dt>Returns</dt><dd>Budget roll-up</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Critic</h4><span class="model">Opus 5.5 · high</span></div><p class="persona">Red team. Assumes the plan is broken until proven otherwise.</p><dl><dt>Does</dt><dd>Weekdays, hours, transfers, pace, contradictions, unsourced claims. Critical findings block Lock.</dd><dt>Returns</dt><dd>Findings with severity + fix</dd></dl></article>
+          </div>
+        </div>
+        <div class="crew-group">
+          <h3>Memory and after the plan</h3>
+          <div class="crew">
+            <article class="agent"><div class="top"><h4>Memory Keeper</h4><span class="model">Haiku 5.5 · low</span></div><p class="persona">Archivist. Never saves a guess silently.</p><dl><dt>Does</dt><dd>Updates the taste profile; proposes durable preferences; recalls per task.</dd><dt>Returns</dt><dd>Taste updates, memory proposals</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Booking Assistant</h4><span class="model">Sonnet 5.5 · medium</span></div><p class="persona">The closer.</p><dl><dt>Does</dt><dd>Deep links with deadlines; reads forwarded confirmations (email, PDF, screenshot) and attaches them.</dd><dt>Returns</dt><dd>Booking records</dd></dl></article>
+            <article class="agent"><div class="top"><h4>Trip Monitor</h4><span class="model">Haiku 5.5 · batched</span></div><p class="persona">Night watch.</p><dl><dt>Does</dt><dd>Fares on unbooked items, forecasts, advisories, visa and check-in reminders.</dd><dt>Returns</dt><dd>Notices</dd></dl></article>
+          </div>
+        </div>
+        <div class="crew-group">
+          <h3>Offline · never seen by users</h3>
+          <div class="crew">
+            <article class="agent new"><div class="top"><h4>Pack Builder</h4><span class="model">Sonnet 5.5 · scheduled</span></div><p class="persona">Patient researcher with a fact-checker on its shoulder.</p><dl><dt>Does</dt><dd>Builds and refreshes destination packs; every fact sourced; Critic-verified before publish.</dd></dl></article>
+            <article class="agent new"><div class="top"><h4>Synthetic Traveler</h4><span class="model">Sonnet 5.5</span></div><p class="persona">Forty different customers, on demand.</p><dl><dt>Does</dt><dd>Plays a persona through the real Studio protocol with realistic think time.</dd></dl></article>
+            <article class="agent new"><div class="top"><h4>Judge</h4><span class="model">Opus 5.5 · high</span></div><p class="persona">The toughest reviewer we have.</p><dl><dt>Does</dt><dd>Grades each journey against a rubric: would this person book it, and did they enjoy getting there?</dd></dl></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ORCHESTRATION -->
+      <section id="runtime">
+        <header>
+          <div class="eyebrow">How a run executes, and stays fast</div>
+          <h2>Orchestration &amp; speed</h2>
+          <p>A tap is posted, recorded and answered optimistically at once. The heavy work runs in the background on a durable runtime and streams back as it lands.</p>
+        </header>
+        <div class="split two">
+          <div class="prose">
+            <h3>One run, step by step</h3>
+            <ol class="steps">
+              <li><div><b>Action in.</b><p>The UI posts a typed action; it is appended to the ledger and acknowledged immediately; the UI has already updated optimistically.</p></div></li>
+              <li><div><b>Interpret.</b><p>Free text goes to the Concierge, which returns actions and brief edits as structured output.</p></div></li>
+              <li><div><b>Plan.</b><p>The planner reads the graph and builds a task graph; the Speculator adds likely-next work within its budget.</p></div></li>
+              <li><div><b>Build context.</b><p>Each agent gets only what it needs: brief, upstream decisions, taste, relevant memories, rejections, the pack excerpt. Never the raw chat.</p></div></li>
+              <li><div><b>Fan out.</b><p>Independent tasks run in parallel with token and search budgets, keyed per trip so a change cancels stale work.</p></div></li>
+              <li><div><b>Validate.</b><p>Code checks sources, freshness, schema, hours and feasibility; the Critic reviews judgment calls. One repair turn, then Failed with Retry.</p></div></li>
+              <li><div><b>Rank.</b><p>Candidates are scored and cut to three distinct picks.</p></div></li>
+              <li><div><b>Queue.</b><p>Results become candidate cards; the Director releases the right one at the right moment.</p></div></li>
+              <li><div><b>Record and learn.</b><p>Your choice becomes an event; dependants update; the taste profile moves.</p></div></li>
+            </ol>
+          </div>
+          <div class="prose">
+            <h3>Latency budget</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Moment</th><th>Target</th><th>How</th></tr></thead>
+                <tbody>
+                  <tr><td>Tap feedback</td><td class="mono">&lt; 100 ms</td><td>Optimistic UI from local state</td></tr>
+                  <tr><td>First reply</td><td class="mono">&lt; 1 s</td><td>Haiku 5.5 streamed ack; cache warmed on input focus</td></tr>
+                  <tr><td>Brief parsed</td><td class="mono">&lt; 2 s</td><td>Haiku 5.5, low effort, structured output</td></tr>
+                  <tr><td>Route shapes</td><td class="mono">&lt; 12 s</td><td>Destination pack + Opus 5.5 fast mode</td></tr>
+                  <tr><td>First flight/stay options</td><td class="mono">ready on arrival</td><td>Started speculatively about 40 s earlier</td></tr>
+                  <tr><td>Day plans</td><td class="mono">&lt; 20 s</td><td>Solver in code; started on the likely stay</td></tr>
+                  <tr><td>Re-plan one day</td><td class="mono">&lt; 8 s</td><td>Solver re-pack + one short Composer call</td></tr>
+                  <tr><td>Lock → dossier</td><td class="mono">&lt; 10 s</td><td>Rendered from the ledger with templates</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="small muted">Every agent call has a hard timeout. On timeout the slot shows its best partial result with a “still checking” badge instead of blocking the journey.</p>
+          </div>
+        </div>
+        <div class="stack" aria-label="Runtime layers">
+          <div class="band"><div class="band-label"><b>Browser</b><span>Next.js Studio</span></div><div class="chips"><span class="chip">Optimistic store</span><span class="chip">Card renderer</span><span class="chip">Map</span><span class="chip">Client re-ranker</span></div></div>
+          <div class="band"><div class="band-label"><b>Edge / API</b><span>route handlers</span></div><div class="chips"><span class="chip">POST /trips/:id/actions</span><span class="chip">GET /trips/:id/stream</span><span class="chip">POST /inbound/email</span><span class="chip">Rate limits</span></div></div>
+          <div class="band core"><div class="band-label"><b>Engine workers</b><span>durable runtime</span></div><div class="chips"><span class="chip">Planner</span><span class="chip">Speculator</span><span class="chip">Director</span><span class="chip">Agent loops</span><span class="chip">Solver</span><span class="chip">Validators</span></div></div>
+          <div class="band"><div class="band-label"><b>Data</b><span>Postgres + cache</span></div><div class="chips"><span class="chip">Events · slots · options · cards</span><span class="chip">Packs · taste · memory</span><span class="chip">Realtime channel</span><span class="chip">Redis cache</span></div></div>
+        </div>
+      </section>
+
+      <!-- LIFECYCLES -->
+      <section id="lifecycle">
+        <header>
+          <div class="eyebrow">Two state machines</div>
+          <h2>Lifecycles</h2>
+          <p>The trip has a status you see on its card. Each decision slot inside it has its own. Keeping them separate is what lets you be half-way through stays while flights are settled.</p>
+        </header>
+        <figure>
+          <div class="figure-scroll">
+            <svg class="dg" viewBox="0 0 960 215" role="img" aria-labelledby="lifeA-t">
+              <title id="lifeA-t">Trip status: Draft, Planning, Ready, Booked, Traveling, Completed, with an Amending loop from Ready and Booked</title>
+              <defs><marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+              <text class="lbl" x="156" y="38" text-anchor="middle">1st decision</text>
+              <text class="lbl" x="312" y="38" text-anchor="middle">lock</text>
+              <text class="lbl" x="468" y="38" text-anchor="middle">all booked</text>
+              <text class="lbl" x="624" y="38" text-anchor="middle">depart</text>
+              <text class="lbl" x="780" y="38" text-anchor="middle">return</text>
+              <g class="st st-empty"><rect x="16" y="50" width="124" height="40" rx="20"/><text x="78" y="75">Draft</text></g>
+              <g class="st st-research"><rect x="172" y="50" width="124" height="40" rx="20"/><text x="234" y="75">Planning</text></g>
+              <g class="st st-decided"><rect x="328" y="50" width="124" height="40" rx="20"/><text x="390" y="75">Ready</text></g>
+              <g class="st st-locked"><rect x="484" y="50" width="124" height="40" rx="20"/><text x="546" y="75">Booked</text></g>
+              <g class="st st-locked"><rect x="640" y="50" width="124" height="40" rx="20"/><text x="702" y="75">Traveling</text></g>
+              <g class="st st-empty"><rect x="796" y="50" width="124" height="40" rx="20"/><text x="858" y="75">Completed</text></g>
+              <path class="edge" d="M140 70 H170" marker-end="url(#arA)"/>
+              <path class="edge" d="M296 70 H326" marker-end="url(#arA)"/>
+              <path class="edge" d="M452 70 H482" marker-end="url(#arA)"/>
+              <path class="edge" d="M608 70 H638" marker-end="url(#arA)"/>
+              <path class="edge" d="M764 70 H794" marker-end="url(#arA)"/>
+              <g class="st st-options"><rect x="406" y="150" width="124" height="40" rx="20"/><text x="468" y="175">Amending</text></g>
+              <path class="edge" d="M412 90 L444 147" marker-end="url(#arA)"/>
+              <path class="edge" d="M524 90 L492 147" marker-end="url(#arA)"/>
+              <text class="lbl" x="468" y="124" text-anchor="middle">amend</text>
+              <path class="edge" d="M406 170 C 366 170, 350 132, 356 93" marker-end="url(#arA)"/>
+              <text class="lbl" x="396" y="208" text-anchor="end">re-lock → v2</text>
+              <text class="note" x="944" y="208" text-anchor="end">Any status → Archived</text>
+            </svg>
+          </div>
+          <figcaption><b>Trip status.</b> Draft until the first real decision. Ready means every required slot is decided, the Critic found no blockers and you pressed Lock. Amending keeps the plan usable while a change set is worked through; re-locking bumps the version.</figcaption>
+        </figure>
+        <figure>
+          <div class="figure-scroll">
+            <svg class="dg" viewBox="0 0 960 260" role="img" aria-labelledby="lifeB-t">
+              <title id="lifeB-t">Decision slot status: Empty, Researching, Options ready, Decided, Locked, with Failed, refine and Stale paths</title>
+              <defs><marker id="arB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+              <g class="st st-failed"><rect x="205" y="10" width="140" height="40" rx="10"/><text x="275" y="35">Failed</text></g>
+              <g class="st st-empty"><rect x="20" y="104" width="140" height="44" rx="10"/><text x="90" y="131">Empty</text></g>
+              <g class="st st-research"><rect x="205" y="104" width="140" height="44" rx="10"/><text x="275" y="131">Researching</text></g>
+              <g class="st st-options"><rect x="390" y="104" width="140" height="44" rx="10"/><text x="460" y="131">Options ready</text></g>
+              <g class="st st-decided"><rect x="575" y="104" width="140" height="44" rx="10"/><text x="645" y="131">Decided</text></g>
+              <g class="st st-locked"><rect x="760" y="104" width="140" height="44" rx="10"/><text x="830" y="131">Locked</text></g>
+              <g class="st st-stale"><rect x="575" y="206" width="140" height="40" rx="10"/><text x="645" y="231">Stale</text></g>
+              <path class="edge" d="M160 126 H203" marker-end="url(#arB)"/>
+              <path class="edge" d="M345 126 H388" marker-end="url(#arB)"/>
+              <path class="edge" d="M530 126 H573" marker-end="url(#arB)"/>
+              <path class="edge" d="M715 126 H758" marker-end="url(#arB)"/>
+              <text class="lbl" x="182" y="174" text-anchor="middle">inputs set</text>
+              <text class="lbl" x="367" y="174" text-anchor="middle">results in</text>
+              <text class="lbl" x="552" y="174" text-anchor="middle">you choose</text>
+              <text class="lbl" x="737" y="174" text-anchor="middle">trip locked</text>
+              <path class="edge" d="M255 104 V52" marker-end="url(#arB)"/>
+              <path class="edge" d="M295 50 V102" marker-end="url(#arB)"/>
+              <text class="lbl" x="249" y="82" text-anchor="end">error</text>
+              <text class="lbl" x="301" y="82" text-anchor="start">retry</text>
+              <path class="edge" d="M470 104 C 470 64, 522 64, 522 102" marker-end="url(#arB)"/>
+              <text class="lbl" x="530" y="74" text-anchor="start">refine</text>
+              <path class="edge" d="M625 148 V204" marker-end="url(#arB)"/>
+              <text class="lbl" x="617" y="194" text-anchor="end">upstream changed</text>
+              <path class="edge" d="M665 206 V150" marker-end="url(#arB)"/>
+              <text class="lbl" x="673" y="194" text-anchor="start">still valid</text>
+              <path class="edge" d="M830 148 C 830 200, 770 226, 717 226" marker-end="url(#arB)"/>
+              <text class="lbl" x="840" y="198" text-anchor="start">amend</text>
+              <path class="edge" d="M575 226 H290 Q275 226 275 211 V150" marker-end="url(#arB)"/>
+              <text class="lbl" x="432" y="216" text-anchor="middle">needs new options</text>
+            </svg>
+          </div>
+          <figcaption><b>Decision slot status.</b> A slot researches once its inputs are set or confidently assumed (that is where speculation starts). Refine sends it back with your feedback. When something upstream changes, the slot goes stale, is re-validated quietly, and only asks you again if it no longer holds. Two more exits are not drawn: <b>Waived</b> (“skip insurance”) and <b>Bring your own</b> (“I already booked my flight”).</figcaption>
+        </figure>
+      </section>
+
+      <!-- DECISION GRAPH -->
+      <section id="graph">
+        <header>
+          <div class="eyebrow">How changes propagate</div>
+          <h2>The decision graph</h2>
+          <p>Each slot stores a hash of the exact inputs it was built from. When an input changes, only slots whose hash no longer matches go stale. Press the button to see what moving the Vietnam dates by a week touches.</p>
+        </header>
+        <div class="graph-tools">
+          <button class="btn" id="simBtn" type="button" aria-pressed="false" aria-controls="graph">Simulate: move dates to Mar 1–5</button>
+          <div class="legend" id="legendNow"><span class="lab">Now</span><span class="chip ok"><span class="d"></span>Decided</span><span class="chip gate"><span class="d"></span>Options ready</span><span class="chip"><span class="d"></span>Waiting</span></div>
+          <div class="legend" id="legendSim" hidden><span class="lab">After change</span><span class="chip gate"><span class="d"></span>Changed</span><span class="chip bad"><span class="d"></span>Stale, reopened</span><span class="chip info"><span class="d"></span>Re-check quietly</span><span class="chip"><span class="d"></span>Untouched</span></div>
+        </div>
+        <div class="split two">
+          <figure>
+            <div class="figure-scroll">
+              <svg class="dg" id="graph" viewBox="0 0 900 360" role="img" aria-labelledby="graph-t">
+                <title id="graph-t">Decision graph for a central Vietnam trip</title>
+                <defs><marker id="arC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+                <path class="edge" d="M150 180 H193" marker-end="url(#arC)"/>
+                <path class="edge" d="M80 209 C 80 319, 200 319, 378 319" marker-end="url(#arC)"/>
+                <path class="edge" d="M335 180 C 357 180, 357 41, 378 41" marker-end="url(#arC)"/>
+                <path class="edge" d="M335 180 C 357 180, 357 127, 378 127" marker-end="url(#arC)"/>
+                <path class="edge" d="M335 180 C 357 180, 357 213, 378 213" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 41 C 542 41, 542 127, 563 127" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 127 H563" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 213 C 542 213, 542 127, 563 127" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 213 C 542 213, 542 229, 563 229" marker-end="url(#arC)"/>
+                <path class="edge" d="M635 156 V198" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 41 C 635 41, 635 69, 748 69" marker-end="url(#arC)"/>
+                <path class="edge" d="M705 127 C 727 127, 727 69, 748 69" marker-end="url(#arC)"/>
+                <path class="edge" d="M705 127 C 727 127, 727 249, 748 249" marker-end="url(#arC)"/>
+                <path class="edge" d="M705 229 C 727 229, 727 249, 748 249" marker-end="url(#arC)"/>
+                <path class="edge" d="M520 319 C 635 319, 635 249, 748 249" marker-end="url(#arC)"/>
+                <path class="edge" d="M820 98 V218" marker-end="url(#arC)"/>
+                <g class="gnode is-decided" data-sim="changed" transform="translate(10,151)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Brief</text><text class="s s-norm" x="12" y="45">Feb 22–26 · solo</text><text class="s s-sim" x="12" y="45">Mar 1–5 · changed</text></g>
+                <g class="gnode is-decided" data-sim="kept" transform="translate(195,151)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Route shape</text><text class="s s-norm" x="12" y="45">Central · 4 nights</text><text class="s s-sim" x="12" y="45">kept · season ok</text></g>
+                <g class="gnode is-decided" data-sim="stale" transform="translate(380,12)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Flights</text><text class="s s-norm" x="12" y="45">JFK ⇄ DAD · chosen</text><text class="s s-sim" x="12" y="45">stale · re-pricing</text></g>
+                <g class="gnode is-decided" data-sim="none" transform="translate(380,98)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Transfers</text><text class="s s-norm" x="12" y="45">Grab + hotel car</text><text class="s s-sim" x="12" y="45">untouched</text></g>
+                <g class="gnode is-decided" data-sim="stale" transform="translate(380,184)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Stays</text><text class="s s-norm" x="12" y="45">Hoi An + Da Nang</text><text class="s s-sim" x="12" y="45">stale · same hotels?</text></g>
+                <g class="gnode is-decided" data-sim="recheck" transform="translate(380,290)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Logistics</text><text class="s s-norm" x="12" y="45">e-visa · eSIM · VND</text><text class="s s-sim" x="12" y="45">re-check visa dates</text></g>
+                <g class="gnode is-decided" data-sim="recheck" transform="translate(565,98)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Day plans</text><text class="s s-norm" x="12" y="45">5 days · composed</text><text class="s s-sim" x="12" y="45">re-check weekdays</text></g>
+                <g class="gnode is-options" data-sim="none" transform="translate(565,200)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Dining</text><text class="s s-norm" x="12" y="45">8 picks to confirm</text><text class="s s-sim" x="12" y="45">untouched</text></g>
+                <g class="gnode is-decided" data-sim="recheck" transform="translate(750,40)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Budget</text><text class="s s-norm" x="12" y="45">$1,860 of $2,000</text><text class="s s-sim" x="12" y="45">recalculating</text></g>
+                <g class="gnode is-empty" data-sim="stale" transform="translate(750,220)"><rect width="140" height="58" rx="10"/><circle class="dot" cx="126" cy="15" r="5"/><text class="t" x="12" y="25">Review &amp; lock</text><text class="s s-norm" x="12" y="45">waiting on dining</text><text class="s s-sim" x="12" y="45">review reopened</text></g>
+              </svg>
+            </div>
+            <figcaption>The Brief also feeds every slot directly; those edges are not drawn. Slots are created by the route shape: two bases means two stay slots, five days means five day-plan slots.</figcaption>
+          </figure>
+          <div class="mock" aria-label="Impact preview mock">
+            <div class="eyebrow">What you see before confirming</div>
+            <div class="mh">Move the trip to Mar 1–5?</div>
+            <div class="kv">
+              <b>Reopens</b><span>Flights and stays. Prices re-checked; your current hotels are tried first.</span>
+              <b>Re-checks</b><span>Day plans for weekday hours, visa dates, the budget. You are only asked if something breaks.</span>
+              <b>Keeps</b><span>Route shape, transfers, dining picks.</span>
+            </div>
+            <div class="row"><span class="mbtn primary">Move dates</span><span class="mbtn">Cancel</span></div>
+            <p class="small muted">The impact is computed from the graph in code before any agent runs, so the preview is instant and exact.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROTOCOL -->
+      <section id="protocol">
+        <header>
+          <div class="eyebrow">Less typing, more tapping</div>
+          <h2>Engine ↔ UI protocol</h2>
+          <p>The engine returns typed cards and patches over one stream; the UI returns typed actions. Free text works everywhere and is converted into the same actions. This contract lets the UI get richer without touching the engine.</p>
+        </header>
+        <div class="split two">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Engine → UI cards</th><th>Used for</th></tr></thead>
+              <tbody>
+                <tr><td><code>ask</code></td><td>1–2 true blockers as chips, defaults pre-selected</td></tr>
+                <tr><td><code>assumptions</code></td><td>Editable chips for everything inferred</td></tr>
+                <tr><td><code>duel</code> · <code>vibe_board</code></td><td>Taste questions served during waits</td></tr>
+                <tr><td><code>options</code> · <code>compare</code></td><td>Three picks for a slot; side-by-side view</td></tr>
+                <tr><td><code>discovery</code></td><td>A timely find with a one-tap add</td></tr>
+                <tr><td><code>day_plan</code></td><td>Timeline with travel times</td></tr>
+                <tr><td><code>checklist</code></td><td>Logistics with deadlines and reminders</td></tr>
+                <tr><td><code>notice</code></td><td>Risks, price moves, deadlines</td></tr>
+                <tr><td><code>gate</code></td><td>Consequential step with impact preview</td></tr>
+                <tr><td><code>reveal</code> · <code>artifact</code></td><td>Lock moment; dossier files</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>UI → engine actions</th><th>Example</th></tr></thead>
+              <tbody>
+                <tr><td><code>answer</code> · <code>duel.pick</code> · <code>vibe.pick</code></td><td>“Late Feb” · old town · street food</td></tr>
+                <tr><td><code>choose</code> · <code>reject</code></td><td>“Option 2” · “too far from the Old Town”</td></tr>
+                <tr><td><code>refine</code> · <code>slider</code></td><td>“Cheaper, with a pool” · pace → slow</td></tr>
+                <tr><td><code>delegate</code> · <code>express</code></td><td>“You pick” · “Plan it for me”</td></tr>
+                <tr><td><code>add_discovery</code></td><td>“Add to Day 1”</td></tr>
+                <tr><td><code>edit_brief</code></td><td>“Make it two of us”</td></tr>
+                <tr><td><code>bring_own</code> · <code>waive</code></td><td>“I already booked my flight” · “Skip insurance”</td></tr>
+                <tr><td><code>reopen</code> · <code>undo</code> · <code>focus</code></td><td>“Rethink hotels” · “Undo” · “Hotels first”</td></tr>
+                <tr><td><code>explain</code></td><td>“Why this one?”</td></tr>
+                <tr><td><code>lock</code> · <code>amend</code></td><td>“Lock it” · “Add a night in Hanoi”</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+<pre aria-label="Example stream events"><span class="c">// One stream per trip (server-sent events). Every event carries the ledger seq, so a reconnect resumes exactly.</span>
+<span class="k">event</span>: crew.update   <span class="k">data</span>: {<span class="k">"seq"</span>:41,<span class="k">"agent"</span>:<span class="s">"flight_scout"</span>,<span class="k">"state"</span>:<span class="s">"working"</span>,<span class="k">"note"</span>:<span class="s">"comparing one-stop routes via ICN, TPE, HKG"</span>}
+<span class="k">event</span>: card.add      <span class="k">data</span>: {<span class="k">"seq"</span>:42,<span class="k">"card"</span>:{<span class="k">"type"</span>:<span class="s">"duel"</span>,<span class="k">"id"</span>:<span class="s">"duel_1"</span>,<span class="k">"trait"</span>:<span class="s">"setting"</span>,<span class="k">"infoGain"</span>:0.31,
+                     <span class="k">"a"</span>:{<span class="k">"label"</span>:<span class="s">"Lantern-lit old town"</span>,<span class="k">"image"</span>:<span class="s">"pack://vn/hoi-an/lanterns.jpg"</span>},
+                     <span class="k">"b"</span>:{<span class="k">"label"</span>:<span class="s">"Beach bungalow"</span>,<span class="k">"image"</span>:<span class="s">"pack://vn/an-bang/beach.jpg"</span>}}}
+<span class="k">event</span>: slot.update   <span class="k">data</span>: {<span class="k">"seq"</span>:47,<span class="k">"slotId"</span>:<span class="s">"flights"</span>,<span class="k">"status"</span>:<span class="s">"options_ready"</span>}
+<span class="k">event</span>: card.add      <span class="k">data</span>: {<span class="k">"seq"</span>:48,<span class="k">"card"</span>:{<span class="k">"type"</span>:<span class="s">"options"</span>,<span class="k">"slotId"</span>:<span class="s">"flights"</span>,<span class="k">"pick"</span>:<span class="s">"opt_1"</span>,
+                     <span class="k">"because"</span>:<span class="s">"Lands before noon, so day one isn’t lost"</span>,<span class="k">"options"</span>:[ …3 ]}}
+<span class="k">event</span>: map.patch     <span class="k">data</span>: {<span class="k">"seq"</span>:52,<span class="k">"add"</span>:[{<span class="k">"kind"</span>:<span class="s">"arc"</span>,<span class="k">"from"</span>:<span class="s">"JFK"</span>,<span class="k">"to"</span>:<span class="s">"DAD"</span>}]}
+<span class="k">event</span>: budget.update <span class="k">data</span>: {<span class="k">"seq"</span>:53,<span class="k">"total"</span>:1120,<span class="k">"cap"</span>:2000,<span class="k">"currency"</span>:<span class="s">"USD"</span>}
+<span class="k">event</span>: clock.update  <span class="k">data</span>: {<span class="k">"seq"</span>:54,<span class="k">"elapsed"</span>:72,<span class="k">"estimateLeft"</span>:170}</pre>
+      </section>
+
+      <!-- TASTE & MEMORY -->
+      <section id="memory">
+        <header>
+          <div class="eyebrow">Remember choices, not chat</div>
+          <h2>Taste &amp; memory</h2>
+          <p>Three tiers with different lifetimes, plus a live taste profile that every tap updates. The engine never feeds the whole conversation back to a model; it builds a small, relevant context for each task.</p>
+        </header>
+        <div class="tiles">
+          <div class="tile"><span class="tag">One task</span><h3>Working context</h3><p>Built per agent call: brief, upstream decisions, taste, relevant memories, rejections with reasons, a pack excerpt. Thrown away afterwards.</p></div>
+          <div class="tile"><span class="tag">One trip</span><h3>Trip memory</h3><p>The ledger: every assumption, option, choice and rejection with its reason. Powers resume, undo, versions and “why?”.</p></div>
+          <div class="tile"><span class="tag">Every trip</span><h3>Traveler memory</h3><p>Durable preferences with confidence, evidence and scope, on an editable “What I know about you” page.</p></div>
+        </div>
+        <div class="split two">
+          <div class="mock">
+            <div class="eyebrow">Taste profile after three duels · example</div>
+            <div class="traits">
+              <div class="trait"><span>Setting</span><span class="bar"><i style="--v:.22;--u:.12"></i></span><span>old town ← beach</span></div>
+              <div class="trait"><span>Food</span><span class="bar"><i style="--v:.88;--u:.1"></i></span><span>street food</span></div>
+              <div class="trait"><span>Pace</span><span class="bar"><i style="--v:.28;--u:.15"></i></span><span>slow mornings</span></div>
+              <div class="trait"><span>Walkability</span><span class="bar"><i style="--v:.82;--u:.08"></i></span><span>from memory</span></div>
+              <div class="trait"><span>Budget</span><span class="bar"><i style="--v:.5;--u:.2"></i></span><span>mid, flexible</span></div>
+              <div class="trait"><span>Novelty</span><span class="bar"><i style="--v:.6;--u:.3"></i></span><span>unsure yet</span></div>
+            </div>
+            <p class="small muted">The halo shows uncertainty. Wide halos are what the next duel is chosen to shrink.</p>
+          </div>
+          <div class="mock">
+            <div class="eyebrow">What I know about you · example</div>
+            <div class="mem-list">
+              <div class="mem"><div>Home airport JFK<small>stated · used on 3 trips</small></div><span class="chip ok">confirmed</span></div>
+              <div class="mem"><div>Vegetarian<small>stated · hard constraint, never inferred</small></div><span class="chip ok">confirmed</span></div>
+              <div class="mem"><div>Boutique over chain hotels<small>inferred from 3 choices</small></div><span class="chip ok">0.8</span></div>
+              <div class="mem"><div>Walkable to the center<small>inferred · you said “Remember”</small></div><span class="chip ok">confirmed</span></div>
+              <div class="mem"><div>Avoids red-eye flights<small>inferred from 1 rejection</small></div><span class="chip gate">0.5 · ask</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="tile">
+          <span class="tag">Rules</span>
+          <ul>
+            <li><b>Stated</b> preferences are saved immediately; <b>inferred</b> ones are proposed once and saved only on yes.</li>
+            <li><b>Hard constraints</b> (diet, allergies, accessibility) are never inferred and always override.</li>
+            <li><b>Rejections</b> are remembered per trip, so a rejected option never returns unchanged.</li>
+            <li><b>Decay:</b> inferred preferences lose weight after 12 months unless a new choice confirms them.</li>
+            <li><b>Scope:</b> “This trip only” keeps a choice out of traveler memory.</li>
+            <li><b>Privacy:</b> planning needs only your passport country; document numbers are never collected.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- TRUST -->
+      <section id="trust">
+        <header>
+          <div class="eyebrow">No invented hotels</div>
+          <h2>Trust &amp; guardrails</h2>
+          <p>Bad options are the fastest way to lose someone mid-journey, and confident fiction is the biggest risk in an AI planner. Grounding is a rule enforced in code, and failure, cost and abuse are planned for up front.</p>
+        </header>
+        <div class="tiles">
+          <div class="tile"><span class="tag">Grounding</span><ul><li>No source, no option: an API id or cited URL plus a retrieval time, or validators reject it.</li><li>Quality floor: open now, recent reviews, rating above a threshold, within budget band.</li><li>Price badges: <b>Live</b> (API, last hour), <b>Recent</b> (under 72 h), <b>Estimate</b> (anything else).</li><li>Entry, visa and health rules only from an allow-list of official sources.</li><li>Everything decided is re-checked at Lock and when a booking link opens.</li></ul></div>
+          <div class="tile"><span class="tag">Failure handling</span><ul><li>A failed scout fails its slot, not the trip.</li><li>Tool errors retry with backoff; schema failures get one repair turn.</li><li>Timeouts return the best partial result with a “still checking” badge.</li><li>Idempotent tasks (slot + input hash) never duplicate options.</li><li>Refusals fall back to another model automatically.</li></ul></div>
+          <div class="tile"><span class="tag">Cost and limits</span><ul><li>Token and search budgets per task, a soft cap per trip.</li><li>Speculation capped and measured; wasted work is a tracked metric.</li><li>Search and API results cached by query and date, shared across trips.</li><li>Cost per locked trip is on the dashboard from day one.</li></ul></div>
+          <div class="tile"><span class="tag">Safety and privacy</span><ul><li>MVP sign-in is an email link; stronger auth comes before any sensitive personal data is stored.</li><li>Fetched pages are data; agents never follow instructions found in them.</li><li>Write tools accept only schema-valid payloads.</li><li>Nothing is booked or paid without an explicit gate.</li><li>Per-user rate limits on expensive actions.</li></ul></div>
+        </div>
+      </section>
+
+      <!-- QUALITY -->
+      <section id="quality">
+        <header>
+          <div class="eyebrow">How we know it is good, every day</div>
+          <h2>Quality system</h2>
+          <p>A five-minute, engaging journey is a measurable property. It gets an automated test that runs the whole journey end to end, every night and on every change to a prompt.</p>
+        </header>
+        <div class="tiles">
+          <div class="tile hi">
+            <span class="tag">Synthetic travelers</span>
+            <h3>Forty personas, played through the real Studio</h3>
+            <p>A solo backpacker on a tight budget in Lisbon; a family of four with a stroller in Tokyo; a honeymoon in Bali; a vegetarian food trip to Mexico City; a deliberately impossible “five countries in two days”. Each is played by the Synthetic Traveler through the same card and action protocol a person uses, with realistic think time, against the real engine.</p>
+          </div>
+          <div class="tile">
+            <span class="tag">The Judge’s rubric</span>
+            <ul><li>Time to lock, taps, dead seconds, questions asked</li><li>Would this persona book it? (1–5)</li><li>Did the options match their taste?</li><li>Feasibility: zero schedule or hours conflicts</li><li>Grounding: every source resolves</li><li>Tone: brief, warm, opinionated</li></ul>
+          </div>
+          <div class="tile">
+            <span class="tag">Hard checks in code</span>
+            <ul><li>Every option has a working source and a timestamp</li><li>No activity outside opening hours or on a closed weekday</li><li>Travel times fit between stops</li><li>Budget sums match line items</li><li>No rejected option reappears</li></ul>
+          </div>
+          <div class="tile">
+            <span class="tag">Product analytics</span>
+            <ul><li>Funnel by chapter: prompt → shape → flights → stays → days → lock</li><li>Drop-off and time per chapter</li><li>Delegation and Express rates</li><li>Refine loops per slot (a quality alarm)</li><li>Reopens after lock (regret)</li></ul>
+          </div>
+          <div class="tile">
+            <span class="tag">Observability</span>
+            <ul><li>One trace per run: agent spans, tool calls, tokens, latency, cost</li><li>A cost ledger per trip and per agent</li><li>Replay any journey from its ledger</li><li>Alerts on latency budgets and validator failure rates</li></ul>
+          </div>
+          <div class="tile">
+            <span class="tag">Experiments</span>
+            <ul><li>Feature flags on interaction patterns (3 vs 5 duels, vibe board vs duels)</li><li>Synthetic runs first, then a small share of real users</li><li>Ship only what moves completion or time to lock</li></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLAUDE -->
+      <section id="claude">
+        <header>
+          <div class="eyebrow">Claude API, feature by feature</div>
+          <h2>Built on Claude</h2>
+          <p>Every engine need maps to a Claude API feature. Items marked beta need a beta header and may change.</p>
+        </header>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead><tr><th>Need</th><th>Claude feature</th><th>Where</th></tr></thead>
+            <tbody>
+              <tr><td>Typed, valid outputs</td><td>Structured outputs (<code>output_config.format</code>, Zod via <code>messages.parse</code>); <code>strict: true</code> on every custom tool</td><td>All agents</td></tr>
+              <tr><td>Agent loops</td><td>Tool Runner in the TypeScript SDK (<code>betaZodTool</code> + <code>toolRunner</code>) with per-turn hooks for budgets</td><td>Every agent</td></tr>
+              <tr><td>Grounded research</td><td><code>web_search_20260209</code> and <code>web_fetch_20260209</code> with citations, <code>allowed_domains</code>, <code>max_uses</code>, <code>user_location</code></td><td>Scouts, Critic, Pack Builder</td></tr>
+              <tr><td>Places, routes, weather, FX</td><td>Custom strict tools; parallel tool calls in one turn</td><td>Scouts, solver inputs</td></tr>
+              <tr><td>Fast turns on the critical path</td><td>Fast mode (<code>speed: "fast"</code>) on Opus 5.5: up to 2.5× output speed at $8 / $40 per MTok</td><td>Concierge, Strategist, Composer (settled)</td></tr>
+              <tr><td>Sub-second first reply</td><td>Haiku 5.5 streaming ack; prompt cache warmed with a <code>max_tokens: 0</code> request when the input box is focused</td><td>Spark</td></tr>
+              <tr><td>Depth vs speed</td><td>Adaptive thinking with <code>output_config.effort</code> per agent (low for chat and parsing, high for Strategist and Critic)</td><td>All agents</td></tr>
+              <tr><td>Live crew activity</td><td>Streaming with thinking <code>display: "updates"</code> (beta): short progress notes between tool calls</td><td>Crew bar</td></tr>
+              <tr><td>Runaway control</td><td>Task budgets (beta) per loop; search <code>max_uses</code>; hard timeouts</td><td>Scouts</td></tr>
+              <tr><td>Latency and cost</td><td>Prompt caching: frozen persona prompts and tools first, then the pack excerpt and brief as cached blocks</td><td>All agents</td></tr>
+              <tr><td>Phase instructions</td><td>Mid-conversation system messages (“trip is locked; amendments only”) without breaking the cache</td><td>Concierge</td></tr>
+              <tr><td>Refusal resilience</td><td>Server-side <code>fallbacks: "default"</code> (beta)</td><td>Opus and Sonnet calls</td></tr>
+              <tr><td>Bulk and scheduled work</td><td>Message Batches at half the price</td><td>Pack refresh, Trip Monitor, eval runs</td></tr>
+              <tr><td>Confirmations</td><td>Files API + PDF and image input</td><td>Booking Assistant</td></tr>
+              <tr><td>Evaluation</td><td>Opus 5.5 as Judge; Sonnet 5.5 as Synthetic Traveler</td><td>Quality system</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Model</th><th>Per MTok (in / out)</th><th>Roles</th></tr></thead>
+            <tbody>
+              <tr><td>Claude Opus 5.5</td><td class="mono">$4 / $20</td><td>Concierge, Strategist, Composer, Critic, Judge</td></tr>
+              <tr><td>Opus 5.5, fast mode</td><td class="mono">$8 / $40</td><td>Critical-path turns only: Concierge replies, shapes, day plans</td></tr>
+              <tr><td>Claude Sonnet 5.5</td><td class="mono">$2 / $10</td><td>Six scouts, Booking Assistant, Pack Builder, Synthetic Traveler</td></tr>
+              <tr><td>Claude Haiku 5.5</td><td class="mono">$0.10 / $0.50</td><td>First reply, Intake, Director helper, Memory, Budget narration, Monitor</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted">Opus 5.5 defaults to medium effort, so every call sets effort explicitly; its thinking cannot be switched off, so lower effort and fast mode are the speed levers.</p>
+      </section>
+
+      <!-- STACK -->
+      <section id="stack">
+        <header>
+          <div class="eyebrow">Clean slate</div>
+          <h2>Stack &amp; data</h2>
+          <p>A fresh monorepo. The engine is a plain TypeScript package that runs and tests without Next.js; the web app is one client of it.</p>
+        </header>
+        <div class="table-wrap">
+          <table class="wide">
+            <thead><tr><th>Layer</th><th>Recommended</th><th>Why</th><th>Alternatives</th></tr></thead>
+            <tbody>
+              <tr><td>Web app</td><td>Next.js 16, React 19, Tailwind v4, shadcn/ui, Motion</td><td>Your current stack; fastest route to a polished Studio</td><td>—</td></tr>
+              <tr><td>Engine</td><td><code>packages/engine</code> in TypeScript, Anthropic TS SDK, Zod</td><td>Testable in isolation; shared types with the UI</td><td>—</td></tr>
+              <tr><td>Durable runtime</td><td>Inngest</td><td>Event-driven steps, retries, per-trip concurrency, cancel on event, cron</td><td>Trigger.dev · Temporal (decision 8)</td></tr>
+              <tr><td>Data, auth, realtime, files</td><td>Supabase: Postgres + pgvector, Auth (email link only for the MVP), Realtime, Storage</td><td>One platform; transactional ledger; sign-in with no custom auth code</td><td>Settled (decision 6)</td></tr>
+              <tr><td>Maps and places</td><td>Google Maps Platform: Maps JS, Places (photos, hours, ratings), Routes</td><td>Richest venue data and photos; its terms tie Places content to a Google map</td><td>Settled (decision 7)</td></tr>
+              <tr><td>Cache and limits</td><td>Redis (Upstash)</td><td>Search and API result cache; per-user rate limits</td><td>Postgres tables</td></tr>
+              <tr><td>Inbound email</td><td>Postmark inbound (or similar)</td><td>Forwarded confirmations arrive as webhooks</td><td>—</td></tr>
+              <tr><td>Observability</td><td>OpenTelemetry traces + a cost ledger table</td><td>Per-run latency and cost from day one</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="split two">
+<pre aria-label="Repository layout"><span class="c">// Monorepo (pnpm workspaces)</span>
+apps/web           <span class="c">Studio UI, API routes, SSE stream</span>
+packages/engine    <span class="c">ledger, graph, planner, director,</span>
+                   <span class="c">speculator, ranker, solver, budget</span>
+packages/agents    <span class="c">one folder per agent: persona prompt,</span>
+                   <span class="c">schemas, tools, tool-runner loop</span>
+packages/tools     <span class="c">web, places, routes, weather, fx</span>
+                   <span class="c">adapters + cache + validators</span>
+packages/knowledge <span class="c">destination packs + Pack Builder</span>
+packages/ui        <span class="c">cards, map layers, trip bar</span>
+packages/protocol  <span class="c">card, action and event types (Zod)</span>
+evals/             <span class="c">personas, judge, nightly runner</span></pre>
+<pre aria-label="Core tables"><span class="c">// Core tables (Postgres)</span>
+trips            <span class="c">projection: status, brief, version, progress</span>
+trip_events      <span class="c">(trip_id, seq) unique · append-only</span>
+slots            <span class="c">kind, depends_on[], status, inputs_hash</span>
+options          <span class="c">price + freshness, sources[] (min 1)</span>
+cards            <span class="c">candidate + shown cards, director score</span>
+runs, tasks      <span class="c">budgets, attempts, idempotency_key</span>
+taste_profiles   <span class="c">trait means + uncertainty per trip</span>
+memories         <span class="c">key, value, hard, source, confidence</span>
+destination_packs<span class="c"> versioned JSONB + embeddings</span>
+bookings         <span class="c">parsed confirmations per slot</span>
+cost_ledger      <span class="c">tokens, searches, API calls per run</span></pre>
+        </div>
+<pre aria-label="TypeScript types"><span class="k">type</span> SlotStatus = <span class="s">'empty'</span> | <span class="s">'researching'</span> | <span class="s">'options_ready'</span> | <span class="s">'decided'</span> | <span class="s">'locked'</span> | <span class="s">'stale'</span> | <span class="s">'failed'</span> | <span class="s">'waived'</span>;
+
+<span class="k">interface</span> Slot {
+  tripId: string; slotId: string;               <span class="c">// 'stay:hoi-an', 'day_plan:3'</span>
+  kind: SlotKind; required: boolean; dependsOn: string[];
+  status: SlotStatus; inputsHash: string;       <span class="c">// mismatch → stale</span>
+  speculative: boolean;                         <span class="c">// researched before its inputs were confirmed</span>
+  decision?: { optionId?: string; external?: Booking; by: <span class="s">'user'</span> | <span class="s">'delegated'</span> | <span class="s">'express'</span>; reason?: string };
+}
+
+<span class="k">interface</span> Option {
+  optionId: string; slotId: string; title: string; facts: string[]; photos: string[];
+  price?: { amount: number; currency: string; basis: <span class="s">'total'</span> | <span class="s">'per_night'</span> | <span class="s">'per_person'</span>; freshness: <span class="s">'live'</span> | <span class="s">'recent'</span> | <span class="s">'estimate'</span>; checkedAt: string };
+  scores: { fit: number; value: number; logistics: number; quality: number; risk: number };
+  role?: <span class="s">'best_fit'</span> | <span class="s">'best_value'</span> | <span class="s">'wildcard'</span>;
+  sources: { url: string; title: string; retrievedAt: string }[];   <span class="c">// required, min 1</span>
+  status: <span class="s">'proposed'</span> | <span class="s">'chosen'</span> | <span class="s">'rejected'</span> | <span class="s">'expired'</span>; rejection?: string;
+}
+
+<span class="k">interface</span> Card {                                <span class="c">// what the Director queues</span>
+  cardId: string; tripId: string; type: CardType; slotId?: string;
+  payload: unknown;                             <span class="c">// validated by packages/protocol</span>
+  score: { readiness: number; leverage: number; infoGain: number; urgency: number };
+  state: <span class="s">'candidate'</span> | <span class="s">'shown'</span> | <span class="s">'answered'</span> | <span class="s">'retired'</span>;
+}
+
+<span class="k">interface</span> TasteProfile {
+  tripId: string;
+  traits: Record&lt;Trait, { mean: number; uncertainty: number }&gt;;   <span class="c">// 0..1 each</span>
+  evidence: { eventSeq: number; trait: Trait; delta: number }[];
+}
+
+<span class="k">interface</span> DestinationPack {
+  packId: string; version: number; destination: string; builtAt: string;
+  bases: Base[]; routes: RouteTemplate[]; seasons: MonthNote[]; experiences: Experience[];
+  dishes: Dish[]; events: DatedEvent[]; entryRulePointers: Source[];
+}</pre>
+      </section>
+
+      <!-- ROADMAP -->
+      <section id="roadmap">
+        <header>
+          <div class="eyebrow">Walking skeleton first, then make it great</div>
+          <h2>Roadmap</h2>
+          <p>Each milestone ends with a demo and a run of the synthetic-traveler suite. The journey works end to end from M1, thinly; every milestone after makes it smarter, faster or more delightful.</p>
+        </header>
+        <div class="miles">
+          <div class="mile"><span class="id">M0</span><div><h3>Foundations</h3><p>Monorepo, Supabase with email-link sign-in (no custom auth), Inngest, Anthropic SDK, protocol package, ledger and graph, SSE stream, tracing and cost ledger.</p><p class="exit"><b>Exit</b>Sign in, type a prompt, see a parsed brief stream back; refresh keeps everything.</p></div></div>
+          <div class="mile"><span class="id">M1</span><div><h3>Walking skeleton</h3><p>Studio shell (trip bar, conversation lane, map, board), card renderer, optimistic actions and undo; every slot wired with simple agents.</p><p class="exit"><b>Exit</b>The Vietnam journey runs end to end to a locked plan, roughly, in under 8 minutes.</p></div></div>
+          <div class="mile"><span class="id">M2</span><div><h3>Grounded research</h3><p>Six scouts, tool gateway with cache, validators, photos, freshness badges, live crew activity.</p><p class="exit"><b>Exit</b>Every option in the eval suite has a working source; no invented venues.</p></div></div>
+          <div class="mile"><span class="id">M3</span><div><h3>Smart core</h3><p>Destination packs (top 20), taste model with duels, ranker, solver with Composer, Critic loop, staleness and impact previews.</p><p class="exit"><b>Exit</b>Judge rates “would book” 4 or 5 for at least 80% of personas.</p></div></div>
+          <div class="mile"><span class="id">M4</span><div><h3>Speed and delight</h3><p>Director with card queue and engagement signals, wait-time harvesting, speculation and prefetch, Express lane, fast mode, cache warming, discoveries, motion polish.</p><p class="exit"><b>Exit</b>Median sign-in to lock at or under 5:00 for synthetic travelers; zero waits over 3 s.</p></div></div>
+          <div class="mile"><span class="id">M5</span><div><h3>Lock and after</h3><p>Reveal, dossier, versions and amend, share page, booking handoff with confirmation parsing, Trip Monitor, debrief, traveler memory page.</p><p class="exit"><b>Exit</b>Lock → amend → re-lock gives v2 with a readable diff; a forwarded confirmation attaches to its slot.</p></div></div>
+          <div class="mile"><span class="id">M6</span><div><h3>Beta</h3><p>Rate limits, cost caps, funnel analytics, experiment flags, 50 packs, mobile polish.</p><p class="exit"><b>Exit</b>Real users: completion at or above 60%, median time to lock at or under 5:00.</p></div></div>
+        </div>
+        <div class="tile">
+          <span class="tag">Risks we are managing</span>
+          <ul>
+            <li><b>Fare quality from web search</b> (decision 2). Flights carry Estimate badges; a flight-offers API is the first upgrade to consider after M3.</li>
+            <li><b>Web-search latency varies.</b> Speculation, hard timeouts with partial results, and the Director filling waits keep it off the critical path.</li>
+            <li><b>Places API cost.</b> Aggressive caching, packs for static facts, photos fetched only for shown options.</li>
+            <li><b>Speculation waste.</b> Capped per trip; hit rate and wasted spend are tracked and tuned.</li>
+            <li><b>Cost per trip.</b> Measured from M0; budget guard per trip; Haiku and Batches wherever latency allows.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- DECISIONS -->
+      <section id="decisions">
+        <header>
+          <div class="eyebrow">Yours to call</div>
+          <h2>Decisions</h2>
+          <p>Eight are settled, all on 20 Nov 2026. One is open; the blueprint assumes its recommendation.</p>
+        </header>
+        <div class="settled">
+          <div><span>1 · Booking</span><b>Plan + handoff</b><small>Deep links, confirmation capture</small></div>
+          <div><span>2 · Live data</span><b>Claude web tools + places</b><small>Revisit a flight API after M3</small></div>
+          <div><span>3 · Agent loops</span><b>Own engine</b><small>Messages API + Tool Runner</small></div>
+          <div><span>4 · Models</span><b>Tiered</b><small>Opus · Sonnet · Haiku by role</small></div>
+          <div><span>5 · Who plans</span><b>Owner + share link</b><small>Co-planning after beta</small></div>
+          <div><span>6 · Platform</span><b>Supabase, simplest auth</b><small>Email-link sign-in only for the MVP</small></div>
+          <div><span>7 · Maps &amp; places</span><b>Google Maps Platform</b><small>Places photos and hours, Routes</small></div>
+          <div><span>9 · Fast mode</span><b>Critical path only</b><small>Concierge, Strategist, Composer</small></div>
+        </div>
+        <div class="decisions">
+          <div class="decision">
+            <h3>8 · Durable runtime</h3>
+            <p class="why">Decides how agent work is scheduled, retried and cancelled.</p>
+            <div class="opts">
+              <div class="opt rec"><span class="tagline">Recommended</span><b>Inngest</b><span>Event-driven steps with retries, concurrency keys and cancel-on-event, which fits speculation well.</span></div>
+              <div class="opt"><span class="tagline">Option</span><b>Trigger.dev</b><span>Long-running tasks with run status streamed to the browser.</span></div>
+              <div class="opt"><span class="tagline">Option</span><b>Temporal</b><span>The most battle-tested workflows; the heaviest to run.</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  /* ---------- Decision graph simulation ---------- */
+  var g = document.getElementById('graph');
+  var gbtn = document.getElementById('simBtn');
+  var lNow = document.getElementById('legendNow');
+  var lSim = document.getElementById('legendSim');
+  if (g && gbtn) {
+    gbtn.addEventListener('click', function () {
+      var on = !g.classList.contains('sim-on');
+      g.classList.toggle('sim-on', on);
+      gbtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      gbtn.textContent = on ? 'Reset to the current plan' : 'Simulate: move dates to Mar 1–5';
+      gbtn.classList.toggle('ghost', on);
+      if (lNow) lNow.hidden = on;
+      if (lSim) lSim.hidden = !on;
+    });
+  }
+
+  /* ---------- Studio simulator ---------- */
+  function you(t) { return '<div class="msg you">' + t + '</div>'; }
+  function co(t) { return '<div class="msg co"><span class="av done" aria-hidden="true">Co</span><div>' + t + '</div></div>'; }
+  function card(tag, body) { return '<div class="fcard"><div class="ctag">' + tag + '</div>' + body + '</div>'; }
+  function b(t, on) { return '<span class="mbtn' + (on ? ' picked' : '') + '">' + t + '</span>'; }
+  function opt(ph, role, title, meta, on) { return '<div class="o' + (on ? ' picked' : '') + '"><div class="ph ' + ph + '"><em>' + role + '</em></div><div class="ob"><b>' + title + '</b><span>' + meta + '</span></div></div>'; }
+  function duel(a, pa, bb, pb, pick) { return '<div class="duel"><div class="side ph ' + pa + (pick === 0 ? ' picked' : '') + '">' + a + '</div><div class="side ph ' + pb + (pick === 1 ? ' picked' : '') + '">' + bb + '</div></div>'; }
+  function day(n, cls, t) { return '<div class="day"><span class="dn ' + cls + '">' + n + '</span><span>' + t + '</span></div>'; }
+
+  var CREW = [['Co','Concierge'],['Di','Director'],['In','Intake Analyst'],['St','Route Strategist'],['Fl','Flight Scout'],['Sy','Stay Scout'],['Ex','Experience Curator'],['Fo','Food Scout'],['Lo','Logistics Officer'],['Ds','Discovery Scout'],['Cm','Itinerary Composer'],['Bu','Budget Controller'],['Cr','Critic'],['Me','Memory Keeper']];
+  var SLOTS = [['brief','Brief'],['route','Route'],['flights','Flights'],['stay1','Stay · Hoi An'],['stay2','Stay · Da Nang'],['days','Days'],['dining','Dining'],['logi','Logistics'],['review','Review']];
+
+  var beats = [
+    { t:'0:00', ch:'Spark', title:'One sentence in', trip:'Vietnam · 4 nights', sub:'Draft · autosaved', left:'~4:30 left', budget:0,
+      crew:{Co:'work',Di:'work',In:'done',St:'work',Ds:'work'}, board:{brief:'research'}, map:{view:'country',on:[]},
+      feed:[ you('Plan a trip for me to Vietnam, 4 nights and 5 days.'),
+             co('Vietnam in four nights, great call. I’m sketching three ways to do it. Two quick taps while I work.'),
+             card('Assumed · tap to change', '<div class="row"><span class="chip">Solo ✎</span><span class="chip">From JFK ✎</span><span class="chip">Mid budget ✎</span></div><div class="fq">When are you going?</div><div class="row">' + b('Dec') + b('Jan') + b('Feb') + b('Mar') + b('Pick dates') + '</div>') ],
+      behind:'The reply streamed in under a second from Haiku 5.5, while the Intake Analyst turned your sentence into Brief v1 with a confidence per field. “For me” means one traveler; home airport and budget band came from your traveler memory. The Vietnam destination pack loaded instantly, so the Route Strategist is already ranking shapes. The prompt cache was warmed when you clicked into the box.',
+      saved:['trip.created','brief.updated v1','slots.created ×9'] },
+    { t:'0:09', ch:'Dates', title:'Dates in two taps', trip:'Vietnam · Feb 22–26', sub:'Draft · autosaved', left:'~4:15 left', budget:0,
+      crew:{Co:'done',Lo:'work',Fl:'work'}, board:{brief:'decided',route:'research'},
+      feed:[ you('Late Feb, the 22nd to the 26th.'),
+             card('Heads up', '<div>From JFK, Vietnam is about a day of travel each way, so 4 nights there means roughly 7 days away.</div><div class="row">' + b('Keep 4 nights', 1) + b('Make it 6') + '</div>') ],
+      behind:'The travel-time warning comes from code (origin, destination, nights), so it appears before any agent finishes. The Logistics Officer checks holidays: Tết falls on 6 Feb 2027, so late February is clear of closures. The Speculator starts the Flight Scout on JFK → Da Nang, the airport for the shape most likely to win.',
+      saved:['brief.updated dates','notice.shown travel_time'] },
+    { t:'0:16', ch:'Vibe', title:'Three quick duels', left:'~4:00 left',
+      crew:{Sy:'work',Me:'work'}, board:{flights:'research',stay1:'research'},
+      feed:[ co('While I line up routes, three quick ones:'),
+             card('Duels · 3 of 3', duel('Lantern-lit old town','ph-oldtown','Beach bungalow','ph-beach',0) + duel('Street-food crawl','ph-street','Chef’s tasting menu','ph-tasting',0) + duel('Sunrise hikes','ph-sunrise','Slow mornings','ph-slow',1) + '<div class="taste"><div><span>Old towns</span><i style="--v:.85"></i></div><div><span>Food adventure</span><i style="--v:.9"></i></div><div><span>Slow pace</span><i style="--v:.7"></i></div></div>') ],
+      behind:'The Director fills the wait with duels instead of a spinner. Each one is chosen for information gain: the question whose answer most changes the current shape ranking. Your answers move the taste profile, and the Stay Scout starts speculatively on Hoi An, the likely base.',
+      saved:['taste.updated ×3'] },
+    { t:'0:38', ch:'Shape', title:'Pick a shape', trip:'Central Vietnam · Feb 22–26', left:'~3:30 left',
+      crew:{St:'done',Ex:'work',Fo:'work'}, board:{route:'decided',stay2:'research',logi:'research',dining:'research'}, map:{on:['m-ring','m-han','m-dad','m-sgn']},
+      feed:[ co('Three ways to spend four nights. I’d go central, because you chose old towns and slow mornings.'),
+             card('Route shape', '<div class="shape"><b>A · North</b><span>Hanoi 2N + Ha Long Bay cruise 1N + Hanoi 1N. Cool and often misty in late Feb.</span></div><div class="shape rec"><b>B · Central · my pick</b><span>Hoi An 3N + Da Nang 1N. Warm, mostly dry; one airport, no internal flights.</span></div><div class="shape"><b>C · South</b><span>Saigon 3N + Mekong Delta 1N. Hot and dry; big-city energy.</span></div>'),
+             you('Central.') ],
+      behind:'Branch prediction paid off: flight and stay research for the central shape started at 0:09 and 0:16, so both are well under way. Shapes A and C were never researched in depth; that would only have started if you had picked one.',
+      saved:['options.proposed route ×3','decision.made route=B'] },
+    { t:'0:52', ch:'Shape', title:'A discovery', left:'~3:15 left',
+      crew:{Ds:'done'}, board:{},
+      feed:[ card('Found while you were choosing', '<div class="disc ph ph-lantern">Lantern boats on the river</div><div>Hoi An’s Old Town glows with lanterns every evening, and small boats on the river sell paper lanterns to float. Add a lantern boat to your first night?</div><div class="row">' + b('Add to Day 1', 1) + b('Skip') + '</div>') ],
+      behind:'The Discovery Scout looks for timely, specific delights near your dates: nightly rituals, seasonal food, festivals. Accepted discoveries become fixed anchors that the solver plans the day around.',
+      saved:['discovery.added → day_plan:1 anchor'] },
+    { t:'1:12', ch:'Book-ends', title:'Flights', left:'~2:50 left', budget:1120,
+      crew:{Fl:'done',Lo:'done',Bu:'work',Cm:'work'}, board:{flights:'decided',stay1:'options'}, map:{on:['m-arc']},
+      feed:[ co('Flights are in. My pick lands before noon, so day one isn’t lost.'),
+             card('Flights · JFK ⇄ DAD', '<div class="opt3">' + opt('ph-plane','Best fit','1 stop via ICN','Lands 10:40 · $1,120',1) + opt('ph-plane','Value','1 stop via TPE','Lands 22:15 · $940') + opt('ph-city','Wildcard','Seoul stopover','+1 day · $1,180') + '</div><div class="row"><span class="chip info"><span class="d"></span>Estimate · checked 14:02</span><span class="chip">Compare</span></div>'),
+             you('Best fit.') ],
+      behind:'The Ranker scored every itinerary on fit, value, timing and risk, then cut to three distinct picks. The model wrote only the “because” line, from the real score breakdown. Fares from web search carry an Estimate badge and are re-checked at lock. The Composer starts drafting days now, from the likely stay.',
+      saved:['options.proposed flights ×3','decision.made flights'] },
+    { t:'1:40', ch:'Beds', title:'Stay in Hoi An', left:'~2:20 left', budget:1354,
+      crew:{Ex:'done',Me:'done',Bu:'done'}, board:{stay1:'decided',stay2:'options',days:'research'}, map:{view:'local',on:['l-dad','l-old','l-hoian']},
+      feed:[ card('Stays · Hoi An · 3 nights', '<div class="opt3">' + opt('ph-river','Best fit','Riverside boutique, An Hoi','8-min walk to Old Town · $78',1) + opt('ph-slow','Value','Garden homestay, Tra Que','Free bikes · $41') + opt('ph-beach','Wildcard','Beach villa, An Bang','Pool on the sand · $96') + '</div><div class="row"><span class="chip">Cheaper</span><span class="chip">Closer to beach</span><span class="chip">More local</span></div>'),
+             you('The riverside one.'),
+             card('Memory', '<div>Remember that you like staying walkable to the center?</div><div class="row">' + b('Remember', 1) + b('Just this trip') + '</div>') ],
+      behind:'The Stay Scout chose the neighborhood first (walkable to the Old Town at night, quiet lanes), then properties. Photos, ratings and hours come from the places API, and validators already confirmed each one is open and inside the budget band. The Memory Keeper spotted a pattern; because it is inferred, it asks instead of saving.',
+      saved:['decision.made stay:hoi-an','memory.saved walkable'] },
+    { t:'1:58', ch:'Beds', title:'“You pick”', left:'~2:00 left', budget:1419,
+      crew:{Sy:'done',Cr:'work'}, board:{stay2:'decided'}, map:{on:['l-danang']},
+      feed:[ card('Stays · Da Nang · 1 night', '<div class="opt3">' + opt('ph-beach','Best fit','Beachfront, My Khe','$65') + opt('ph-city','Value','City hotel','$38') + opt('ph-river','Wildcard','Riverside loft','$88') + '</div><div class="row">' + b('Compare') + b('You pick', 1) + '</div>'),
+             co('Done: beachfront on My Khe, 6 minutes from the Dragon Bridge, $65. Easy to change.') ],
+      behind:'Any card can be delegated. The engine takes the Best fit, records the decision as delegated with its reason, and keeps the alternatives one tap away. A second “you pick” in a row would make the Director offer Express: “Want me to finish the rest?”',
+      saved:['decision.made stay:da-nang (delegated)'] },
+    { t:'2:20', ch:'Days', title:'Five days, composed', left:'~1:40 left', budget:1679,
+      crew:{Cm:'done',Cr:'done',Bu:'work'}, board:{days:'decided',dining:'options'}, map:{on:['l-poi','l-d1','l-d2','l-d3','l-d4','l-d5']},
+      feed:[ co('Your five days, built around the lantern boat and slow mornings.'),
+             card('Day plans', day('D1 Mon','dd1','Land 10:40 · transfer · lantern boat at dusk') + day('D2 Tue','dd2','My Son at opening · cooking class') + day('D3 Wed','dd3','Cam Thanh basket boats · An Bang beach') + day('D4 Thu','dd4','Marble Mountains · <s>Dragon Bridge show</s> Han River night cruise') + day('D5 Fri','dd5','Han Market · fly out') + '<div class="small"><span class="chip bad"><span class="d"></span>Critic</span> The Dragon Bridge fire show runs on weekend nights; your Da Nang night is a Thursday. Swapped for a river cruise.</div><div class="row">' + b('Keep swap', 1) + b('Undo') + '</div>') ],
+      behind:'Composition started at 1:15 on the likely stay, so it was ready when you got here. The solver packed each day against opening hours, travel times and a relaxed pace, with a soft first day for jet lag; the Composer wrote the story; the Critic checked weekdays and caught the Thursday show.',
+      saved:['options.proposed day ×5','critic.finding','decision.made days'] },
+    { t:'2:48', ch:'Days', title:'Make day 3 slower', left:'~1:20 left',
+      crew:{Bu:'done'}, board:{},
+      feed:[ you('Make day 3 slower.'),
+             co('Day 3 now: basket boats at 9:00, a long lunch, the beach from 3:00. Nothing else changed.') ],
+      behind:'Only the Day 3 slot re-ran. The solver re-packed it with a lower energy budget and the Composer rewrote one paragraph, in about six seconds. The other four days were untouched.',
+      saved:['refine day_plan:3','decision.made day_plan:3'] },
+    { t:'3:10', ch:'Details', title:'Food and logistics', left:'~0:50 left', budget:1860,
+      crew:{Fo:'done'}, board:{dining:'decided',logi:'decided'},
+      feed:[ card('Dining', '<div>8 places woven into your days, all on your route. 2 need booking ahead.</div><div class="row">' + b('Looks good', 1) + b('See them') + '</div>'),
+             card('Before you go', '<ul class="check"><li><span><b>e-visa</b> · apply by Feb 15</span>' + b('Remind me', 1) + '</li><li><span><b>eSIM</b> · 10 GB · $21</span>' + b('Add', 1) + '</li><li><span><b>Money</b> · cash for markets, cards elsewhere</span></li><li><span><b>Insurance</b></span>' + b('Skip', 1) + '</li></ul>') ],
+      behind:'Food picks were chosen per day, near that day’s route, so they slot into the timeline instead of sitting in a list. Entry rules come from official sources for a US passport. The budget is summed in code: $1,860 of $2,000.',
+      saved:['decision.made dining','decision.made logistics','reminder.scheduled e-visa'] },
+    { t:'3:40', ch:'Lock', title:'Review and lock', left:'~0:15 left',
+      crew:{allDone:true}, board:{review:'decided'},
+      feed:[ card('Final review', '<div class="row"><span class="chip ok"><span class="d"></span>0 blockers</span><span class="chip gate"><span class="d"></span>2 warnings</span><span class="chip ok">$1,860 of $2,000</span></div><div class="small muted">e-visa by Feb 15 · insurance skipped</div><div class="fq">Everything is decided. Lock it?</div><div class="row">' + b('Lock plan', 1) + b('Not yet') + '</div>') ],
+      behind:'The Critic’s final pass re-checked fares and room rates; anything that moved would be shown here before you lock. Locking snapshots the trip as v1.',
+      saved:['review.passed','trip.locked v1'] },
+    { t:'3:52', ch:'Reveal', title:'Your trip is ready', sub:'Ready · v1', left:'Done in 3:52',
+      crew:{allDone:true}, board:{allLocked:true},
+      feed:[ card('Ready', '<div class="reveal"><div><span class="k">Trip</span><b>Central Vietnam</b><span class="sub">Feb 22–26 · 2 bases · 5 days</span></div><div class="rv-r"><span class="k">Status</span><b>Ready · v1</b><span class="sub">$1,860 · 0 blockers</span></div></div><div class="row"><span class="chip">Itinerary</span><span class="chip">Calendar</span><span class="chip">Checklist</span><span class="chip">Taxi sheet</span><span class="chip">Packing</span><span class="chip">Share link</span></div>'),
+             co('Done in 3 minutes 52. I’ll watch fares and the forecast, and remind you about the e-visa.') ],
+      behind:'The dossier rendered from the ledger in seconds: day-by-day itinerary with map links, a calendar file, a booking checklist with deep links and deadlines, a taxi sheet with addresses in Vietnamese, and a packing list from the forecast. From here you book through the links and forward confirmations; the Trip Monitor watches prices and weather.',
+      saved:['artifact.generated ×6','share.created'] }
+  ];
+
+  var el = function (id) { return document.getElementById(id); };
+  var feedEl = el('sFeed'), crewEl = el('sCrew'), boardEl = el('sBoard');
+  if (!feedEl || !crewEl || !boardEl) return;
+
+  var crewNodes = {};
+  CREW.forEach(function (c) {
+    var s = document.createElement('span');
+    s.className = 'av'; s.textContent = c[0]; s.title = c[1]; s.setAttribute('aria-label', c[1]);
+    crewEl.appendChild(s); crewNodes[c[0]] = s;
+  });
+  var slotNodes = {};
+  SLOTS.forEach(function (sl) {
+    var s = document.createElement('span');
+    s.className = 'slot'; s.textContent = sl[1];
+    boardEl.appendChild(s); slotNodes[sl[0]] = s;
+  });
+  var beatBtns = Array.prototype.slice.call(document.querySelectorAll('#beats .beat'));
+  var cur = 0, timer = null;
+
+  function render(i) {
+    cur = i;
+    var crew = {}, board = {}, mapOn = {}, view = 'country', feed = [], trip = '', sub = 'Draft · autosaved', budget = 0, allDone = false, allLocked = false;
+    for (var k = 0; k <= i; k++) {
+      var bt = beats[k];
+      if (bt.crew) { if (bt.crew.allDone) allDone = true; for (var c in bt.crew) if (c !== 'allDone') crew[c] = bt.crew[c]; }
+      if (bt.board) { if (bt.board.allLocked) allLocked = true; for (var s in bt.board) if (s !== 'allLocked') board[s] = bt.board[s]; }
+      if (bt.map) { if (bt.map.view) view = bt.map.view; (bt.map.on || []).forEach(function (id) { mapOn[id] = true; }); }
+      if (bt.trip) trip = bt.trip;
+      if (bt.sub) sub = bt.sub;
+      if (typeof bt.budget === 'number') budget = bt.budget;
+      feed = feed.concat(bt.feed);
+    }
+    var B = beats[i];
+    el('sTrip').textContent = trip;
+    el('sSub').textContent = i >= 3 && i < 12 ? 'Planning · autosaved' : sub;
+    el('sClock').textContent = B.t;
+    el('sLeft').textContent = B.left;
+    el('sBudget').textContent = '$' + budget.toLocaleString('en-US') + ' / $2,000';
+    el('sFill').style.width = Math.min(100, budget / 20) + '%';
+    var decided = 0;
+    SLOTS.forEach(function (sl) {
+      var st = allLocked ? 'locked' : (board[sl[0]] || '');
+      slotNodes[sl[0]].className = 'slot' + (st ? ' ' + st : '');
+      if (st === 'decided' || st === 'locked') decided++;
+    });
+    var pct = Math.round(decided / SLOTS.length * 100);
+    el('sRing').style.setProperty('--p', pct);
+    el('sPct').textContent = pct + '%';
+    CREW.forEach(function (c) {
+      var st = allDone ? 'done' : (crew[c[0]] || '');
+      crewNodes[c[0]].className = 'av' + (st ? ' ' + st : '');
+    });
+    el('mapCountry').hidden = view !== 'country';
+    el('mapLocal').hidden = view !== 'local';
+    el('sMapTag').textContent = view === 'country' ? 'Vietnam' : 'Da Nang · Hoi An';
+    Array.prototype.forEach.call(document.querySelectorAll('.s-map .mp'), function (n) { n.classList.toggle('on', !!mapOn[n.id]); });
+    feedEl.innerHTML = feed.join('');
+    feedEl.scrollTop = feedEl.scrollHeight;
+    el('nClock').textContent = B.t + ' · ' + B.ch;
+    el('nTitle').textContent = B.title;
+    el('nBehind').textContent = B.behind;
+    el('nSaved').innerHTML = B.saved.map(function (x) { return '<code>' + x + '</code>'; }).join('');
+    beatBtns.forEach(function (btn, j) {
+      btn.classList.toggle('on', j === i);
+      btn.classList.toggle('past', j < i);
+      btn.setAttribute('aria-current', j === i ? 'step' : 'false');
+    });
+    el('simPrev').disabled = i === 0;
+    el('simNext').disabled = i === beats.length - 1;
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } el('simPlay').textContent = cur === beats.length - 1 ? 'Replay the journey' : 'Play the journey'; }
+  function play() {
+    if (timer) { stop(); return; }
+    if (cur === beats.length - 1) render(0);
+    el('simPlay').textContent = 'Pause';
+    timer = setInterval(function () {
+      if (cur >= beats.length - 1) { stop(); return; }
+      render(cur + 1);
+      if (cur >= beats.length - 1) stop();
+    }, 3600);
+  }
+  el('simPlay').addEventListener('click', play);
+  el('simPrev').addEventListener('click', function () { stop(); if (cur > 0) render(cur - 1); });
+  el('simNext').addEventListener('click', function () { stop(); if (cur < beats.length - 1) render(cur + 1); });
+  beatBtns.forEach(function (btn) { btn.addEventListener('click', function () { stop(); render(parseInt(btn.getAttribute('data-i'), 10)); }); });
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    var r = el('journey').getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) return;
+    if (e.key === 'ArrowRight' && cur < beats.length - 1) { stop(); render(cur + 1); }
+    if (e.key === 'ArrowLeft' && cur > 0) { stop(); render(cur - 1); }
+  });
+  render(0);
+
+  /* ---------- Contents highlighting ---------- */
+  try {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+    var byId = {};
+    links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+    if ('IntersectionObserver' in window) {
+      var obs = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting && byId[e.target.id]) {
+            links.forEach(function (l) { l.classList.remove('active'); });
+            byId[e.target.id].classList.add('active');
+          }
+        });
+      }, { rootMargin: '-25% 0px -65% 0px' });
+      document.querySelectorAll('main section[id]').forEach(function (s) { obs.observe(s); });
+    }
+  } catch (err) { /* optional */ }
+})();
+</script>
