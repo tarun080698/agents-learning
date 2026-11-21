@@ -1,4 +1,4 @@
-import type { Card, CardPayload, Slot, SlotStatus, TripOption, TripView } from "@trip/protocol";
+import type { Card, CardPayload, FlightData, Slot, SlotStatus, TripOption, TripView } from "@trip/protocol";
 
 /** True when the card no longer needs anything from the traveler. */
 export function isAnswered(card: Card): boolean {
@@ -77,6 +77,34 @@ export const SLOT_STATUS_LABEL: Record<SlotStatus, string> = {
   waived: "Skipped",
 };
 
+/**
+ * A flight's one-line name. Real research often returns a whole paragraph as `summary`; a title has to stay a
+ * title. A short summary is used as it is; otherwise the option's own short label ("1 stop via Seoul · Korean
+ * Air"), and failing that one rebuilt from the legs ("1 stop via ICN"). The paragraph becomes the note.
+ */
+export function flightHeadline(d: FlightData, title?: string | null): string {
+  const short = (s: string | null | undefined, max: number): string | null => {
+    const t = (s ?? "").trim();
+    return t.length > 0 && t.length <= max && !/[.!?]\s/.test(t) ? t : null;
+  };
+  const fromSummary = short(d.summary, 34);
+  if (fromSummary) return fromSummary;
+  const fromTitle = short(title, 52);
+  if (fromTitle) return fromTitle;
+  const leg = d.outbound;
+  if (leg.stops === 0) return "Nonstop";
+  return `${leg.stops} ${leg.stops === 1 ? "stop" : "stops"}${leg.via.length > 0 ? ` via ${leg.via.join(", ")}` : ""}`;
+}
+
+/** What is left of a long flight summary once the headline is taken out, or null when there is nothing more to say. */
+export function flightNote(d: FlightData, title?: string | null): string | null {
+  const s = d.summary.trim();
+  const head = flightHeadline(d, title);
+  if (!s || s === head) return null;
+  const rest = s.toLowerCase().startsWith(head.toLowerCase()) ? s.slice(head.length).replace(/^[\s·,.;:–-]+/, "") : s;
+  return rest.length > 0 ? rest.charAt(0).toUpperCase() + rest.slice(1) : null;
+}
+
 /** Short human summary of an option, used in collapsed cards and the board. */
 export function optionSummary(o: TripOption): string {
   const d = o.data;
@@ -84,7 +112,7 @@ export function optionSummary(o: TripOption): string {
     case "route":
       return d.bases.map((b) => `${b.name} ${b.nights}N`).join(" + ");
     case "flights":
-      return `${d.outbound.from} ⇄ ${d.outbound.to} · ${d.summary}`;
+      return `${d.outbound.from} ⇄ ${d.outbound.to} · ${flightHeadline(d, o.title)}`;
     case "stay":
       return `${d.name} · ${d.area}`;
     case "days":

@@ -109,6 +109,11 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
 
   const viewRef = useRef(view);
   viewRef.current = view;
+
+  // A card that folds away under the pointer never sends "mouse leave": drop its highlight when the set of
+  // answered cards changes, so the map is not left dimmed around a pin nobody is pointing at.
+  const answeredKey = view ? view.feed.filter((c) => !isPassive(c.payload) && isAnswered(c)).map((c) => c.id).join("|") : "";
+  useEffect(() => { setHighlight({}); }, [answeredKey]);
   const markBusy = useCallback((cardId: string, note: string) => {
     const v = viewRef.current;
     setBusy((b) => ({ ...b, [cardId]: { note, sig: (v && cardSig(v, cardId)) ?? "", at: Date.now() } }));
@@ -130,7 +135,13 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     const nodes = document.querySelectorAll<HTMLElement>(`[data-testid="lane"] [data-slot="${CSS.escape(slotId)}"]`);
     const el = nodes[nodes.length - 1];
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Scroll the lane itself. scrollIntoView would also scroll every ancestor it can, including the fixed-height
+    // Studio grid, which pushed the trip bar off the top whenever the card was near the end of the lane.
+    const lane = el.closest<HTMLElement>('[data-testid="lane"]');
+    if (lane) {
+      const top = el.getBoundingClientRect().top - lane.getBoundingClientRect().top + lane.scrollTop - Math.max(16, (lane.clientHeight - el.offsetHeight) / 2);
+      lane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    }
     el.animate([{ boxShadow: "0 0 0 3px var(--accent)" }, { boxShadow: "0 0 0 3px transparent" }], { duration: 1100, easing: "ease-out" });
   }, []);
 
@@ -174,16 +185,16 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   return (
     <StudioProvider value={api}>
       <div
-        className="grid h-dvh grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-hidden desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
-        data-testid="studio" data-hydrated={hydrated} data-trip-status={view.trip.status} data-realtime={realtime} data-pending={pending.length}
+        className="grid h-dvh grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
+        data-testid="studio" data-hydrated={hydrated} data-trip-status={view.trip.status} data-amending={view.trip.amending || undefined} data-version={view.trip.version} data-realtime={realtime} data-pending={pending.length}
       >
         <div className="desk:col-span-2"><TripBar view={view} onOpenBoard={() => setBoardOpen(true)} /></div>
 
         <aside className={cn("relative flex min-h-0 flex-col border-b border-line desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:h-auto desk:gap-3 desk:border-b-0 desk:border-l desk:p-3", mapOpen ? "h-[46dvh]" : "h-[112px]")} aria-label="Map and trip board">
-          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} title={mapTitle(view)} compact={!mapOpen} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
+          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} compact={!mapOpen} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
             <button
               type="button" onClick={() => setMapOpen((v) => !v)} aria-expanded={mapOpen}
-              className="absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-full bg-surface/95 px-3 text-[12px] font-semibold text-ink shadow-[0_1px_4px_rgb(0_0_0/0.18)] backdrop-blur-sm desk:hidden" data-testid="map-toggle"
+              className="absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-full bg-surface/95 group-data-[map=live]/map:bottom-6 px-3 text-[12px] font-semibold text-ink shadow-[0_1px_4px_rgb(0_0_0/0.18)] backdrop-blur-sm desk:hidden" data-testid="map-toggle"
             >
               <MapPinned size={13} aria-hidden />{mapOpen ? "Smaller map" : "Expand map"}{mapOpen ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
             </button>
@@ -205,7 +216,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
           onSay={(text) => void act({ type: "say", text })}
           onExpress={() => void act({ type: "express" })}
           onUndo={() => void act({ type: "undo" })}
-          canExpress={!ready} canUndo={answeredCount > 0 || view.progress.decided > 0} ready={ready}
+          canExpress={!ready} canUndo={!ready && (answeredCount > 0 || view.progress.decided > 0)} ready={ready}
         />
       </div>
 

@@ -33,7 +33,7 @@ export function DayTimeline({ day }: { day: Pick<DayPlan, "index" | "items"> }) 
         const Icon = ITEM_ICON[it.type];
         const last = i === day.items.length - 1;
         return (
-          <li key={it.id} className="relative grid grid-cols-[44px_22px_1fr] gap-x-2.5 pb-3 last:pb-0">
+          <li key={`${it.id}#${i}`} className="relative grid grid-cols-[44px_22px_1fr] gap-x-2.5 pb-3 last:pb-0">
             <span className="pt-[3px] text-right font-mono text-[11.5px] tnum text-ink-2">{it.start}</span>
             <span className="relative flex justify-center" aria-hidden>
               {!last ? <span className="absolute bottom-[-12px] top-[22px] w-px" style={{ background: color, opacity: 0.45 }} /> : null}

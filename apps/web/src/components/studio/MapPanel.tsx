@@ -28,9 +28,11 @@ class LiveMapBoundary extends Component<{ onError: () => void; children: ReactNo
   override render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function MapPanel({ features, highlight, onHighlight, mode = "auto", title, className, children, defer = false, compact = false }: {
+export function MapPanel({ features, highlight, onHighlight, mode = "auto", title, className, children, defer = false, compact = false, place = null }: {
   features: MapFeature[]; highlight: Highlight; onHighlight?: (h: Highlight) => void; mode?: "auto" | "static";
   title?: string | null; className?: string; children?: ReactNode;
+  /** The destination by name: what the live map frames before the trip has any places on it. */
+  place?: string | null;
   /** Small strip: the title would only cover the pins. */
   compact?: boolean;
   /** Hold the live map back until the page has something to show (the shell renders first). */
@@ -60,13 +62,25 @@ export function MapPanel({ features, highlight, onHighlight, mode = "auto", titl
   const days = useMemo(() => [...new Set(pathsOf(features).filter((p) => p.role === "day" && p.dayIndex != null).map((p) => p.dayIndex as number))].sort((a, b) => a - b), [features]);
   const live = state === "ready";
 
+  // Exactly one layer draws pins. The schematic stays under the live map only for the cross-fade, then leaves
+  // the page; before this, its pins (which carry their own z-index) showed through on top of the live map.
+  const [schematic, setSchematic] = useState(true);
+  useEffect(() => {
+    if (!live) { setSchematic(true); return; }
+    const t = setTimeout(() => setSchematic(false), 550);
+    return () => clearTimeout(t);
+  }, [live]);
+
   return (
-    <div className={cn("relative isolate overflow-hidden bg-sunken", className)} data-testid="map" data-map={live ? "live" : "static"}>
-      <StaticMap features={features} highlight={highlight} />
+    <div className={cn("group/map relative isolate overflow-hidden bg-sunken", className)} data-testid="map" data-map={live ? "live" : "static"}>
+      {schematic ? (
+        // Its own stacking context, so nothing inside can rise above the live layer.
+        <div className="absolute inset-0 isolate z-0" aria-hidden={live || undefined} inert={live || undefined}><StaticMap features={features} highlight={highlight} /></div>
+      ) : null}
       {wantLive && (state === "loading" || state === "ready") ? (
-        <div className={cn("absolute inset-0 transition-opacity duration-500", live ? "opacity-100" : "pointer-events-none opacity-0")}>
+        <div className={cn("absolute inset-0 z-[1] transition-opacity duration-500", live ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="live-map">
           <LiveMapBoundary onError={fail}>
-            <GoogleLayer apiKey={KEY} features={features} highlight={highlight} onReady={() => setState((s) => (s === "failed" ? s : "ready"))} onFail={fail} />
+            <GoogleLayer apiKey={KEY} features={features} highlight={highlight} place={place} onReady={() => setState((s) => (s === "failed" ? s : "ready"))} onFail={fail} />
           </LiveMapBoundary>
         </div>
       ) : null}
@@ -75,8 +89,9 @@ export function MapPanel({ features, highlight, onHighlight, mode = "auto", titl
         <div className={cn("pointer-events-none absolute left-3 top-3 z-10 rounded-full", compact && "hidden desk:block")} data-testid="map-title"><span className="block rounded-full bg-surface/90 px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-2 shadow-[0_1px_3px_rgb(0_0_0/0.12)] backdrop-blur-sm">{title}</span></div>
       ) : null}
 
+      {/* On the live map the chips sit above the provider's logo and attribution, which must stay readable. */}
       {days.length > 1 ? (
-        <ul className="absolute bottom-3 left-3 z-10 flex gap-1 rounded-full bg-surface/90 p-1 shadow-[0_1px_3px_rgb(0_0_0/0.12)] backdrop-blur-sm" aria-label="Days on the map" data-testid="map-days">
+        <ul className={cn("absolute left-3 z-10 flex gap-1 rounded-full bg-surface/90 p-1 shadow-[0_1px_3px_rgb(0_0_0/0.12)] backdrop-blur-sm", live ? "bottom-8" : "bottom-3", compact && "hidden desk:flex")} aria-label="Days on the map" data-testid="map-days">
           {days.map((d) => (
             <li key={d}>
               <button

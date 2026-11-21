@@ -4,7 +4,7 @@ import { CARD_TYPES, actionFrom, card, expectNoHorizontalScroll, openFixture, wa
 /** Fixture Studio (/dev/studio): no engine, no auth. Actions POST to a validating echo route. */
 test.describe("studio fixture", () => {
   let errors: () => string[];
-  test.beforeEach(async ({ page }) => { errors = watchConsole(page, [/status of 500/]); });
+  test.beforeEach(async ({ page }) => { errors = watchConsole(page, [/status of 500/, /status of 409/]); });
   test.afterEach(async () => { expect(errors(), "console errors").toEqual([]); });
 
   test("renders every card type", async ({ page }) => {
@@ -79,8 +79,100 @@ test.describe("studio fixture", () => {
     await ask.locator('[data-assumption="origin"]').click();
     await ask.getByTestId("assumption-editor").getByRole("textbox").fill("bos");
     const typed = await actionFrom(page, () => page.keyboard.press("Enter"));
-    expect(typed).toEqual({ type: "edit_brief", patch: { origin: { airport: "BOS" } }, confirmed: false });
+    // both halves of the origin travel together, so the old city never stays attached to a new airport
+    expect(typed).toEqual({ type: "edit_brief", patch: { origin: { airport: "BOS", city: "Boston" } }, confirmed: false });
     await expect(ask.locator('[data-assumption="origin"]')).toContainText("From BOS");
+
+    // one tap on a suggested airport does the same
+    await ask.locator('[data-assumption="origin"]').click();
+    const tapped = await actionFrom(page, () => ask.getByTestId("airport-suggestions").locator('[data-airport="ORD"]').click());
+    expect(tapped).toEqual({ type: "edit_brief", patch: { origin: { airport: "ORD", city: "Chicago" } }, confirmed: false });
+    await expect(ask.locator('[data-assumption="origin"]')).toContainText("From ORD");
+  });
+
+  test("demo data badge: shown with simulated agents, absent with real ones", async ({ page, isMobile }) => {
+    await openFixture(page);
+    const badge = page.getByTestId(isMobile ? "demo-badge-compact" : "demo-badge");
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveText(/demo data/i);
+    if (isMobile) {
+      await page.getByTestId("trip-details-open").click();
+      await expect(page.getByTestId("details-demo-note")).toContainText("agents are simulated");
+    } else {
+      await badge.hover();
+      await expect(page.getByRole("tooltip").filter({ hasText: "agents are simulated" })).toBeVisible();
+    }
+    await openFixture(page, "mock=0");
+    await expect(page.getByTestId("trip-title")).toBeVisible();
+    await expect(page.getByTestId("demo-badge")).toHaveCount(0);
+    await expect(page.getByTestId("demo-badge-compact")).toHaveCount(0);
+  });
+
+  test("trip details: every part of the brief is editable and saves one partial patch", async ({ page, isMobile }) => {
+    await openFixture(page);
+    await page.getByTestId("trip-details-open").click();
+    const form = page.getByRole("dialog", { name: "Trip details" }).getByTestId("trip-details-form");
+    await expect(form.getByTestId("details-origin-airport")).toHaveValue("JFK");
+    await expect(form.getByTestId("details-destination")).toHaveValue("Vietnam");
+    await expect(form.getByTestId("details-save")).toBeDisabled(); // nothing changed yet
+
+    // travelers and pace only: nothing else is sent
+    await form.getByTestId("details-adults").getByRole("button", { name: /More/ }).click();
+    await form.getByTestId("segment-pace").locator('[data-value="packed"]').click();
+    await expect(form.getByTestId("details-summary")).toContainText("Two of us");
+    const first = await actionFrom(page, () => form.getByTestId("details-save").click());
+    expect(first).toEqual({ type: "edit_brief", patch: { travelers: { adults: 2, children: 0 }, pace: "packed" }, confirmed: false });
+    await expect(page.getByRole("dialog", { name: "Trip details" })).toHaveCount(0);
+    await expect(page.getByTestId("toasts")).toContainText("Trip details saved");
+    await expect(page.getByTestId("trip-details-open")).toContainText("2 travelers"); // the bar reflects it at once
+
+    // origin airport, dates (range picker), nights, budget level and cap, destination
+    await page.getByTestId("trip-details-open").click();
+    await form.getByTestId("details-origin-airport").fill("sfo");
+    await expect(form.getByTestId("details-origin-city")).toHaveValue("San Francisco");
+    await form.getByTestId("details-destination").fill("Japan");
+    await form.getByTestId("details-dates").click();
+    await form.getByTestId("date-range").locator("button[data-day]:not([disabled])").nth(5).click();
+    await form.getByTestId("date-range").getByRole("button", { name: /Use these dates/ }).click();
+    await form.getByTestId("details-nights").getByRole("button", { name: /More/ }).click();
+    await form.getByTestId("segment-budget").locator('[data-value="high"]').click();
+    await form.getByTestId("details-cap").fill("3500");
+    const second = await actionFrom(page, () => form.getByTestId("details-save").click());
+    expect(second.type).toBe("edit_brief");
+    expect(second.confirmed).toBe(false);
+    const patch = second.patch as { origin: unknown; destination: unknown; dates: { start: string; end: string; hint: null }; budget: unknown; nights?: number; travelers?: unknown; pace?: unknown };
+    expect(patch.origin).toEqual({ airport: "SFO", city: "San Francisco" });
+    expect(patch.destination).toEqual({ query: "Japan", country: null, packId: null });
+    expect(patch.budget).toEqual({ level: "high", cap: 3500 });
+    expect((Date.parse(patch.dates.end) - Date.parse(patch.dates.start)) / 86_400_000).toBe(5); // 4 nights picked, then one more
+    expect(patch.nights).toBeUndefined(); // the end date already says it
+    expect(patch.travelers).toBeUndefined(); // unchanged since the last save
+    expect(patch.pace).toBeUndefined();
+    await expect(page.getByRole("dialog", { name: "Trip details" })).toHaveCount(0); // saved, so the form has closed
+
+    if (!isMobile) {
+      // the origin chip in the bar is the short way to the airport field
+      await expect(page.getByTestId("origin-chip")).toContainText("SFO");
+      await page.getByTestId("origin-chip").click();
+      await expect(form.getByTestId("details-origin-airport")).toBeFocused();
+      const chip = await actionFrom(page, async () => {
+        await form.getByTestId("airport-suggestions").locator('[data-airport="OAK"]').click();
+        await form.getByTestId("details-save").click();
+      });
+      expect(chip).toEqual({ type: "edit_brief", patch: { origin: { airport: "OAK", city: "Oakland" } }, confirmed: false });
+    }
+  });
+
+  test("trip details: a refused edit keeps the form open and says why", async ({ page }) => {
+    await page.route("**/api/dev/actions", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "That change does not fit the trip brief." }) }));
+    await openFixture(page);
+    await page.getByTestId("trip-details-open").click();
+    const form = page.getByRole("dialog", { name: "Trip details" }).getByTestId("trip-details-form");
+    await form.getByTestId("details-nights").getByRole("button", { name: /More/ }).click();
+    await form.getByTestId("details-save").click();
+    await expect(page.getByRole("alert").filter({ hasText: "That change does not fit the trip brief." })).toBeVisible();
+    await expect(form).toBeVisible();
+    await expect(form.getByTestId("details-nights").getByRole("status")).toHaveText("5");
   });
 
   test("duel: one tap picks, then the card folds to a summary", async ({ page }) => {
@@ -245,6 +337,24 @@ test.describe("studio fixture", () => {
     expect(await actionFrom(page, () => chip.click())).toEqual({ type: "focus", slotId: "flights" });
   });
 
+  test("focusing a slot scrolls the lane, never the page", async ({ page, isMobile }) => {
+    // the review card is the last one here: centring it used to drag the whole Studio (trip bar included) upwards
+    await openFixture(page, "until=c-review");
+    await page.getByTestId("lane").evaluate((el) => { el.scrollTop = 0; });
+    if (isMobile) await page.getByTestId("open-board").click();
+    await (isMobile ? page.getByRole("dialog").locator('[data-slot-chip="review"]') : page.locator('[data-slot-chip="review"]')).click();
+    await expect.poll(() => page.getByTestId("lane").evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+    await page.waitForTimeout(600);
+    const read = () => page.evaluate(() => ({
+      page: window.scrollY, studio: document.querySelector('[data-testid="studio"]')?.scrollTop ?? -1,
+      bar: Math.round(document.querySelector('[data-testid="trip-bar"]')?.getBoundingClientRect().top ?? -1),
+    }));
+    expect(await read()).toEqual({ page: 0, studio: 0, bar: 0 });
+    // and nothing else can scroll the Studio frame either (a focus jump, a stray scrollIntoView)
+    await page.locator("[data-card-id='c-review']").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    expect(await read()).toEqual({ page: 0, studio: 0, bar: 0 });
+  });
+
   test("a failed action rolls back and says so", async ({ page }) => {
     await page.route("**/api/dev/actions", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "The engine is busy." }) }));
     await openFixture(page);
@@ -267,6 +377,7 @@ test.describe("studio fixture", () => {
     await expect(page.locator('[data-card-state="open"][data-card-type="options"]')).toHaveCount(0);
     await expect(card(page, "c-route")).toContainText("Central");
     await expect(page.getByTestId("express")).toBeDisabled();
+    await expect(page.getByTestId("undo")).toBeDisabled(); // a locked plan changes through "Change" / an amendment, not undo
     await expect(page.getByTestId("typing-row")).toHaveCount(0);
   });
 

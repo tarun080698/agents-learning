@@ -1,0 +1,234 @@
+"use client";
+
+import type { Brief } from "@trip/protocol";
+import { CalendarDays, Minus, Plus, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { airportByCode, searchAirports } from "@/lib/airports";
+import { BUDGET_LABEL, PACE_LABEL, briefChange, draftFromBrief, withNights, withRange, type BriefDraft } from "@/lib/brief";
+import { cn } from "@/lib/cn";
+import { dateRange, plural } from "@/lib/format";
+import { Button } from "../ui/Button";
+import { DateRange } from "../ui/DateRange";
+import { Sheet } from "../ui/Sheet";
+import { AirportSuggestions } from "./AirportField";
+
+export type DetailsFocus = "origin" | "destination" | "dates" | null;
+
+function useIsDesk(): boolean | null {
+  const [desk, setDesk] = useState<boolean | null>(null);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 781px)");
+    const sync = () => setDesk(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return desk;
+}
+
+const INPUT = "h-10 min-w-0 rounded-xl border border-line-strong bg-paper/60 px-3 text-[14.5px] outline-none transition-colors focus:border-ink";
+
+function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+        <label htmlFor={htmlFor} className="eyebrow !text-[10px]">{label}</label>
+        {hint ? <span className="truncate text-[11.5px] text-ink-3">{hint}</span> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Stepper({ label, value, min, max, onChange, testId }: { label: string; value: number; min: number; max: number; onChange: (n: number) => void; testId: string }) {
+  const btn = "grid size-8 place-items-center rounded-full border border-line-strong text-ink transition-[transform,border-color] duration-100 hover:border-ink active:scale-90 disabled:opacity-35 disabled:active:scale-100";
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-paper/40 py-1 pl-3 pr-1" data-testid={testId}>
+      <span className="truncate text-[13.5px] text-ink-2">{label}</span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <button type="button" className={btn} onClick={() => onChange(value - 1)} disabled={value <= min} aria-label={`Fewer ${label.toLowerCase()}`}><Minus size={14} /></button>
+        <output className="w-6 text-center font-mono text-[14px] font-medium tnum" aria-live="polite" aria-label={label}>{value}</output>
+        <button type="button" className={btn} onClick={() => onChange(value + 1)} disabled={value >= max} aria-label={`More ${label.toLowerCase()}`}><Plus size={14} /></button>
+      </span>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({ value, options, onChange, name }: { value: T | null; options: { value: T; label: string }[]; onChange: (v: T) => void; name: string }) {
+  return (
+    <div role="radiogroup" aria-label={name} className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-sunken p-1" data-testid={`segment-${name.toLowerCase()}`}>
+      {options.map((o) => (
+        <button
+          key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)} data-value={o.value}
+          className={cn("h-8 truncate rounded-lg px-2 text-[12.5px] font-semibold transition-colors duration-100", value === o.value ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-ink-2 hover:text-ink")}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DetailsForm({ brief, focus, onSave, onCancel, saving, note }: {
+  brief: Brief; focus: DetailsFocus; note: string | null; onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; onCancel: () => void; saving: boolean;
+}) {
+  const [d, setD] = useState<BriefDraft>(() => draftFromBrief(brief));
+  const [calendar, setCalendar] = useState(focus === "dates");
+  const [airportQuery, setAirportQuery] = useState("");
+  const id = useId();
+  const airportRef = useRef<HTMLInputElement>(null);
+  const destRef = useRef<HTMLInputElement>(null);
+  const change = useMemo(() => briefChange(brief, d), [brief, d]);
+  const dirty = Object.keys(change.patch).length > 0;
+
+  useEffect(() => {
+    const el = focus === "destination" ? destRef.current : focus === "origin" ? airportRef.current : null;
+    if (!el) return;
+    const t = setTimeout(() => { el.focus(); el.select(); }, 60);
+    return () => clearTimeout(t);
+  }, [focus]);
+
+  const setAirport = (raw: string) => {
+    const code = raw.replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase();
+    const known = code.length === 3 ? airportByCode(code) : null;
+    setAirportQuery(code);
+    setD((x) => ({ ...x, originAirport: code, originCity: known ? known.city : x.originCity }));
+  };
+  const setCity = (city: string) => {
+    const match = searchAirports(city, 1)[0];
+    const exact = match && match.city.toLowerCase() === city.trim().toLowerCase() ? match : null;
+    setAirportQuery(city);
+    // A city we know brings its airport; any other city leaves the code blank for the engine to work out.
+    setD((x) => ({ ...x, originCity: city, originAirport: exact ? exact.code : "" }));
+  };
+
+  const submit = () => { if (dirty && change.problems.length === 0) onSave(change.patch, change.assumptions); };
+
+  return (
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }} data-testid="trip-details-form" noValidate>
+      {note ? <p className="rounded-xl bg-warn-soft px-3 py-2 text-[12px] leading-snug text-warn min-[1040px]:hidden" data-testid="details-demo-note">{note}</p> : null}
+      <Field label="Flying from" htmlFor={`${id}-airport`} hint="Changing this only re-checks flights">
+        <div className="flex gap-2">
+          <input id={`${id}-city`} value={d.originCity} onChange={(e) => setCity(e.target.value)} placeholder="City" aria-label="Origin city" autoComplete="off" className={cn(INPUT, "flex-1")} data-testid="details-origin-city" />
+          <input
+            id={`${id}-airport`} ref={airportRef} value={d.originAirport} onChange={(e) => setAirport(e.target.value)} placeholder="Code" aria-label="Origin airport code"
+            autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={3} inputMode="text"
+            className={cn(INPUT, "w-[84px] flex-none text-center font-mono text-[15px] font-medium uppercase tracking-[0.12em]")} data-testid="details-origin-airport"
+          />
+        </div>
+        <AirportSuggestions
+          className="mt-2" query={airportQuery} current={{ airport: brief.origin?.airport, city: brief.origin?.city }} selected={d.originAirport}
+          onPick={(a) => { setAirportQuery(""); setD((x) => ({ ...x, originAirport: a.code, originCity: a.city })); }}
+        />
+      </Field>
+
+      <Field label="Going to" htmlFor={`${id}-dest`}>
+        <input id={`${id}-dest`} ref={destRef} value={d.destination} onChange={(e) => setD((x) => ({ ...x, destination: e.target.value }))} placeholder="Country, region or city" autoComplete="off" className={cn(INPUT, "w-full")} data-testid="details-destination" />
+      </Field>
+
+      <Field label="Dates" hint={d.nights != null ? plural(d.nights, "night") : undefined}>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+          <button
+            type="button" onClick={() => setCalendar((v) => !v)} aria-expanded={calendar} data-testid="details-dates"
+            className={cn(INPUT, "flex w-full items-center gap-2 text-left", calendar && "border-ink")}
+          >
+            <CalendarDays size={15} className="shrink-0 text-ink-3" aria-hidden />
+            <span className={cn("truncate", !d.start && "text-ink-3")}>{d.start ? dateRange(d.start, d.end) : (brief.dates.hint ?? "Pick dates")}</span>
+          </button>
+          <div className="w-[164px]"><Stepper label="Nights" value={d.nights ?? 1} min={1} max={60} onChange={(n) => setD((x) => withNights(x, n))} testId="details-nights" /></div>
+        </div>
+        {calendar ? (
+          <div className="mt-2 anim-rise">
+            <DateRange single nights={d.nights} initial={d.start} confirmLabel="Use these dates" onConfirm={(s, e) => { setD((x) => withRange(x, s, e)); setCalendar(false); }} />
+          </div>
+        ) : null}
+      </Field>
+
+      <Field label="Travelers">
+        <div className="grid grid-cols-2 gap-2">
+          <Stepper label="Adults" value={d.adults} min={1} max={9} onChange={(n) => setD((x) => ({ ...x, adults: n }))} testId="details-adults" />
+          <Stepper label="Kids" value={d.children} min={0} max={8} onChange={(n) => setD((x) => ({ ...x, children: n }))} testId="details-children" />
+        </div>
+      </Field>
+
+      <Field label="Budget" htmlFor={`${id}-cap`}>
+        <div className="grid grid-cols-[minmax(0,1fr)_118px] gap-2">
+          <Segmented name="Budget" value={d.level} onChange={(level) => setD((x) => ({ ...x, level }))} options={[{ value: "low", label: "Lean" }, { value: "mid", label: "Mid" }, { value: "high", label: "Treat" }]} />
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-ink-3" aria-hidden>{brief.budget.currency === "USD" ? "$" : brief.budget.currency}</span>
+            <input
+              id={`${id}-cap`} value={d.cap} onChange={(e) => setD((x) => ({ ...x, cap: e.target.value.replace(/[^\d.,]/g, "") }))} placeholder="No cap" inputMode="numeric" autoComplete="off"
+              aria-label={`Budget cap in ${brief.budget.currency}`} className={cn(INPUT, "w-full pl-7 tnum", brief.budget.currency !== "USD" && "pl-12")} data-testid="details-cap"
+            />
+          </div>
+        </div>
+        <p className="mt-1 text-[11.5px] text-ink-3">{BUDGET_LABEL[d.level]}{d.cap ? " · cap for the whole trip" : ""}</p>
+      </Field>
+
+      <Field label="Pace">
+        <Segmented name="Pace" value={d.pace} onChange={(pace) => setD((x) => ({ ...x, pace }))} options={(["relaxed", "moderate", "packed"] as const).map((p) => ({ value: p, label: PACE_LABEL[p] }))} />
+      </Field>
+
+      {change.problems.length > 0 ? <p className="text-[12.5px] text-bad" role="alert">{change.problems[0]}</p> : null}
+
+      <div className="sticky bottom-0 -mx-1 flex items-center gap-2 border-t border-line bg-surface px-1 pb-1 pt-3">
+        <p className="min-w-0 flex-1 text-[11.5px] leading-snug text-ink-3" data-testid="details-summary">
+          {dirty ? change.summary.join(" · ") : "If a change touches choices you already made, you see what it affects before anything is redone."}
+        </p>
+        <Button variant="quiet" size="md" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" size="md" disabled={!dirty || change.problems.length > 0 || saving} data-testid="details-save">Save</Button>
+      </div>
+    </form>
+  );
+}
+
+/** Everything about the brief, editable at any time: a popover under the trip title, a sheet on small screens. */
+export function TripDetails({ open, brief, focus, onClose, onSave, saving, anchor, note = null }: {
+  open: boolean; brief: Brief; focus: DetailsFocus; onClose: () => void;
+  /** Shown at the top of the form (the "Demo data" explanation on small screens, where there is no hover). */
+  note?: string | null;
+  onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; saving: boolean;
+  /** Clicks on this element (the button that opens the popover) do not count as "outside". */
+  anchor: React.RefObject<HTMLElement | null>;
+}) {
+  const desk = useIsDesk();
+  const panel = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !desk) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (panel.current?.contains(t) || anchor.current?.contains(t)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [open, desk, onClose, anchor]);
+
+  if (desk == null) return null; // not measured yet (server render, first paint)
+  if (!desk) {
+    // Portalled: the trip bar's backdrop blur would otherwise become the containing block of the fixed sheet.
+    return createPortal(
+      <Sheet open={open} onClose={onClose} title="Trip details">
+        {open ? <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} /> : null}
+      </Sheet>,
+      document.body,
+    );
+  }
+  if (!open) return null;
+  return (
+    <div
+      ref={panel} role="dialog" aria-label="Trip details" data-testid="trip-details"
+      className="absolute left-3 top-[calc(100%+8px)] z-50 max-h-[calc(100dvh-96px)] w-[min(440px,calc(100vw-24px))] overflow-y-auto rounded-[22px] border border-line bg-surface p-4 pb-3 shadow-pop anim-rise desk:left-[60px]"
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-display text-[23px] leading-none">Trip details</h2>
+        <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={16} /></button>
+      </div>
+      <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} />
+    </div>
+  );
+}

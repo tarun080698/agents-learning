@@ -3,10 +3,12 @@
 import type { Assumption, Card, CardPayload } from "@trip/protocol";
 import { ArrowRight, CalendarDays, Pencil, X } from "lucide-react";
 import { useState } from "react";
+import { originPatch } from "@/lib/airports";
 import { cn } from "@/lib/cn";
 import { addDays, dateRange } from "@/lib/format";
 import { Button, Chip } from "../ui/Button";
 import { DateRange } from "../ui/DateRange";
+import { AirportSuggestions } from "../studio/AirportField";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
 
@@ -50,16 +52,25 @@ function presetsFor(field: string): Preset[] | null {
 }
 
 function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDone: () => void }) {
-  const { act } = useStudio();
+  const { act, view } = useStudio();
   const [text, setText] = useState("");
   const presets = presetsFor(assumption.field);
+  const isOrigin = assumption.field === "origin";
+  // Both halves of the origin are always sent: a lone airport would keep the old city, a lone city the old airport.
+  const setOrigin = (o: { airport: string | null; city: string | null; label: string }) => {
+    void act({ type: "edit_brief", patch: { origin: { airport: o.airport, city: o.city } }, confirmed: false }, { assumption: { field: "origin", label: o.label } });
+    onDone();
+  };
 
   const submitText = () => {
     const v = text.trim();
     if (!v) return;
-    if (assumption.field === "origin") {
-      const airport = /^[A-Za-z]{3}$/.test(v) ? v.toUpperCase() : null;
-      void act({ type: "edit_brief", patch: { origin: airport ? { airport } : { city: v } }, confirmed: false }, { assumption: { field: assumption.field, label: `From ${airport ?? v}` } });
+    if (isOrigin) {
+      const o = originPatch(v);
+      if (o) setOrigin(o);
+      return;
+    } else if (assumption.field === "destination") {
+      void act({ type: "edit_brief", patch: { destination: { query: v, country: null, packId: null } }, confirmed: false }, { assumption: { field: assumption.field, label: v } });
     } else if (assumption.field === "nights" && /^\d{1,2}$/.test(v)) {
       void act({ type: "edit_brief", patch: { nights: Number(v) }, confirmed: false }, { assumption: { field: assumption.field, label: `${v} nights` } });
     } else {
@@ -82,11 +93,25 @@ function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDo
           ))}
         </div>
       ) : null}
+      {isOrigin ? (
+        <AirportSuggestions
+          className="mb-2" query={text} current={{ airport: view.trip.brief.origin?.airport, city: view.trip.brief.origin?.city }} selected={view.trip.brief.origin?.airport}
+          onPick={(a) => setOrigin({ airport: a.code, city: a.city, label: `From ${a.code}` })}
+        />
+      ) : null}
+      {assumption.field === "dates" ? (
+        <div className="mb-2">
+          <DateRange
+            nights={view.trip.brief.nights} initial={view.trip.brief.dates.start} confirmLabel="Use these dates"
+            onConfirm={(s, e) => { void act({ type: "edit_brief", patch: { dates: { start: s, end: e, hint: null } }, confirmed: false }, { assumption: { field: "dates", label: dateRange(s, e) } }); onDone(); }}
+          />
+        </div>
+      ) : null}
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); submitText(); }}>
         <input
-          value={text} onChange={(e) => setText(e.target.value)} autoFocus={!presets}
+          value={text} onChange={(e) => setText(e.target.value)} autoFocus={!presets && assumption.field !== "dates"}
           aria-label={`New value for ${assumption.label}`}
-          placeholder={assumption.field === "origin" ? "Airport code or city, e.g. BOS" : assumption.field === "nights" ? "Number of nights" : "Or say it in your own words"}
+          placeholder={assumption.field === "origin" ? "Airport code or city, e.g. BOS" : assumption.field === "nights" ? "Number of nights" : assumption.field === "destination" ? "Where to instead?" : "Or say it in your own words"}
           className="h-9 min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink"
         />
         <Button type="submit" size="sm" variant="solid" disabled={!text.trim()}>Change</Button>
@@ -158,10 +183,13 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
                   {chosen && !q.chips.some((c) => c.value === chosen) ? <span className="inline-flex h-10 items-center rounded-full bg-ink px-4 text-[14.5px] font-medium text-paper">{prettyAnswer(q, chosen)}</span> : null}
                 </div>
               ) : (
-                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const v = (texts[q.id] ?? "").trim(); if (v) set(q.id, v); }}>
+                <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); const v = (texts[q.id] ?? "").trim(); if (v) set(q.id, v); }}>
+                  {q.id === "origin" ? (
+                    <AirportSuggestions className="w-full" query={texts[q.id] ?? ""} current={view.trip.brief.origin} selected={chosen} onPick={(a) => set(q.id, a.code)} />
+                  ) : null}
                   <input
                     value={texts[q.id] ?? ""} onChange={(e) => setTexts((t) => ({ ...t, [q.id]: e.target.value }))}
-                    aria-label={q.prompt} placeholder="Type your answer"
+                    aria-label={q.prompt} placeholder={q.id === "origin" ? "Airport code or city" : "Type your answer"}
                     className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-paper/60 px-4 outline-none focus:border-ink"
                   />
                   <Button type="submit" variant="solid" size="md" disabled={!(texts[q.id] ?? "").trim()} icon={<ArrowRight size={16} />} aria-label="Send answer" className="px-3" />

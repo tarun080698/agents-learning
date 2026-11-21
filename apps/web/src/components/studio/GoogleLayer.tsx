@@ -8,47 +8,41 @@ import { featureSignature, focusPoints, layoutLabels, pathsOf, pinsOf } from "@/
 import type { Highlight } from "./context";
 import { MapPinView } from "./MapPin";
 
-const LIGHT: google.maps.MapTypeStyle[] = [
-  { elementType: "geometry", stylers: [{ color: "#ece5d6" }] },
-  { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#6b6558" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#f4efe5" }, { weight: 3 }] },
-  { featureType: "administrative", elementType: "geometry.stroke", stylers: [{ color: "#c9bfa9" }] },
-  { featureType: "administrative.land_parcel", stylers: [{ visibility: "off" }] },
-  { featureType: "administrative.neighborhood", stylers: [{ visibility: "off" }] },
-  { featureType: "poi", stylers: [{ visibility: "off" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#dde3c6" }] },
-  { featureType: "landscape.natural", elementType: "geometry", stylers: [{ color: "#e7e1cf" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#fbf7ee" }] },
-  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#dcd3bf" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#f4e4c4" }] },
-  { featureType: "road", elementType: "labels", stylers: [{ visibility: "simplified" }] },
-  { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
-  { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#bcd8d4" }] },
-  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#5d8a86" }] },
-];
+/**
+ * A quiet base map in the app's own paper/ink palette: muted land and water, no POI or transit clutter, no road
+ * shields, only the place names a traveler orients by. Our pins and day paths are the loudest thing on it.
+ */
+function mapStyle(c: { land: string; terrain: string; park: string; water: string; waterText: string; road: string; roadEdge: string; highway: string; text: string; halo: string; border: string }): google.maps.MapTypeStyle[] {
+  return [
+    { elementType: "geometry", stylers: [{ color: c.land }] },
+    { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+    { elementType: "labels.text.fill", stylers: [{ color: c.text }] },
+    { elementType: "labels.text.stroke", stylers: [{ color: c.halo }, { weight: 3 }] },
+    { featureType: "administrative", elementType: "geometry.stroke", stylers: [{ color: c.border }] },
+    { featureType: "administrative.land_parcel", stylers: [{ visibility: "off" }] },
+    { featureType: "administrative.neighborhood", stylers: [{ visibility: "off" }] },
+    { featureType: "poi", stylers: [{ visibility: "off" }] },
+    { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: c.park }] },
+    { featureType: "landscape.man_made", elementType: "geometry", stylers: [{ color: c.land }] },
+    { featureType: "landscape.natural", elementType: "geometry", stylers: [{ color: c.land }] },
+    { featureType: "landscape.natural.landcover", elementType: "geometry", stylers: [{ color: c.terrain }] },
+    { featureType: "landscape.natural.terrain", elementType: "geometry", stylers: [{ color: c.terrain }] },
+    { featureType: "road", elementType: "geometry", stylers: [{ color: c.road }] },
+    { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: c.roadEdge }] },
+    { featureType: "road.highway", elementType: "geometry", stylers: [{ color: c.highway }] },
+    { featureType: "road", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+    { featureType: "road.highway", elementType: "labels", stylers: [{ visibility: "off" }] },
+    { featureType: "road.arterial", elementType: "labels.text", stylers: [{ visibility: "simplified" }] },
+    { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
+    { featureType: "transit", stylers: [{ visibility: "off" }] },
+    { featureType: "water", elementType: "geometry", stylers: [{ color: c.water }] },
+    { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: c.waterText }] },
+    { featureType: "water", elementType: "labels.text.stroke", stylers: [{ visibility: "off" }] },
+  ];
+}
 
-const DARK: google.maps.MapTypeStyle[] = [
-  { elementType: "geometry", stylers: [{ color: "#1d1b18" }] },
-  { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#9a9282" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#121110" }, { weight: 3 }] },
-  { featureType: "administrative", elementType: "geometry.stroke", stylers: [{ color: "#3a362f" }] },
-  { featureType: "administrative.land_parcel", stylers: [{ visibility: "off" }] },
-  { featureType: "administrative.neighborhood", stylers: [{ visibility: "off" }] },
-  { featureType: "poi", stylers: [{ visibility: "off" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#1f2a1f" }] },
-  { featureType: "landscape.natural", elementType: "geometry", stylers: [{ color: "#211f1b" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#2c2924" }] },
-  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1a1815" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#3a332a" }] },
-  { featureType: "road", elementType: "labels", stylers: [{ visibility: "simplified" }] },
-  { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
-  { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#10282b" }] },
-  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#4d7f83" }] },
-];
+const LIGHT = mapStyle({ land: "#ece5d6", terrain: "#e4dfca", park: "#dde3c6", water: "#c4dcd8", waterText: "#5d8a86", road: "#f8f3e8", roadEdge: "#e0d8c5", highway: "#f1e4c8", text: "#6b6558", halo: "#f4efe5", border: "#c9bfa9" });
+const DARK = mapStyle({ land: "#1d1b18", terrain: "#201f1a", park: "#1f2a1f", water: "#10282b", waterText: "#4d7f83", road: "#2a2722", roadEdge: "#1a1815", highway: "#352f27", text: "#9a9282", halo: "#121110", border: "#3a362f" });
 
 /**
  * The Maps script reports a refused key with console.error, and nothing else can be done about it than falling
@@ -112,7 +106,24 @@ function makeOverlay(onDraw: () => void): PinsOverlay {
   return new Overlay();
 }
 
-function Layers({ features, highlight, dark }: { features: MapFeature[]; highlight: Highlight; dark: boolean }) {
+/** Destination name -> the box that frames it. One lookup per name per page; a failed lookup is remembered too. */
+const placeBoxes = new globalThis.Map<string, google.maps.LatLngBoundsLiteral | null>();
+async function boxFor(place: string): Promise<google.maps.LatLngBoundsLiteral | null> {
+  const key = place.trim().toLowerCase();
+  if (placeBoxes.has(key)) return placeBoxes.get(key) ?? null;
+  let box: google.maps.LatLngBoundsLiteral | null = null;
+  try {
+    const { Geocoder } = (await google.maps.importLibrary("geocoding")) as google.maps.GeocodingLibrary;
+    const res = await new Geocoder().geocode({ address: place });
+    box = res.results[0]?.geometry.viewport?.toJSON() ?? null;
+  } catch {
+    box = null; // no geocoding on this key, or nothing by that name: the wide view stays
+  }
+  placeBoxes.set(key, box);
+  return box;
+}
+
+function Layers({ features, highlight, dark, place }: { features: MapFeature[]; highlight: Highlight; dark: boolean; place: string | null }) {
   const map = useMap();
   const [overlay, setOverlay] = useState<PinsOverlay | null>(null);
   const [, setTick] = useState(0);
@@ -130,7 +141,7 @@ function Layers({ features, highlight, dark }: { features: MapFeature[]; highlig
       const pad = Math.round(Math.max(18, Math.min(72, Math.min(el.clientWidth, el.clientHeight) * 0.16)));
       const b = new google.maps.LatLngBounds();
       for (const p of pts) b.extend(p);
-      map.fitBounds(b, { top: pad + 20, right: pad + 20, bottom: pad, left: pad });
+      map.fitBounds(b, { top: pad + 20, right: pad + 20, bottom: pad + 14, left: pad });
     };
     fit();
     const ro = new ResizeObserver(() => fit());
@@ -138,11 +149,26 @@ function Layers({ features, highlight, dark }: { features: MapFeature[]; highlig
     return () => ro.disconnect();
   }, [map, signature]);
 
+  // Nothing to draw yet (the trip has a destination but no places): frame the destination itself, never a
+  // leftover default. Until the lookup answers, the map shows the whole world.
+  const empty = useMemo(() => focusPoints(features).length === 0, [features]);
+  useEffect(() => {
+    if (!map || !empty) return;
+    let cancelled = false;
+    if (!place?.trim()) { map.setCenter({ lat: 22, lng: 12 }); map.setZoom(2); return; }
+    void boxFor(place).then((box) => {
+      if (cancelled) return;
+      if (box) map.fitBounds(box, 12);
+      else { map.setCenter({ lat: 22, lng: 12 }); map.setZoom(2); }
+    });
+    return () => { cancelled = true; };
+  }, [map, empty, place]);
+
   // Paths: per-day colours, a dashed transfer line, a dotted geodesic flight arc.
   useEffect(() => {
     if (!map) return;
     const lines: google.maps.Polyline[] = [];
-    const hasHot = highlight.dayIndex != null;
+    const hasHot = highlight.dayIndex != null && features.some((f) => f.dayIndex === highlight.dayIndex);
     for (const p of pathsOf(features)) {
       if (p.points.length < 2) continue;
       if (p.role === "flight") {
@@ -171,17 +197,19 @@ function Layers({ features, highlight, dark }: { features: MapFeature[]; highlig
 
   const projection = overlay?.getProjection();
   if (!overlay || !projection) return null;
-  const hasHighlight = highlight.optionId != null || highlight.dayIndex != null;
+  // Dim the rest only when the highlight actually points at something on this map (a flight option has no pin).
+  const hasHighlight = features.some((f) => (highlight.dayIndex != null && f.dayIndex === highlight.dayIndex) || (f.kind === "pin" && highlight.optionId != null && f.optionId === highlight.optionId));
   const placed = pinsOf(features).flatMap((pin) => {
     const px = projection.fromLatLngToDivPixel(new google.maps.LatLng(pin.lat, pin.lng));
     return px ? [{ pin, x: px.x, y: px.y }] : [];
   });
   const labels = layoutLabels(placed);
   return createPortal(
-    placed.map(({ pin, x, y }) => {
+    // Keys carry the index: research can hand two places the same id, and both still need their own pin.
+    placed.map(({ pin, x, y }, i) => {
       const hot = (highlight.optionId != null && pin.optionId === highlight.optionId) || (highlight.dayIndex != null && pin.dayIndex === highlight.dayIndex);
       return (
-        <div key={pin.id} style={{ position: "absolute", left: x, top: y }}>
+        <div key={`${pin.id}#${i}`} style={{ position: "absolute", left: x, top: y }}>
           <MapPinView pin={pin} highlighted={hot} dimmed={hasHighlight && !hot} labelSide={labels[pin.id] ?? "hidden"} />
         </div>
       );
@@ -190,8 +218,10 @@ function Layers({ features, highlight, dark }: { features: MapFeature[]; highlig
   );
 }
 
-export default function GoogleLayer({ apiKey, features, highlight, onReady, onFail }: {
+export default function GoogleLayer({ apiKey, features, highlight, onReady, onFail, place = null }: {
   apiKey: string; features: MapFeature[]; highlight: Highlight; onReady: () => void; onFail: () => void;
+  /** The destination as the traveler named it; frames the map while there are no places to show yet. */
+  place?: string | null;
 }) {
   const dark = usePrefersDark();
   const failRef = useRef(onFail);
@@ -208,12 +238,12 @@ export default function GoogleLayer({ apiKey, features, highlight, onReady, onFa
   return (
     <APIProvider apiKey={apiKey} onError={() => failRef.current()}>
       <Map
-        defaultCenter={{ lat: 16, lng: 108 }} defaultZoom={5} maxZoom={16} minZoom={2}
+        defaultCenter={{ lat: 22, lng: 12 }} defaultZoom={2} maxZoom={16} minZoom={1}
         styles={dark ? DARK : LIGHT} backgroundColor="transparent"
         disableDefaultUI clickableIcons={false} keyboardShortcuts={false} gestureHandling="greedy"
         onTilesLoaded={onReady} style={{ width: "100%", height: "100%" }}
       />
-      <Layers features={features} highlight={highlight} dark={dark} />
+      <Layers features={features} highlight={highlight} dark={dark} place={place} />
     </APIProvider>
   );
 }

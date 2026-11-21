@@ -4,10 +4,10 @@ import type { Card, CardPayload, FlightData, RouteData, StayData, TripOption } f
 import { ArrowRight, BedDouble, Check, Columns3, Footprints, LayoutGrid, MapPin, Plane, Route as RouteIcon, Sparkles, Star, SunMedium, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { ROLE_LABEL, optionPhoto, optionSummary, optionsFor, slotById } from "@/lib/cards";
+import { ROLE_LABEL, flightHeadline, flightNote, optionPhoto, optionSummary, optionsFor, slotById } from "@/lib/cards";
 import { dayOffset, hours, localTime, money, plural } from "@/lib/format";
 import { useCardKeys } from "@/lib/useCardKeys";
-import { Freshness } from "../ui/Bits";
+import { Freshness, SourcesDisclosure } from "../ui/Bits";
 import { Button, Chip } from "../ui/Button";
 import { Photo } from "../ui/Photo";
 import { useStudio } from "../studio/context";
@@ -97,9 +97,11 @@ function RouteBody({ data }: { data: RouteData }) {
   );
 }
 
-function FlightBody({ data }: { data: FlightData }) {
+function FlightBody({ data, title }: { data: FlightData; title?: string | null }) {
+  const note = flightNote(data, title);
   return (
     <>
+      {note ? <p className="mb-2 line-clamp-3 text-[12.5px] leading-snug text-ink-2" title={note} data-testid="flight-note">{note}</p> : null}
       <div className="space-y-1.5">
         <LegRow label="Out" leg={data.outbound} />
         <LegRow label="Back" leg={data.inbound} />
@@ -115,7 +117,7 @@ function StayBody({ data }: { data: StayData }) {
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
         <span className="inline-flex items-center gap-1"><MapPin size={13} aria-hidden />{data.area}</span>
-        {data.rating != null ? <span className="inline-flex items-center gap-1"><Star size={12} className="fill-warn text-warn" aria-hidden /><b className="font-semibold text-ink tnum">{data.rating.toFixed(1)}</b>{data.reviewCount != null ? <span className="text-ink-3 tnum">({data.reviewCount.toLocaleString("en-US")})</span> : null}</span> : null}
+        {data.rating != null ? <span className="inline-flex items-center gap-1" data-rating={data.rating}><Star size={12} className="fill-warn text-warn" aria-hidden /><b className="font-semibold text-ink tnum">{data.rating.toFixed(1)}</b>{data.reviewCount != null ? <span className="text-ink-3 tnum">({data.reviewCount.toLocaleString("en-US")})</span> : null}</span> : null}
         {data.walkMinToCenter != null ? <span className="inline-flex items-center gap-1"><Footprints size={13} aria-hidden />{data.walkMinToCenter} min walk</span> : null}
       </div>
       {data.facts.length > 0 ? <p className="mt-1.5 text-[12.5px] leading-snug text-ink-3">{data.facts.slice(0, 3).join(" · ")}</p> : null}
@@ -125,7 +127,7 @@ function StayBody({ data }: { data: StayData }) {
 }
 
 function tileTitle(o: TripOption): string {
-  return o.data.kind === "stay" ? o.data.name : o.data.kind === "flights" ? o.data.summary : o.data.kind === "route" ? o.data.name : o.title;
+  return o.data.kind === "stay" ? o.data.name : o.data.kind === "flights" ? flightHeadline(o.data, o.title) : o.data.kind === "route" ? o.data.name : o.title;
 }
 
 /* ------------------------------------------------------------------ compare */
@@ -161,6 +163,7 @@ function compareRows(options: TripOption[]): { label: string; cells: ReactNode[]
       row("Good to know", (o) => (o.data.kind === "stay" ? list(o.data.facts) : "")),
     );
   }
+  rows.push(row("Sources", (o) => <SourcesDisclosure sources={o.sources} />));
   if (options.some((o) => o.scores)) {
     rows.push(row("Fit for you", (o) => (o.scores ? <ScoreBar value={o.scores.fit} /> : "—")), row("Value", (o) => (o.scores ? <ScoreBar value={o.scores.value} /> : "—")));
   }
@@ -241,7 +244,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
     >
       <p className="mb-3.5 flex items-start gap-2.5 text-[14px] leading-snug text-ink">
         <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2 py-[3px] text-[10.5px] font-bold uppercase tracking-wider text-accent-ink"><Sparkles size={11} aria-hidden />Our pick</span>
-        <span data-testid="because">{payload.because}</span>
+        <span className="line-clamp-4 min-w-0" title={payload.because} data-testid="because">{payload.because}</span>
       </p>
 
       {compare ? (
@@ -253,7 +256,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 {options.map((o) => (
                   <th key={o.id} scope="col" className={cn("rounded-t-xl px-3 pb-2 pt-2.5 align-bottom font-normal", o.id === payload.pickId && "bg-accent-soft/60")}>
                     {o.role ? <span className={cn("mb-1 block font-mono text-[10px] uppercase tracking-wider", o.id === payload.pickId ? "text-accent-deep" : "text-ink-3")}>{ROLE_LABEL[o.role]}</span> : null}
-                    <span className="block font-display text-[19px] leading-tight text-ink">{tileTitle(o)}</span>
+                    <span className="line-clamp-3 font-display text-[19px] leading-tight text-ink" title={tileTitle(o)}>{tileTitle(o)}</span>
                   </th>
                 ))}
               </tr>
@@ -312,10 +315,11 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                   {index >= 0 && !done ? <kbd className="absolute bottom-2 right-2 hidden border-white/40 bg-black/40 text-white backdrop-blur-sm desk:block">{index + 1}</kbd> : null}
                 </button>
                 <div className="flex min-w-0 flex-1 flex-col p-3 desk:p-3.5">
-                  <h4 className="mb-1.5 font-display text-[21px] leading-[1.1] text-ink">{tileTitle(o)}</h4>
+                  <h4 className="mb-1.5 line-clamp-3 break-words font-display text-[21px] leading-[1.12] text-ink" title={tileTitle(o)}>{tileTitle(o)}</h4>
                   <div className="flex-1">
-                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <FlightBody data={o.data} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
+                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <FlightBody data={o.data} title={o.title} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
                   </div>
+                  <SourcesDisclosure sources={o.sources} className="mt-2" />
                   {rejected ? (
                     <p className="mt-3 text-[12.5px] text-ink-3">Removed{o.rejection ? `: ${o.rejection}` : ""}</p>
                   ) : rejecting === o.id ? (
@@ -327,7 +331,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                       </div>
                     </form>
                   ) : (
-                    <div className="mt-3 flex items-center gap-1.5">
+                    <div className="mt-2 flex items-center gap-1.5">
                       <Button size="sm" variant={isPick ? "primary" : "outline"} disabled={done} onClick={() => choose(o.id)} className="flex-1 desk:flex-none" data-choose={o.id}>
                         {isChosen ? "Chosen" : "Choose"}
                       </Button>

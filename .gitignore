@@ -47,3 +47,4 @@ node_modules/.vite/
 **/.vite/
 test-results/
 playwright-report/
+e2e/screenshots/real-*

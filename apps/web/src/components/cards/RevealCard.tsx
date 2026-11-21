@@ -45,7 +45,8 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
   const route = Object.values(view.options).find((o) => o.data.kind === "route" && o.status === "chosen");
   const from = flight?.data.kind === "flights" ? flight.data.outbound.from : view.trip.brief.origin?.airport ?? null;
   const to = flight?.data.kind === "flights" ? flight.data.outbound.to : route?.data.kind === "route" ? route.data.entryAirport : null;
-  const elapsed = card.shownAt ? (Date.parse(card.shownAt) - Date.parse(view.trip.createdAt)) / 1000 : null;
+  // "Planned in" is the first lock only: a later version's clock would count the days in between.
+  const elapsed = card.shownAt && payload.version <= 1 ? (Date.parse(card.shownAt) - Date.parse(view.trip.createdAt)) / 1000 : null;
   const dossierHref = fixture ? "/dev/dossier" : `/trips/${view.trip.id}/dossier`;
   const token = payload.shareToken ?? view.trip.shareToken;
   const sharePath = token ? (fixture ? "/dev/share" : `/share/${token}`) : null;

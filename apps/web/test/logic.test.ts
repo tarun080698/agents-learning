@@ -1,8 +1,10 @@
-import type { Action } from "@trip/protocol";
+import { Brief, type Action } from "@trip/protocol";
 import { describe, expect, it } from "vitest";
 import { buildDossierFixture } from "../src/fixtures/dossier";
 import { buildFixture } from "../src/fixtures/vietnam";
-import { activeCardId, isAnswered, isPassive } from "../src/lib/cards";
+import { airportSuggestions, originPatch, searchAirports } from "../src/lib/airports";
+import { briefChange, draftFromBrief, parseCap, previewBrief, withNights, withRange } from "../src/lib/brief";
+import { activeCardId, flightHeadline, flightNote, isAnswered, isPassive, optionSummary } from "../src/lib/cards";
 import { dossierMap, readDossier } from "../src/lib/dossier";
 import { addDays, clock, dateRange, dayOffset, diffDays, hours, localTime, minutes, money, slugify } from "../src/lib/format";
 import { boundsOf, focusPoints, layoutLabels, pinsOf } from "../src/lib/map";
@@ -147,5 +149,98 @@ describe("dossier", () => {
     const features = dossierMap(readDossier(buildDossierFixture()));
     expect(features.filter((f) => f.kind === "path")).toHaveLength(5);
     expect(pinsOf(features).filter((p) => p.role === "stay")).toHaveLength(2);
+  });
+});
+
+describe("trip details: brief edits", () => {
+  const brief = Brief.parse({
+    destination: { query: "Vietnam", country: "VN", packId: "vn" }, origin: { city: "New York", airport: "JFK" },
+    dates: { start: "2027-02-22", end: "2027-02-26", hint: null }, nights: 4, budget: { level: "mid", cap: 2000, currency: "USD" }, pace: "relaxed",
+  });
+  const draft = () => draftFromBrief(brief);
+
+  it("sends nothing when nothing changed", () => {
+    expect(briefChange(brief, draft())).toEqual({ patch: {}, summary: [], assumptions: [], problems: [] });
+  });
+  it("a new airport carries its own city, so the old city is never left attached", () => {
+    expect(briefChange(brief, { ...draft(), originAirport: "bos" }).patch).toEqual({ origin: { airport: "BOS", city: "Boston" } });
+    // an airport we do not know: the city is cleared for the engine to fill in
+    expect(briefChange(brief, { ...draft(), originAirport: "XQZ" }).patch).toEqual({ origin: { airport: "XQZ", city: null } });
+  });
+  it("a new city alone clears the airport for the engine to resolve", () => {
+    expect(briefChange(brief, { ...draft(), originCity: "Pune" }).patch).toEqual({ origin: { airport: null, city: "Pune" } });
+    expect(briefChange(brief, { ...draft(), originCity: "Pune", originAirport: "PNQ" }).patch).toEqual({ origin: { airport: "PNQ", city: "Pune" } });
+  });
+  it("dates and nights tell one story", () => {
+    const longer = withNights(draft(), 6);
+    expect(longer.end).toBe("2027-02-28");
+    const c = briefChange(brief, longer);
+    expect(c.patch).toEqual({ dates: { start: "2027-02-22", end: "2027-02-28", hint: null } });
+    expect(c.summary).toEqual(["Feb 22–28", "6 nights"]);
+    expect(withRange(draft(), "2027-03-01", "2027-03-04").nights).toBe(3);
+    // no dates yet: the night count is the change
+    const undated = Brief.parse({ ...brief, dates: { start: null, end: null, hint: "February" } });
+    expect(briefChange(undated, withNights(draftFromBrief(undated), 7)).patch).toEqual({ nights: 7 });
+  });
+  it("travelers, budget and pace patch only the keys that moved", () => {
+    const c = briefChange(brief, { ...draft(), adults: 2, children: 1, cap: "3,500", pace: "packed" });
+    expect(c.patch).toEqual({ travelers: { adults: 2, children: 1 }, budget: { cap: 3500 }, pace: "packed" });
+    expect(c.assumptions.map((a) => a.field)).toEqual(["travelers", "budget", "pace"]);
+    expect(briefChange(brief, { ...draft(), cap: "" }).patch).toEqual({ budget: { cap: null } });
+    expect(briefChange(brief, { ...draft(), level: "high" }).patch).toEqual({ budget: { level: "high" } });
+  });
+  it("refuses what cannot be a brief", () => {
+    expect(briefChange(brief, { ...draft(), originAirport: "JF" }).problems).toHaveLength(1);
+    expect(briefChange(brief, { ...draft(), destination: " " }).problems).toHaveLength(1);
+    expect(briefChange(brief, { ...draft(), cap: "lots" }).problems).toHaveLength(1);
+    expect(parseCap("$2,000")).toBe(2000);
+  });
+  it("previews an edit on the brief the way the engine will merge it", () => {
+    const next = previewBrief(brief, { origin: { airport: "BOS", city: "Boston" }, nights: 6, budget: { cap: null } });
+    expect(next.origin).toEqual({ airport: "BOS", city: "Boston" });
+    expect(next.dates.end).toBe("2027-02-28");
+    expect(next.budget).toEqual({ level: "mid", cap: null, currency: "USD" });
+    expect(brief.nights).toBe(4); // input untouched
+  });
+  it("reads a typed origin as a code or a city", () => {
+    expect(originPatch("bos")).toEqual({ airport: "BOS", city: "Boston", label: "From BOS" });
+    expect(originPatch("Chicago")).toMatchObject({ airport: "ORD", city: "Chicago" });
+    expect(originPatch("Pune")).toEqual({ airport: null, city: "Pune", label: "From Pune" });
+    expect(originPatch("  ")).toBeNull();
+    expect(searchAirports("san").map((a) => a.code).slice(0, 2)).toEqual(expect.arrayContaining(["SFO"]));
+    expect(airportSuggestions({ airport: "JFK", city: "New York" }).map((a) => a.code).slice(0, 3)).toEqual(["JFK", "EWR", "LGA"]);
+  });
+  it("an optimistic brief edit shows on the trip and on every matching assumption chip", () => {
+    const view = buildFixture("early");
+    const p: PendingAction = { id: 1, action: { type: "edit_brief", patch: { travelers: { adults: 2, children: 0 }, origin: { airport: "BOS", city: "Boston" } }, confirmed: false }, at: "2026-11-20T14:10:00.000Z", meta: { assumptions: [{ field: "travelers", label: "Two of us" }, { field: "origin", label: "From BOS" }] } };
+    const next = applyOptimistic(view, [p]);
+    expect(next.trip.brief.travelers.adults).toBe(2);
+    expect(next.trip.brief.origin?.airport).toBe("BOS");
+    const ask = next.feed.find((c) => c.payload.type === "ask");
+    expect(ask?.payload.type === "ask" && ask.payload.assumptions.map((a) => a.label)).toEqual(expect.arrayContaining(["Two of us", "From BOS"]));
+    expect(view.trip.brief.travelers.adults).toBe(1);
+  });
+});
+
+describe("flight titles", () => {
+  const leg = { from: "JFK", to: "DAD", stops: 1, via: ["ICN"], departLocal: null, arriveLocal: null, durationHours: 21.5, airline: "Korean Air" };
+  const flight = (summary: string, over: Partial<typeof leg> = {}) => ({ kind: "flights" as const, summary, outbound: { ...leg, ...over }, inbound: { ...leg, from: "DAD", to: "JFK", ...over }, price: { amount: 1150, currency: "USD", basis: "total" as const, freshness: "estimate" as const, checkedAt: "2026-11-21T06:10:22.818Z" }, baggageNote: null });
+  const long = "1 stop via ICN · about 21.5 h each way · lowest-fare route found. Korean Air lists February 2027 round trips from about $996, so $1,150 is a mid-range estimate. Times vary.";
+
+  it("keeps a short summary as the title", () => {
+    expect(flightHeadline(flight("1 stop via ICN"))).toBe("1 stop via ICN");
+    expect(flightNote(flight("1 stop via ICN"))).toBeNull();
+  });
+  it("rebuilds the title from the legs when research returns a paragraph, and keeps the rest as a note", () => {
+    const f = flight(long);
+    expect(flightHeadline(f)).toBe("1 stop via ICN");
+    expect(flightNote(f)).toBe("About 21.5 h each way · lowest-fare route found. Korean Air lists February 2027 round trips from about $996, so $1,150 is a mid-range estimate. Times vary.");
+    expect(flightHeadline(flight(long, { stops: 0, via: [] }))).toBe("Nonstop");
+    expect(flightHeadline(flight(long, { stops: 2, via: ["DOH", "BKK"] }))).toBe("2 stops via DOH, BKK");
+    // the option's own short label beats a guess from the legs (which research sometimes leaves at "0 stops")
+    expect(flightHeadline(flight(long, { stops: 0, via: [] }), "Cheapest: 1+ stop, mixed airlines")).toBe("Cheapest: 1+ stop, mixed airlines");
+    expect(flightHeadline(flight(long), long)).toBe("1 stop via ICN");
+    expect(flightHeadline(flight("1 stop via ICN"), "1 stop via Seoul")).toBe("1 stop via ICN");
+    expect(optionSummary({ id: "f", slotId: "flights", role: "best_fit", title: long, because: null, data: f, scores: null, sources: [{ url: "https://example.com", title: "e", retrievedAt: "2026-11-21T06:10:22.818Z" }], status: "proposed", rejection: null })).toBe("JFK ⇄ DAD · 1 stop via ICN");
   });
 });

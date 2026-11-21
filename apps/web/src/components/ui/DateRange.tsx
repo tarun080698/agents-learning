@@ -20,8 +20,10 @@ function monthGrid(year: number, month: number): (string | null)[] {
 /**
  * Range picker. When the number of nights is already known, one tap on the first day selects the whole stay.
  */
-export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm dates" }: {
+export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm dates", single = false }: {
   nights?: number | null; initial?: string | null; onConfirm: (start: string, end: string) => void; confirmLabel?: string;
+  /** One month at every width, for narrow containers such as a popover. */
+  single?: boolean;
 }) {
   const today = useMemo(() => isoDay(new Date()), []);
   const seed = initial && initial >= today ? initial : addDays(today, 28);
@@ -56,9 +58,9 @@ export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm 
         </div>
         <button type="button" onClick={() => move(1)} aria-label="Next month" className="grid size-9 place-items-center rounded-full text-ink-2 hover:bg-sunken"><ChevronRight size={18} /></button>
       </div>
-      <div className="grid gap-5 desk:grid-cols-2">
+      <div className={cn("grid gap-5", !single && "desk:grid-cols-2")}>
         {months.map((mo, idx) => (
-          <div key={`${mo.y}-${mo.m}`} className={cn(idx === 1 && "hidden desk:block")}>
+          <div key={`${mo.y}-${mo.m}`} className={cn(idx === 1 && (single ? "hidden" : "hidden desk:block"))}>
             <div className="mb-1.5 px-1 font-display text-[19px]">{monthName(mo.m)} <span className="text-ink-3">{mo.y}</span></div>
             <div className="grid grid-cols-7 text-center" role="grid" aria-label={`${monthName(mo.m)} ${mo.y}`}>
               {DOW.map((d, i) => <div key={i} className="pb-1 font-mono text-[10px] text-ink-3" aria-hidden>{d}</div>)}

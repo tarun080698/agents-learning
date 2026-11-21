@@ -27,8 +27,8 @@ export function DiningList({ picks }: { picks: DiningPick[] }) {
             <span className="mt-1 w-px flex-1" style={{ background: dayColor(dayIndex), opacity: 0.35 }} aria-hidden />
           </div>
           <ul className="min-w-0 space-y-2.5 pb-1">
-            {list.map((p) => (
-              <li key={p.id} className="min-w-0">
+            {list.map((p, i) => (
+              <li key={`${p.id}#${i}`} className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-ink-3">{p.meal}</span>
                   <span className="text-[14.5px] font-semibold text-ink">{p.name}</span>
@@ -85,10 +85,10 @@ const CHOICE: Record<NonNullable<ChecklistItem["choice"]>, { label: string; done
 export function ChecklistRows({ items, onSet }: { items: ChecklistItem[]; onSet?: (itemId: string, choice: NonNullable<ChecklistItem["choice"]>) => void }) {
   return (
     <ul className="divide-y divide-line">
-      {items.map((it) => {
+      {items.map((it, i) => {
         const Icon = CATEGORY_ICON[it.category];
         return (
-          <li key={it.id} className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 desk:flex-row desk:items-center" data-item={it.id}>
+          <li key={`${it.id}#${i}`} className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0 desk:flex-row desk:items-center" data-item={it.id}>
             <div className="flex min-w-0 flex-1 gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-ink-2" aria-hidden><Icon size={16} /></span>
               <div className="min-w-0">

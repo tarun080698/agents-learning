@@ -12,7 +12,12 @@ const NEAR_BOTTOM = 140;
 
 /** Never a bare spinner: say who is working and on what. */
 export function TypingRow({ crew, fallback }: { crew: CrewStatus[]; fallback: string }) {
-  const working = useMemo(() => crewRoster(crew).filter((m) => m.state === "working"), [crew]);
+  // The Director is always "pacing the journey"; when anyone else is at work, they are the news.
+  const working = useMemo(() => {
+    const all = crewRoster(crew).filter((m) => m.state === "working");
+    const doing = all.filter((m) => m.id !== "director");
+    return doing.length > 0 ? doing : all;
+  }, [crew]);
   const [i, setI] = useState(0);
   useEffect(() => {
     if (working.length < 2) return;

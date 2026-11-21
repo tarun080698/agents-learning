@@ -44,7 +44,7 @@ export function Composer({ onSay, onExpress, onUndo, canExpress, canUndo, ready,
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             placeholder={ready ? "Change something: add a night, swap a hotel…" : "Ask, refine, or say “you pick”…"}
             aria-label="Message the Concierge" enterKeyHint="send"
-            className="max-h-[120px] min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-snug outline-none"
+            className="max-h-[120px] min-h-[32px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-snug outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap"
           />
           <button type="button" onClick={send} disabled={!text.trim()} aria-label="Send" className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-paper transition-[transform,opacity] duration-100 active:scale-90 disabled:opacity-25" data-testid="send">
             <ArrowUp size={17} strokeWidth={2.6} />

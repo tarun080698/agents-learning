@@ -50,17 +50,25 @@ export function BudgetTable({ budget }: { budget: BudgetSummary }) {
 }
 
 export function ReviewCard({ card, payload, collapsed }: { card: Card; payload: Review; collapsed: boolean }) {
-  const { act, activeCardId } = useStudio();
+  const { act, activeCardId, markBusy, busyNote } = useStudio();
+  // A finding that comes with a fix can be applied from here, so a blocker is never a dead end.
+  const applyFix = (f: Review["findings"][number]) => {
+    if (!f.fix || payload.locked) return;
+    markBusy(card.id, `Fixing: ${f.fix.label}`);
+    const day = /\bday\s*(\d{1,2})\b/i.exec(`${f.fix.instruction} ${f.title}`);
+    void act({ type: "refine", slotId: f.slotId, text: f.fix.instruction, ...(f.slotId === "days" && day ? { dayIndex: Number(day[1]) - 1 } : {}) });
+  };
   const blockers = payload.findings.filter((f) => f.severity === "blocker").length;
   const warnings = payload.findings.filter((f) => f.severity === "warning").length;
   const canLock = payload.canLock && !payload.locked;
+  const many = payload.findings.length > 3;
   const lock = () => { if (canLock) void act({ type: "lock" }); };
   useCardKeys(activeCardId === card.id && canLock, { Enter: lock, y: lock });
 
   if (collapsed) return <Collapsed label="Final review" value="Locked" note={`${money(payload.budget.total, payload.budget.currency)} · ${plural(warnings, "warning")}`} thumb={<span className="grid size-8 shrink-0 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden><Lock size={14} /></span>} />;
 
   return (
-    <CardShell eyebrow="Final review" tone={blockers > 0 ? "bad" : "default"}>
+    <CardShell eyebrow="Final review" tone={blockers > 0 ? "bad" : "default"} busy={busyNote(card.id)}>
       <h3 className="font-display text-[30px] leading-[1.05]">{blockers > 0 ? "A few things to fix before locking." : "Everything is decided. Lock it?"}</h3>
       <div className="mt-3 flex flex-wrap gap-2">
         <Pill tone={blockers > 0 ? "bad" : "ok"}>{blockers > 0 ? null : <Check size={12} aria-hidden />}{plural(blockers, "blocker")}</Pill>
@@ -70,14 +78,15 @@ export function ReviewCard({ card, payload, collapsed }: { card: Card; payload: 
         </Pill>
       </div>
 
-      <div className="mt-4 grid gap-4 desk:grid-cols-[1.15fr_1fr]">
-        <div className="rounded-2xl border border-line bg-paper/50 p-3.5">
+      {/* A short list sits beside the budget; a long one (real critics write a lot) gets the full width below it. */}
+      <div className={cn("mt-4 grid items-start gap-4", !many && "desk:grid-cols-[1.15fr_1fr]")}>
+        <div className={cn("rounded-2xl border border-line bg-paper/50 p-3.5", many && "desk:max-w-[420px]")}>
           <div className="eyebrow mb-2.5">Budget</div>
           <BudgetTable budget={payload.budget} />
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="eyebrow mb-2.5">Worth knowing</div>
-          {payload.findings.length > 0 ? <ul className="space-y-2">{payload.findings.map((f) => <FindingRow key={f.id} finding={f} />)}</ul> : <p className="text-[13.5px] text-ink-3">Nothing flagged. Fares and rates were re-checked just now.</p>}
+          {payload.findings.length > 0 ? <ul className={cn("grid gap-2", many && "desk:grid-cols-2")}>{payload.findings.map((f) => <FindingRow key={f.id} finding={f} onFix={f.fix && !payload.locked ? () => applyFix(f) : undefined} />)}</ul> : <p className="text-[13.5px] text-ink-3">Nothing flagged. Fares and rates were re-checked just now.</p>}
         </div>
       </div>
 

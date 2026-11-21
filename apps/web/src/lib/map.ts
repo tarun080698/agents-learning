@@ -25,9 +25,12 @@ export function focusPoints(features: MapFeature[]): Pt[] {
     ...paths.filter((p) => p.role !== "flight").flatMap((p) => p.points),
   ];
   if (local.length > 0) {
-    // Airports near the action (the arrival airport) belong in frame; far ones do not.
+    // Airports near the action (the arrival airport) belong in frame; far ones do not. While the map holds only
+    // a base or two the airport is most of the story, so the reach is generous; once the days are on it, a
+    // city-sized trip stays zoomed on the city instead of shrinking every stop into one blob beside a far airport.
     const b = boundsOf(local);
-    const span = Math.max(b.maxLat - b.minLat, b.maxLng - b.minLng, 0.4);
+    const extent = Math.max(b.maxLat - b.minLat, b.maxLng - b.minLng);
+    const span = Math.max(extent, local.length <= 3 ? 0.4 : 0.12);
     for (const a of pins.filter((p) => p.role === "airport")) {
       if (a.lat > b.minLat - span && a.lat < b.maxLat + span && a.lng > b.minLng - span && a.lng < b.maxLng + span) local.push(a);
     }

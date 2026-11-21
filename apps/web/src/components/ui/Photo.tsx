@@ -111,7 +111,8 @@ export function Photo({ src, alt, seed, kind, className, scrim, eager, iconSize 
           draggable={false}
           onLoad={() => setState("loaded")}
           onError={() => setState("failed")}
-          className={cn("absolute inset-0 size-full object-cover transition-opacity duration-300", state === "loaded" ? "opacity-100" : "opacity-0")}
+          // Lazy, and it arrives out of a blur over the wash: no pop, no empty box.
+          className={cn("absolute inset-0 size-full object-cover transition-[opacity,filter,transform] duration-500 ease-out", state === "loaded" ? "opacity-100 blur-0 scale-100" : "opacity-0 blur-lg scale-105")}
         />
       ) : (
         <span className="sr-only">{alt}</span>

@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, Ex
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { flightHeadline, flightNote } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
 import { useHydrated } from "@/lib/useHydrated";
@@ -47,9 +48,10 @@ export function FlightSummary({ flights }: { flights: FlightData }) {
   return (
     <div className="rounded-[22px] border border-line bg-surface p-5 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-[26px] leading-tight">{flights.summary}</h3>
+        <h3 className="font-display text-[26px] leading-tight">{flightHeadline(flights)}</h3>
         <span className="flex items-center gap-2"><span className="font-display text-[26px] tnum">{money(flights.price.amount, flights.price.currency)}</span><Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
       </div>
+      {flightNote(flights) ? <p className="mt-1.5 max-w-[70ch] text-[13.5px] leading-snug text-ink-2">{flightNote(flights)}</p> : null}
       <div className="mt-1 divide-y divide-line">{leg("Out", flights.outbound)}{leg("Back", flights.inbound)}</div>
       {flights.baggageNote ? <p className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-3"><Luggage size={13} aria-hidden />{flights.baggageNote}</p> : null}
     </div>

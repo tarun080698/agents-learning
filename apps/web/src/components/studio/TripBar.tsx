@@ -1,18 +1,21 @@
 "use client";
 
 import type { TripView } from "@trip/protocol";
-import { LayoutList } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FlaskConical, LayoutList, Pencil, Plane } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { clock, dateRange, money, plural } from "@/lib/format";
 import { AnimatedNumber } from "../ui/AnimatedNumber";
 import { Logo } from "../ui/Logo";
 import { ProgressRing } from "../ui/ProgressRing";
+import { useToast } from "../ui/Toast";
+import { useStudio } from "./context";
 import { CrewStrip } from "./Crew";
+import { TripDetails, type DetailsFocus } from "./TripDetails";
 
 function statusLine(view: TripView): string {
   const s = view.trip.status;
-  if (view.trip.amending) return `Amending v${view.trip.version}`;
+  if (view.trip.amending) return `Changing v${view.trip.version} · lock again for v${view.trip.version + 1}`;
   if (s === "draft") return "Draft · autosaved";
   if (s === "planning") return "Planning · autosaved";
   if (s === "ready") return `Ready · v${view.trip.version}`;
@@ -42,8 +45,69 @@ function useElapsed(view: TripView): number {
   return Math.max(0, (now - start) / 1000);
 }
 
+const DEMO_NOTE = "Demo data: the agents are simulated. Places, prices and times are samples, not live research.";
+
+/** Shown whenever the engine is running on mock agents, so sample output is never mistaken for real research. */
+function DemoBadge() {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative hidden shrink-0 min-[1040px]:block" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button" onClick={() => setOpen((v) => !v)} onBlur={() => setOpen(false)} aria-describedby="demo-note" title={DEMO_NOTE}
+        className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full border border-warn/40 bg-warn-soft px-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-warn"
+        data-testid="demo-badge"
+      >
+        <FlaskConical size={11} strokeWidth={2.4} aria-hidden />Demo data
+      </button>
+      <span
+        id="demo-note" role="tooltip"
+        className={cn("absolute left-0 top-[calc(100%+8px)] z-50 w-[250px] rounded-xl border border-line bg-surface p-3 text-[12.5px] font-normal normal-case leading-snug tracking-normal text-ink-2 shadow-pop", open ? "block anim-fade" : "hidden")}
+      >
+        <b className="font-semibold text-ink">Demo data.</b> The agents are simulated: places, prices and times are samples, not live research.
+      </span>
+    </span>
+  );
+}
+
 export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: () => void }) {
   const elapsed = useElapsed(view);
+  const { act, scrollToSlot } = useStudio();
+  const toast = useToast();
+  const [details, setDetails] = useState<{ open: boolean; focus: DetailsFocus }>({ open: false, focus: null });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(0);
+  const anchor = useRef<HTMLDivElement>(null);
+  const closeDetails = useCallback(() => setDetails((d) => ({ ...d, open: false })), []);
+  // Each opening is its own session: a save that finishes late must not close a form the traveler has reopened since.
+  const session = useRef(0);
+  const toggleDetails = (focus: DetailsFocus) => { session.current++; setDetails((d) => (d.open && d.focus === focus ? { open: false, focus } : { open: true, focus })); };
+
+  // After a save: either the change simply applied, or the engine wants a confirmation first (a new gate card).
+  const openGates = view.feed.filter((c) => c.payload.type === "gate" && c.payload.gate === "change_brief" && c.payload.accepted == null && c.state === "shown").map((c) => c.id);
+  const gatesRef = useRef(openGates);
+  gatesRef.current = openGates;
+  const gatesBefore = useRef<string[]>([]);
+  const saveDetails = async (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => {
+    setSaving(true);
+    gatesBefore.current = gatesRef.current;
+    const mine = session.current;
+    const ok = await act({ type: "edit_brief", patch, confirmed: false }, { assumptions });
+    setSaving(false);
+    if (!ok) return; // the reason is already on screen as a toast; the form stays open with what was typed
+    if (session.current === mine) closeDetails();
+    setSaved((n) => n + 1);
+  };
+  const announced = useRef(0);
+  useEffect(() => {
+    if (saved === announced.current) return;
+    announced.current = saved;
+    const asked = gatesRef.current.some((id) => !gatesBefore.current.includes(id));
+    if (asked) { toast.ok("One thing to confirm before that change applies"); requestAnimationFrame(() => scrollToSlot("brief")); }
+    else toast.ok("Trip details saved");
+  }, [saved, toast, scrollToSlot]);
+
+  const origin = view.trip.brief.origin;
+  const from = origin?.airport ?? origin?.city ?? null;
   const { budget, progress } = view;
   const dates = dateRange(view.trip.brief.dates.start, view.trip.brief.dates.end);
   const ready = view.trip.status === "ready" && !view.trip.amending;
@@ -55,12 +119,38 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
   return (
     <header className="sticky top-0 z-40 flex h-[58px] shrink-0 items-center gap-3 border-b border-line bg-paper/90 px-3 backdrop-blur-md desk:h-[66px] desk:gap-5 desk:px-5" data-testid="trip-bar">
       <Logo compact className="shrink-0" />
-      <div className="min-w-0 flex-1 leading-tight">
-        <h1 className="truncate font-display text-[21px] leading-[1.1] desk:text-[25px]" data-testid="trip-title">{view.trip.title}</h1>
-        <p className="truncate text-[11.5px] text-ink-3 desk:text-[12.5px]">
-          {[dates, travelers(view), statusLine(view)].filter(Boolean).join(" · ")}
-        </p>
+      <h1 className="sr-only">{view.trip.title}</h1>
+      <div ref={anchor} className="flex min-w-0 flex-1 items-center gap-2 desk:gap-3">
+        <button
+          type="button" onClick={() => toggleDetails(null)} aria-expanded={details.open} aria-haspopup="dialog" aria-label={`Trip details: ${view.trip.title}. Edit`}
+          className="group -mx-1.5 min-w-[88px] rounded-xl px-1.5 py-1 text-left leading-tight transition-colors hover:bg-sunken/70" data-testid="trip-details-open"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-display text-[21px] leading-[1.1] text-ink desk:text-[25px]" data-testid="trip-title">{view.trip.title}</span>
+            <Pencil size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden />
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink-3 desk:text-[12.5px]">
+            {/* Narrow bars: the badge rides on the second line so the title keeps its room; the note is in the details. */}
+            {view.mock ? <span className="shrink-0 rounded-[5px] bg-warn-soft px-1 py-px text-[9px] font-bold uppercase leading-[1.5] tracking-[0.08em] text-warn min-[1040px]:hidden" title={DEMO_NOTE} data-testid="demo-badge-compact">Demo data</span> : null}
+            <span className="truncate">
+              {[dates, travelers(view)].filter(Boolean).join(" · ")}{dates || travelers(view) ? " · " : ""}
+              {/* A locked plan that is being changed says so in colour: the old version stays live until the next lock. */}
+              <span className={cn(view.trip.amending && "font-semibold text-accent-deep")} data-testid="trip-status">{statusLine(view)}</span>
+            </span>
+          </span>
+        </button>
+        {from ? (
+          <button
+            type="button" onClick={() => toggleDetails("origin")} aria-label={`Flying from ${from}. Change the origin airport`} title="Change where you fly from"
+            className="group hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-ink hover:text-ink min-[1320px]:inline-flex" data-testid="origin-chip"
+          >
+            <Plane size={12} className="text-ink-3" aria-hidden />From <b className={cn("font-semibold text-ink", origin?.airport && "font-mono font-medium tracking-wide")}>{from}</b>
+            <Pencil size={11} className="text-ink-3 group-hover:text-ink" aria-hidden />
+          </button>
+        ) : null}
+        {view.mock ? <DemoBadge /> : null}
       </div>
+      <TripDetails open={details.open} brief={view.trip.brief} note={view.mock ? DEMO_NOTE : null} focus={details.focus} onClose={closeDetails} onSave={(p, a) => void saveDetails(p, a)} saving={saving} anchor={anchor} />
 
       <div className="flex shrink-0 items-center gap-2" title={`${progress.decided} of ${progress.required} decisions made`}>
         <ProgressRing value={progress.decided} total={progress.required} size={36}>{progress.decided}/{progress.required}</ProgressRing>

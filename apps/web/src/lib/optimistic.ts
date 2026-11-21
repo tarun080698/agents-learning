@@ -1,8 +1,11 @@
 import type { Action, Card, TripOption, TripView } from "@trip/protocol";
+import { previewBrief } from "./brief";
 
 export interface ActionMeta {
   /** For edit_brief coming from an assumption chip: what the chip should read while the engine catches up. */
   assumption?: { field: string; label: string };
+  /** The same, for an edit that changes several fields at once (the "Trip details" form). */
+  assumptions?: { field: string; label: string }[];
 }
 
 export interface PendingAction {
@@ -82,13 +85,15 @@ function mutate(view: TripView, p: PendingAction): void {
       return;
     }
     case "edit_brief": {
-      // Reflect the edit on any visible assumption chip; the engine reconciles the real brief.
-      const edit = p.meta?.assumption;
-      if (!edit) return;
-      const { field, label } = edit;
-      for (const card of view.feed) {
-        if (card.payload.type !== "ask") continue;
-        for (const as of card.payload.assumptions) if (as.field === field) { as.label = label; as.source = "stated"; as.confidence = 1; }
+      // Reflect the edit at once (trip bar, assumption chips); the engine reconciles the real brief, and may
+      // ask for confirmation first when the change touches decisions already made.
+      try { view.trip.brief = previewBrief(view.trip.brief, a.patch); } catch { /* keep the server's brief */ }
+      const edits = [...(p.meta?.assumption ? [p.meta.assumption] : []), ...(p.meta?.assumptions ?? [])];
+      for (const { field, label } of edits) {
+        for (const card of view.feed) {
+          if (card.payload.type !== "ask") continue;
+          for (const as of card.payload.assumptions) if (as.field === field) { as.label = label; as.source = "stated"; as.confidence = 1; }
+        }
       }
       return;
     }

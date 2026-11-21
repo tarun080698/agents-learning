@@ -57,7 +57,8 @@ export function StaticMap({ features, highlight }: { features: MapFeature[]; hig
     return { w, h, pins, paths, cx, cy, scale: niceScaleKm(proj.kmPerPx, 90), small, labels: layoutLabels(pins, { w, h }) };
   }, [features, size]);
 
-  const hasHighlight = highlight.optionId != null || highlight.dayIndex != null;
+  // Dim the rest only when the highlight actually points at something on this map (a flight option has no pin).
+  const hasHighlight = features.some((f) => (highlight.dayIndex != null && f.dayIndex === highlight.dayIndex) || (f.kind === "pin" && highlight.optionId != null && f.optionId === highlight.optionId));
 
   return (
     <div ref={ref} className="absolute inset-0 overflow-hidden" style={{ background: "var(--map-land)" }} data-testid="static-map" role="img" aria-label={`Schematic map with ${pinsOf(features).length} places`}>
@@ -88,10 +89,10 @@ export function StaticMap({ features, highlight }: { features: MapFeature[]; hig
               );
             })}
           </svg>
-          {model.pins.map(({ pin, x, y }) => {
+          {model.pins.map(({ pin, x, y }, i) => {
             const hot = (highlight.optionId != null && pin.optionId === highlight.optionId) || (highlight.dayIndex != null && pin.dayIndex === highlight.dayIndex);
             return (
-              <div key={pin.id} className="absolute" style={{ left: x, top: y }}>
+              <div key={`${pin.id}#${i}`} className="absolute" style={{ left: x, top: y }}>
                 <MapPinView pin={pin} highlighted={hot} dimmed={hasHighlight && !hot} labelSide={model.labels[pin.id] ?? "hidden"} />
               </div>
             );
