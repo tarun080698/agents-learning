@@ -28,9 +28,9 @@ function message(content: Block[], extra: Record<string, unknown> = {}) {
 const text = (value: unknown): Block => ({ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) });
 
 const INTAKE_OK = {
-  destination: "Vietnam", country: "Vietnam", destinationAirport: "SGN", originCity: "New York", originAirport: "JFK", originFrom: "memory", startDate: "", endDate: "", dateHint: "", nights: 4,
-  adults: 1, children: 0, travelersStated: true, budgetLevel: "mid", budgetCapUsd: 0, budgetStated: false, pace: "unknown",
-  interests: [], dietary: [], accessibility: [], avoid: [], mustDo: [], passportCountry: "", title: "Vietnam · 4 nights", ack: "Vietnam in four nights, lovely. I'm sketching a few routes now.",
+  // The compact wire: short keys, nothing code can derive (title, whether the party or the budget was stated).
+  dest: "Vietnam", country: "Vietnam", destAirport: "SGN", city: "New York", airport: "JFK", start: "", end: "", hint: "", nights: 4,
+  adults: 1, kids: 0, level: "mid", cap: 0, pace: "unknown", interests: [], diet: [], access: [], avoid: [], must: [], passport: "", ack: "Vietnam in four nights, lovely. I'm sketching a few routes now.",
 };
 const INTAKE_INPUT = { prompt: "Plan a trip for me to Vietnam, 4 nights and 5 days.", today: "2026-11-21", memories: [] };
 
@@ -72,7 +72,7 @@ describe("structuredCall", () => {
   });
 
   it("makes one repair turn carrying the validation error, then succeeds", async () => {
-    const bad = { ...INTAKE_OK, budgetLevel: "lavish", originFrom: "a hunch" };
+    const bad = { ...INTAKE_OK, level: "lavish", pace: "leisurely" };
     create.mockResolvedValueOnce(message([{ type: "thinking", thinking: "", signature: "sig-1" }, text(bad)])).mockResolvedValueOnce(message([text(INTAKE_OK)]));
     const notes: string[] = [];
     const result = await runAgent("intake", INTAKE_INPUT, { mock: false, onProgress: (n) => void notes.push(n) });
@@ -84,8 +84,8 @@ describe("structuredCall", () => {
     expect(repair[1].content[0]).toEqual({ type: "thinking", thinking: "", signature: "sig-1" });
     expect(repair[2].role).toBe("user");
     expect(repair[2].content).toContain("failed validation");
-    expect(repair[2].content).toContain("budgetLevel");
-    expect(repair[2].content).toContain("originFrom");
+    expect(repair[2].content).toContain("level");
+    expect(repair[2].content).toContain("pace");
     expect((result.output as { blockers: string[] }).blockers).toEqual(["dates"]);
     expect(result.usage.inputTokens).toBe(2000);
     expect(notes).toContain("fixing the format of the answer");
@@ -175,14 +175,14 @@ describe("agentLoop", () => {
         { title: "Invented", summary: "made up", outbound: leg, inbound: back, priceTotalUsd: 900, baggageNote: "", sources: [{ url: "https://never-seen.example.org/fare", title: "From memory" }] },
       ],
     })], { model: "claude-sonnet-5-5" });
-    stream.mockReturnValueOnce(fakeStream(paused, [search])).mockReturnValueOnce(fakeStream(toolTurn)).mockReturnValueOnce(fakeStream(final));
+    stream.mockReturnValueOnce(fakeStream(paused, [search])).mockReturnValueOnce(fakeStream(toolTurn)).mockReturnValueOnce(fakeStream(final)).mockReturnValueOnce(fakeStream(final)); // one usable itinerary is not a choice: the scout is asked once for alternatives and may answer that there are none
 
     const notes: string[] = [];
     const brief = (await import("@trip/protocol")).Brief.parse({ origin: { city: "New York", airport: "JFK" }, dates: { start: "2027-02-22", end: "2027-02-26" }, nights: 4 });
     const route = { kind: "route", name: "Central", bases: [{ id: "hoi-an", name: "Hoi An", nights: 4, lat: 15.88, lng: 108.33, why: "" }], entryAirport: "DAD", exitAirport: "DAD", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} };
     const result = await runAgent("flight_scout", { brief, route, constraints: [] }, { mock: false, onProgress: (n) => void notes.push(n) });
 
-    expect(stream).toHaveBeenCalledTimes(3);
+    expect(stream).toHaveBeenCalledTimes(4);
     const first = stream.mock.calls[0]![0];
     expect(first.model).toBe("claude-sonnet-5-5");
     expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["web_search", "web_fetch", "fx_rate"]);

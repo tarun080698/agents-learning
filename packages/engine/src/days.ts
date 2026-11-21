@@ -3,7 +3,7 @@ import { AIRPORTS } from "./airports";
 import { algos, inputsHash } from "./algos";
 import { buildDayPlanCard, fallbackSource } from "./cards";
 import { allActivities, composerIn, criticIn, declinedActivityIds, likelyStays, poolTwin } from "./context";
-import { clearOptions, decide, say } from "./ops";
+import { clearOptions, decide, emitCard, say } from "./ops";
 import { asFlights, daysSignature, likelyOption, workingRoute } from "./slots";
 import type { OptionRec, SolverHints, TripState } from "./state";
 import { ensureTask, taskKey } from "./tasks";
@@ -163,7 +163,8 @@ export function summaryHolds(summary: string, d: DayPlan, allNames: string[]): b
     const w = words(name);
     for (let i = 0; i + 1 < w.length; i++) {
       const a = w[i] ?? "", b = w[i + 1] ?? "";
-      if (GENERIC.has(a) || GENERIC.has(b) || (present.has(a) && present.has(b))) continue;
+      // "Old town" or "night market" could be anywhere; "Picasso museum" is a particular place.
+      if ((GENERIC.has(a) && GENERIC.has(b)) || (present.has(a) && present.has(b))) continue;
       if (text.includes(` ${a} ${b} `)) return false;
     }
   }
@@ -367,4 +368,26 @@ export function finishDays(s: TripState, findings: Finding[]): void {
   dm.refine = null;
   dm.base = null;
   buildDayPlanCard(s, opt, findings);
+  tellUnplacedFinds(s, opt.data.days, dm.hash);
+}
+
+/**
+ * Something the traveler added that could not be fitted (its hour is taken by a flight, or it does not run on any
+ * day of the stay) is said plainly, once per plan, instead of quietly not being there.
+ */
+function tellUnplacedFinds(s: TripState, days: DayPlan[], hash: string): void {
+  const placed = new Set(days.flatMap((d) => d.items.map((i) => i.activityId).filter((x): x is string => !!x)));
+  for (const d of s.meta.discovery.accepted) {
+    const id = poolTwin(s, d)?.id ?? d.id;
+    if (placed.has(id) || placed.has(d.id)) continue;
+    const key = `unplaced:${d.id}:${hash}`;
+    if (s.meta.notices.includes(key)) continue;
+    s.meta.notices.push(key);
+    emitCard(
+      s,
+      { type: "notice", severity: "warning", title: `Not on the plan: ${d.title}`, detail: `You added this to day ${d.suggestedDayIndex + 1}, but it does not fit there or on any other day in the same place, around your flights, opening hours and the rest of the day. Tell me which day to make room on and I will rework that day around it.`, choices: [], sources: d.sources.slice(0, 1) },
+      { slotId: "days", meta: { key }, score: { urgency: 0.7 } },
+    );
+    s.event("discovery.unplaced", { discoveryId: d.id, title: d.title });
+  }
 }

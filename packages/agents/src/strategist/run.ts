@@ -71,6 +71,8 @@ export async function run(input: AgentInput<"strategist">, ctx: RunCtx): Promise
       near(exit, lastBase, "departure");
       let sources: Source[] = ledger.stamp(s.sources);
       if (sources.length === 0 && pack) sources = [...bases.flatMap((b) => sourcesForBase(pack, b.id, 1)), pack.sources[0]!].filter((x, i, all) => all.findIndex((y) => y.url === x.url) === i).map((x) => ({ ...x, retrievedAt: ctx.now }));
+      // A shape the model did not cite separately stands on the pages this run consulted for the route as a whole.
+      if (sources.length === 0) sources = ledger.consulted(2);
       if (sources.length === 0) {
         problems.push(`shape "${s.name}": no source that was returned by web_search in this run`);
         continue;

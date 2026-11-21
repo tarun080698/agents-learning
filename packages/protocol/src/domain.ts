@@ -42,7 +42,7 @@ export const Brief = z.object({
   dates: z.object({ start: z.string().nullable().default(null), end: z.string().nullable().default(null), hint: z.string().nullable().default(null) }).default({ start: null, end: null, hint: null }),
   nights: z.number().int().nullable().default(null),
   travelers: z.object({ adults: z.number().int().default(1), children: z.number().int().default(0) }).default({ adults: 1, children: 0 }),
-  budget: z.object({ level: z.enum(["low", "mid", "high"]).default("mid"), cap: z.number().nullable().default(null), currency: z.string().default("USD") }).default({ level: "mid", cap: null, currency: "USD" }),
+  budget: z.object({ level: z.enum(["low", "mid", "high"]).default("mid"), cap: z.number().nullable().default(null), currency: z.string().default("USD"), /** Optional: the traveler's home currency (ISO 4217) for display; amounts stay in `currency`. */ displayCurrency: z.string().nullable().optional() }).default({ level: "mid", cap: null, currency: "USD" }),
   pace: z.enum(["relaxed", "moderate", "packed"]).nullable().default(null),
   interests: z.array(z.string()).default([]),
   hard: z.object({
@@ -322,7 +322,11 @@ export type Finding = z.infer<typeof Finding>;
 /* ------------------------------------------------------------------ */
 
 export const BudgetLine = z.object({ slotId: z.string(), label: z.string(), amount: z.number(), freshness: z.enum(["live", "recent", "estimate"]) });
-export const BudgetSummary = z.object({ currency: z.string(), cap: z.number().nullable(), total: z.number(), lines: z.array(BudgetLine) });
+export const BudgetSummary = z.object({
+  currency: z.string(), cap: z.number().nullable(), total: z.number(), lines: z.array(BudgetLine),
+  /** Optional: how to show these amounts in the traveler's home currency. `rate` is units of `display.currency` per 1 unit of `currency`. */
+  display: z.object({ currency: z.string(), rate: z.number(), asOf: z.string() }).nullable().optional(),
+});
 export type BudgetSummary = z.infer<typeof BudgetSummary>;
 
 /* ------------------------------------------------------------------ */

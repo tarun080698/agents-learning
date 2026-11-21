@@ -34,7 +34,7 @@ ${OUTPUT_RULES}`;
 export const SYSTEM_NO_PACK = `${CORE}
 
 There is no destination pack for this trip, so ground the shapes yourself, quickly:
-- Use web_search (at most twice) for a reliable overview of regions, travel times and season; cite only pages it returned.
+- Use web_search once (twice at most) for a reliable overview of regions, travel times and season, and cite the pages it returned on every shape they support. You know most destinations well: search to ground and cite, not to learn the basics.
 - Give each base's coordinates from what you know; they are corrected in code from Google Places afterwards, so do not search for them.
 - Use climate for the travel month at one or two bases if season is in doubt. It is a direct tool call, not available inside code execution.
 - Answer after at most one round of tools: this card is what the traveler is waiting for.

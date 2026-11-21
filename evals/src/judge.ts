@@ -26,6 +26,7 @@ export const Verdict = z.object({
   }),
   defects: z.array(z.object({
     severity: z.enum(["blocker", "major", "minor"]),
+    kind: z.enum(["error", "quality"]).describe("error: a fact or the logic of the plan is wrong (wrong place, date, time, rule or sum; an impossible or contradictory schedule; a meal or a day missing). quality: the plan is correct but could be better (taste, polish, a nicer option, wording)."),
     area: z.enum(["brief", "route", "flights", "stay", "days", "dining", "logistics", "budget", "pacing", "copy"]),
     title: z.string(),
     evidence: z.string().describe("Quote the exact item, time, place, price or sentence from the plan"),
@@ -47,9 +48,15 @@ Judge the plan as the client would live it, hour by hour:
 - Money: lines add up, per-person and per-night amounts are scaled correctly, the total suits the budget.
 - Copy: nothing left over from another destination, no placeholder or contradictory text.
 
-Severity: "blocker" = the client cannot take this trip as written or would be seriously misled (wrong city, impossible flight, wrong dates, a closed or imaginary venue as a centrepiece, wrong visa rule). "major" = a planner would be embarrassed (bad pacing, an item outside opening hours, a missing meal day, a stay in the wrong area, a price off by a large factor, advice that does not apply). "minor" = polish.
+Severity: "blocker" = the client cannot take this trip as written or would be seriously misled (wrong city, impossible flight, wrong dates, a closed or imaginary venue as a centrepiece, wrong visa rule). "major" is reserved for things a traveler would be harmed or misled by if they followed the plan as written: an item outside its opening hours or days, a schedule that cannot physically be kept, a meal or a whole day missing, a stay in the wrong town, a price or a total off by a large factor, entry or money advice that is wrong or does not apply, a stated request ignored. Everything else is "minor", however much you would have done it differently: a nicer restaurant, a better order of sights, a dinner hour you find early, missing breakfasts, a note you would have added, awkward wording.
+
+Tag every defect with its kind. "error" = a fact or the logic is wrong and you can show it from the plan itself or from what is true in the world (wrong place, wrong date or time, wrong rule, wrong sum, an impossible or self-contradictory schedule, something missing that the plan needs). "quality" = the plan is correct and usable but could be better. When you are not sure a venue's hours or a rule are as you remember, say so in the evidence and tag it "quality", not "error". A typical-schedule flight time or a labelled price estimate is never an error by itself.
+
+wouldBook: 4 means "I would hand this to the client today with at most small edits"; 5 means nothing to change. Give 3 or lower only when at least one error-kind major or a blocker stands.
 
 What the planner knew: only the client's request and the answers the client gave when asked (both are in the input). The profile is background for you. Do not mark the plan down for missing a preference the client never stated; do hold it to what a good planner would assume for that kind of traveler and destination (a first visit to a city includes its unmissable sights). The client in this trial also applied the planner's own suggested fixes and gave one refinement; if a stated request or refinement was ignored, that is a defect.
+
+Money: amounts are kept in US dollars inside the plan. When plan.budget.display is present, the client is shown every amount in that home currency at that rate (for example rupees for a traveler from Mumbai), so dollar figures in the data are not a defect; judge whether the amounts themselves are believable.
 
 Flight times are the airline's typical schedule (there is no live booking feed) and prices are labelled estimates: judge whether they are believable and usable for planning, not whether they are confirmed bookings.
 

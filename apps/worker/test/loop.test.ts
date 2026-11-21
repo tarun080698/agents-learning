@@ -230,6 +230,22 @@ describe("worker loop", () => {
     expect(beats.length).toBe(count); // the heartbeat stops with the task
   });
 
+  it("routes a reply meant for the traveler to the engine at once instead of the progress log", async () => {
+    const engine = new FakeEngine();
+    const id = engine.add("intake");
+    const early: [string, string][] = [];
+    const h = harness(engine, async (_a, _i, ctx) => {
+      await ctx.onProgress?.("reading your request");
+      await ctx.onProgress?.("\u0001reply:Vietnam in four nights, great call.");
+      return { output: {}, usage: usage() };
+    }, { earlyReply: async (_d, taskId, text) => void early.push([taskId, text]), earlyPrefix: "\u0001reply:" });
+    await h.until(() => engine.completed.length === 1);
+    h.controller.abort();
+    await h.done;
+    expect(early).toEqual([[id, "Vietnam in four nights, great call."]]);
+    expect(engine.progress).toEqual([[id, "reading your request"]]);
+  });
+
   it("extends the visibility timeout for agents that can outlive it", async () => {
     const engine = new FakeEngine();
     engine.add("pack_builder");

@@ -104,7 +104,11 @@ export function buildPacking(args: { brief: Brief; route: RouteData | null; flig
   const longHaul = Math.max(args.flights?.outbound.durationHours ?? 0, args.flights?.inbound.durationHours ?? 0) >= 8;
   if (longHaul) add("Neck pillow and eye mask for the long-haul flight");
   if (args.brief.travelers.children > 0) add("Snacks, entertainment and a change of clothes for the kids");
-  for (const c of args.logistics) if (c.category === "packing" && c.choice !== "skip") add(c.title.replace(/^packing\s*[·:-]\s*/i, "").replace(/^./, (ch) => ch.toUpperCase()));
+  // A checklist line about the weather ("Pack for 32 to 48°F") is advice, not an item: the list already reflects the climate.
+  for (const c of args.logistics) {
+    const line = c.title.replace(/^packing\s*[·:-]\s*/i, "").replace(/^./, (ch) => ch.toUpperCase());
+    if (c.category === "packing" && c.choice !== "skip" && !/\d|°|\b(warm|cold|hot|humid|rain|damp|wet|dry) (days|nights|and)\b/i.test(line)) add(line);
+  }
   // One line about shoes is enough, and a dietary note only when there is a dietary need.
   const sturdy = out.some((x) => /sturdy walking shoes/i.test(x));
   return out.filter((x) => !(sturdy && x === "Comfortable walking shoes") && !(/dietary needs/i.test(x) && args.brief.hard.dietary.length === 0));

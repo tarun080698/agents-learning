@@ -98,7 +98,7 @@ function onIntake(s: TripState, out: AgentOutput<"intake">): void {
   s.taste = algos.initialTaste(s.memories.map((m) => ({ key: m.key, value: m.value })));
   initGraph(s);
   if (brief.dates.start) refreshTitle(s);
-  say(s, out.ack);
+  if (!s.meta.earlyAck) say(s, out.ack);
   updateBlockers(s);
 }
 
@@ -260,7 +260,50 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
   insertOptions(s, slot, cands, ranked, because, task);
   slot.status = "options_ready";
   slot.decision = null;
+  keepIfUnbeaten(s, slot);
   buildOptionsCard(s, slot.slotId);
+}
+
+/**
+ * The traveler asked for somewhere closer (or cheaper) than the pick on the table. If the new search found nothing
+ * that beats it, the honest answer is the earlier pick itself, said plainly, with the nearest (or cheapest) others
+ * beside it; if it found something, the recommendation must be one that really does beat it.
+ */
+function keepIfUnbeaten(s: TripState, slot: SlotRec): void {
+  const meta = s.slotMeta(slot.slotId);
+  const cmp = meta.compare;
+  meta.compare = null;
+  const old = cmp ? s.option(cmp.optionId) : undefined;
+  if (!cmp || !old || old.data.kind !== "stay" || old.status === "rejected") return;
+  const was = old.data;
+  const fresh = s.optionsOf(slot.slotId).filter((o) => o.status === "proposed" && o.data.kind === "stay");
+  const measure = (o: OptionRec): number => (o.data.kind !== "stay" ? Number.POSITIVE_INFINITY : cmp.wants === "closer" ? o.data.walkMinToCenter ?? Number.POSITIVE_INFINITY : o.data.price.amount);
+  const bar = cmp.wants === "closer" ? was.walkMinToCenter ?? Number.POSITIVE_INFINITY : was.price.amount;
+  const better = fresh.filter((o) => measure(o) < bar).sort((a, b) => (b.scores?.total ?? 0) - (a.scores?.total ?? 0));
+  const lead = (o: OptionRec, why: string): void => {
+    for (const x of fresh) if (x.role === "best_fit" && x.id !== o.id) x.role = null;
+    o.role = "best_fit";
+    o.because = why;
+    o.ord = Math.min(...s.options.map((x) => x.ord)) - 1;
+  };
+  if (better.length > 0) {
+    const top = fresh.find((o) => o.role === "best_fit");
+    if (!top || measure(top) >= bar) {
+      const pick = better[0];
+      if (pick) lead(pick, cmp.wants === "closer" ? `${Math.round(measure(pick))}-min walk to the center, closer than ${was.name} (${Math.round(bar)} min)` : `${money(measure(pick))} a night, less than ${was.name} (${money(bar)})`);
+    }
+    return;
+  }
+  const why = cmp.wants === "closer"
+    ? `Still the closest: I looked right at the centre and nothing nearer than this ${Number.isFinite(bar) ? `${Math.round(bar)}-min walk` : "one"} turned up`
+    : `Still the best price: nothing good came in under ${money(bar)} a night`;
+  const twin = fresh.find((o) => o.data.kind === "stay" && o.data.name === was.name);
+  if (twin) return lead(twin, why);
+  old.status = "proposed";
+  old.rejection = null;
+  fresh.push(old);
+  lead(old, why);
+  s.event("option.kept", { slotId: slot.slotId, optionId: old.id, reason: cmp.wants });
 }
 
 /**
@@ -502,7 +545,8 @@ function failSlot(s: TripState, slot: SlotRec, task: TaskRec, text: { title: str
   retireSlotCards(s, slot.slotId);
   slot.status = "failed";
   s.event("slot.failed", { slotId: slot.slotId, agent: task.agent });
-  if (!slot.required) return;
+  // Dining is optional, but a traveler who was promised places to eat is told when there are none: try again, or go without.
+  if (!slot.required && slot.kind !== "dining") return;
   const choices = [{ value: "retry", label: "Try again" }];
   const actions: Record<string, unknown> = { retry: { type: "reopen", slotId: slot.slotId } };
   if (slot.kind === "flights" || slot.kind === "stay") {

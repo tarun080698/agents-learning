@@ -4,9 +4,9 @@ import { AIRPORTS } from "./airports";
 import type { ClaimedTask, Db, WorkerApi } from "./contracts";
 import { jsonb, queueName } from "./db";
 import { EngineError } from "./errors";
-import { isActive } from "./ops";
+import { isActive, say } from "./ops";
 import { transferKey } from "./days";
-import { getTransferMeasure, isMock } from "./mode";
+import { getFxLookup, getTransferMeasure, isMock } from "./mode";
 import { applyFailure, applyResult } from "./results";
 import { tick } from "./tick";
 
@@ -94,6 +94,26 @@ async function measureTransfers(out: AgentOutput<"strategist">): Promise<Record<
   return found;
 }
 
+/**
+ * The rate for showing the trip in the traveler's home currency, looked up before the tick (never inside it) and only
+ * when the trip wants one and has none yet (or has one for another currency). Null = nothing to change.
+ */
+async function displayRate(db: Db, tripId: string): Promise<{ currency: string; rate: number; asOf: string } | null> {
+  const lookup = getFxLookup();
+  if (!lookup) return null;
+  try {
+    const rows = await db`select brief->'budget'->>'displayCurrency' as want, brief->'budget'->>'currency' as base, next_action->'fx'->>'currency' as have from trips where id = ${tripId}`;
+    const want = (rows[0]?.want as string | null) ?? null;
+    const base = (rows[0]?.base as string | null) ?? "USD";
+    if (!want || want === base || rows[0]?.have === want) return null;
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000));
+    const rate = await Promise.race([lookup(base, want).catch(() => null), timeout]);
+    return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? { currency: want, rate, asOf: new Date().toISOString() } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function completeTask(db: Db, args: { taskId: string; output: unknown; usage?: Record<string, unknown> }): Promise<void> {
   const ref = await taskRef(db, args.taskId);
   if (!ref) return;
@@ -105,6 +125,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
   }
   const output: unknown = parsed.data;
   const transfers = ref.agent === "strategist" ? await measureTransfers(output as AgentOutput<"strategist">) : {};
+  const fx = await displayRate(db, ref.tripId);
   try {
     await tick(db, ref.tripId, { kind: "agent", id: ref.agent }, (s) => {
       const task = s.task(args.taskId);
@@ -119,6 +140,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
       const model = typeof args.usage?.model === "string" ? args.usage.model : null;
       if (model) s.meta.mock = (s.meta.mock ?? false) || /^mock\b/i.test(model);
       Object.assign(s.meta.transfers, transfers);
+      if (fx) s.meta.fx = fx;
       s.event("task.done", { taskId: task.id, agent: task.agent, slotId: task.slotId });
       applyResult(s, task, output);
     });
@@ -150,6 +172,27 @@ async function failTask(db: Db, args: { taskId: string; error: string; retryable
       task.error = error;
       task.finishedAt = s.clock();
       applyFailure(s, task, error);
+    });
+  } catch (err) {
+    if (err instanceof EngineError && err.code === "not_found") return;
+    throw err;
+  }
+}
+
+/**
+ * The Concierge's first sentence, shown while the intake is still writing the rest of the brief. Only for a running
+ * intake task, only once, and only before the brief exists; the finished intake then does not repeat it.
+ */
+export async function earlyReply(db: Db, taskId: string, text: string): Promise<void> {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const ref = await taskRef(db, taskId);
+  if (!ref || ref.agent !== "intake" || !clean) return;
+  try {
+    await tick(db, ref.tripId, { kind: "agent", id: "intake" }, (s) => {
+      const task = s.task(taskId);
+      if (!task || task.status !== "running" || s.meta.intakeDone || s.meta.earlyAck) return;
+      s.meta.earlyAck = clean;
+      say(s, clean);
     });
   } catch (err) {
     if (err instanceof EngineError && err.code === "not_found") return;

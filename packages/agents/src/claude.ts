@@ -17,8 +17,19 @@ type ToolUnion = NonNullable<CreateParams["tools"]>[number];
 export interface ClaudeApi {
   create(params: CreateParams, opts: { signal?: AbortSignal }): Promise<BetaMessage>;
   /** Streams one response; `onBlock` fires as each content block completes (used for live progress notes). */
-  stream(params: CreateParams, opts: { signal?: AbortSignal }, onBlock: (block: BetaContentBlock) => void): Promise<BetaMessage>;
+  stream(params: CreateParams, opts: { signal?: AbortSignal }, onBlock: (block: BetaContentBlock) => void, onText?: (snapshot: string) => void): Promise<BetaMessage>;
 }
+
+/**
+ * The Concierge's first sentence can be shown while the rest of the brief is still being written. The host turns this
+ * on (the worker does); with it off, nothing streams and nothing is sent early.
+ */
+let earlyReply = false;
+export function setEarlyReply(on: boolean): void {
+  earlyReply = on;
+}
+/** Marks a progress note that is not a note at all but the reply to show at once. */
+export const EARLY_PREFIX = "\u0001reply:";
 
 let api: ClaudeApi | null = null;
 
@@ -28,9 +39,10 @@ export function getClaudeApi(): ClaudeApi {
   const client = new Anthropic({ maxRetries: 1 });
   api = {
     create: (params, opts) => client.beta.messages.create(params, { signal: opts.signal }),
-    stream: async (params, opts, onBlock) => {
+    stream: async (params, opts, onBlock, onText) => {
       const stream = client.beta.messages.stream(params, { signal: opts.signal });
       stream.on("contentBlock", onBlock);
+      if (onText) stream.on("text", (_delta: string, snapshot: string) => onText(snapshot));
       return stream.finalMessage();
     },
   };
@@ -105,6 +117,8 @@ export interface RunCtx {
   now: string;
   startedAt: number;
   note: (text: string) => void;
+  /** Sends a reply to the traveler before the run has finished (null when the host has not asked for that). */
+  early: ((text: string) => void) | null;
 }
 
 export function makeRunCtx(agent: AgentId, signal: AbortSignal, onProgress?: (note: string) => void | Promise<void>): RunCtx {
@@ -121,6 +135,15 @@ export function makeRunCtx(agent: AgentId, signal: AbortSignal, onProgress?: (no
         // progress is best effort
       }
     },
+    early: earlyReply && onProgress
+      ? (text) => {
+          try {
+            void Promise.resolve(onProgress(`${EARLY_PREFIX}${text.replace(/\s+/g, " ").trim().slice(0, 400)}`)).catch(() => {});
+          } catch {
+            // an early reply is a nicety
+          }
+        }
+      : null,
   };
 }
 
@@ -221,6 +244,8 @@ export interface StructuredCallOptions<A extends AgentId, W extends z.ZodType> {
   /** Maps the wire shape to AGENT_IO[agent].out. Throwing an Error here triggers the repair turn with its message. */
   toOutput: (data: z.infer<W>) => unknown;
   maxTokens?: number;
+  /** When given, the first attempt is streamed and this sees the text so far (the JSON as it is being written). */
+  onText?: (snapshot: string) => void;
 }
 
 export async function structuredCall<A extends AgentId, W extends z.ZodType>(o: StructuredCallOptions<A, W>): Promise<AgentOutput<A>> {
@@ -231,7 +256,9 @@ export async function structuredCall<A extends AgentId, W extends z.ZodType>(o: 
 
   for (let attempt = 0; attempt < 2; attempt++) {
     if (o.run.signal.aborted) throw new AgentAbortedError(o.agent);
-    const message = await claude.create({ ...base, messages: [...messages] }, { signal: o.run.signal });
+    const message = o.onText && attempt === 0
+      ? await claude.stream({ ...base, messages: [...messages] }, { signal: o.run.signal }, () => {}, o.onText)
+      : await claude.create({ ...base, messages: [...messages] }, { signal: o.run.signal });
     meterResponse(o.run.meter, meta.model, message);
     checkStop(o.agent, o.run.signal, message);
     const parsed = parseOutput(o.agent, message, o.wire, o.toOutput);
@@ -365,6 +392,7 @@ export async function agentLoop<A extends AgentId, W extends z.ZodType>(o: Agent
     if (parsed.ok) return parsed.value;
     if (repaired) throw new AgentOutputError(o.agent, parsed.error.slice(0, 600));
     repaired = true;
+    if (process.env.AGENT_DEBUG) console.error(`[${o.agent}] repair: ${parsed.error.slice(0, 500)}`);
     o.run.note("fixing the format of the answer");
     messages.push({ role: "user", content: `${REPAIR(parsed.error)} Do not call tools.` });
   }
@@ -418,4 +446,16 @@ export async function plainStructuredCall<W extends z.ZodType>(o: PlainCallOptio
     messages.push({ role: "assistant", content: message.content as BetaContentBlockParam[] }, { role: "user", content: REPAIR(lastError) });
   }
   throw new Error(`structured call failed: ${lastError.slice(0, 400)}`);
+}
+
+/**
+ * One request that asks for a single token: opens the authenticated connection the agents will use and warms the
+ * route to the model. Costs a fraction of a cent on Haiku.
+ */
+export async function warmModel(model: ModelId): Promise<void> {
+  try {
+    await getClaudeApi().create({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }] }, { signal: AbortSignal.timeout(8_000) });
+  } catch {
+    // only a warm-up
+  }
 }

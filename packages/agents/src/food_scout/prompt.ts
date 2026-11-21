@@ -11,6 +11,7 @@ Cover the trip: mealSlots lists every lunch and dinner the day plan holds (day, 
 - One dinner on the trip should be the one they remember: the best table that suits their budget level and what they said they like. The rest can be easy and close.
 - Never pick a place that is already a stop on the day plan.
 - aroundMeals lists restaurants Google found within about a kilometre of each place a meal falls ("for" names the slots). Choose from those first; with them you should not need to search at all. Answer in one go whenever you can.
+- withinKmOf is a hard limit worked out from the plan's own times: the table must be within that many kilometres of each place listed, or the traveler cannot get there and on to the next stop in the minutes the plan leaves. It is checked in code.
 - Each slot's "near" is where to eat: within a 10 to 15 minute walk of it (about 1 km), and never further from the next stop than minutesBeforeNextStop allows. Search around that point when nearbyRestaurants has nothing close.
 - Fit the day: lunch near where they are around midday, dinner near the evening's stops or the stay, a breakfast or coffee stop only when it is special or the day starts early. Do not send them across town for a meal.
 - Arrival day: something easy near the stay. Departure day: only what fits before leaving for the airport.

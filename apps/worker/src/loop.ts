@@ -36,6 +36,9 @@ export interface WorkerDeps<D> {
    */
   heartbeat?: (db: D, msg: { msgId: number; taskId: string }) => Promise<void>;
   heartbeatMs?: number;
+  /** A progress note that starts with `earlyPrefix` is a reply for the traveler: it goes here instead of the progress log. */
+  earlyReply?: (db: D, taskId: string, text: string) => Promise<void>;
+  earlyPrefix?: string;
   /** Hands a running task straight back to the queue when the worker is stopping (no attempt used, no waiting). */
   release?: (db: D, taskId: string) => Promise<boolean>;
   /** Aborting this stops the loop: no new reads, in-flight tasks get `shutdownGraceMs` to finish, then are aborted. */
@@ -155,6 +158,10 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
           signal: controller.signal,
           onProgress: async (note) => {
             try {
+              if (deps.earlyReply && deps.earlyPrefix && note.startsWith(deps.earlyPrefix)) {
+                await deps.earlyReply(db, taskId, note.slice(deps.earlyPrefix.length));
+                return;
+              }
               await api.reportProgress(db, taskId, note.slice(0, 200));
             } catch {
               // progress is best effort

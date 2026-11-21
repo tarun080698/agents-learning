@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costTier, nightlyBand } from "../src/costs";
+import { costTier, currencyOf, nightlyBand } from "../src/costs";
 
 describe("destination cost tiers", () => {
   it("puts well-known destinations in the tier a traveler would expect", () => {
@@ -16,5 +16,17 @@ describe("destination cost tiers", () => {
     expect(chicago.max).toBeGreaterThan(hoiAn.max * 2);
     expect(nightlyBand("ID", "mid", { adults: 2, children: 2 }).max).toBeGreaterThan(nightlyBand("ID", "mid").max);
     expect(nightlyBand("IN", "low").max).toBeLessThan(nightlyBand("IN", "mid").max);
+  });
+});
+
+describe("home currency", () => {
+  it("knows what travelers from the trial origins think in", () => {
+    expect(currencyOf("IN")).toBe("INR");
+    expect(currencyOf("AU")).toBe("AUD");
+    expect(currencyOf("GB")).toBe("GBP");
+    expect(currencyOf("US")).toBe("USD");
+    expect(currencyOf("PT")).toBe("EUR");
+    expect(currencyOf("ZZ")).toBeNull();
+    expect(currencyOf(null)).toBeNull();
   });
 });

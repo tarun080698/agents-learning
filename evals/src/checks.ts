@@ -396,6 +396,10 @@ export function runChecks(input: CheckInput): CheckResult[] {
     add("budget.within_cap", "major", (share >= 0.6 && share <= 1.3) || flagged, `total ${Math.round(b.total)} is ${Math.round(share * 100)}% of the ${b.cap} cap${flagged ? " (flagged to the traveler)" : ""}`);
   }
 
+  const homeCurrency: Record<string, string> = { IN: "INR", AU: "AUD", GB: "GBP" };
+  const wantCurrency = homeCurrency[t.passport];
+  if (wantCurrency) add("budget.home_currency", "minor", b.display?.currency === wantCurrency && (b.display?.rate ?? 0) > 0, b.display ? `amounts can be shown in ${b.display.currency} at ${b.display.rate} per ${b.currency}` : `no display rate for ${wantCurrency}: the traveler sees US dollars only`);
+
   /* ---- grounding and leaks ---- */
   const unsourced = Object.values(view.options).filter((o) => !o.sources.some((s) => isWeb(s.url)));
   add("sources.every_option", "major", unsourced.length === 0, unsourced.length ? `no http(s) source: ${short(unsourced.map((o) => `${o.slotId} "${o.title}" [${o.sources.map((s) => s.url).join(", ")}]`))}` : `${Object.keys(view.options).length} options, each with at least one web source`);

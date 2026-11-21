@@ -38,11 +38,13 @@ const normalizeUrl = (url: string): string => {
 /** URLs a run is allowed to cite: pages seen in web results plus URLs handed to the agent in its input. */
 export class SourceLedger {
   private readonly seen = new Set<string>();
+  private readonly web: string[] = [];
   private webSeen = 0;
   constructor(readonly now: string) {}
   /** From web_search / web_fetch result blocks. */
   addWeb(urls: string[]): void {
     for (const u of urls) {
+      if (!this.seen.has(normalizeUrl(u))) this.web.push(u);
       this.seen.add(normalizeUrl(u));
       this.webSeen += 1;
     }
@@ -53,6 +55,14 @@ export class SourceLedger {
   }
   has(url: string): boolean {
     return this.seen.has(normalizeUrl(url));
+  }
+  /** Pages this run actually opened or was shown by a search, in the order they arrived. */
+  consulted(limit = 2): Source[] {
+    return this.web.slice(0, limit).map((url) => {
+      let host = url;
+      try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* keep the url */ }
+      return { url, title: host, retrievedAt: this.now };
+    }).filter((s) => checkSources([s]).ok);
   }
   get sawWebResults(): boolean {
     return this.webSeen > 0;

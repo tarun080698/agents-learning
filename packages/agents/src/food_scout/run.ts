@@ -2,6 +2,7 @@ import type { AgentInput, AgentOutput, DiningPick, Source } from "@trip/protocol
 import { isOpenAt, photoUrl, places } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
+import { AGENT_META } from "../meta";
 import { isIsoDate, weekday } from "../shared/dates";
 import { resolvePack } from "../shared/pack";
 import { slug } from "../shared/text";
@@ -33,19 +34,90 @@ const countedSummary = (picks: DiningPick[], remark: string): string => {
  * A long route is matched to food one base at a time, side by side: two dozen meals in one answer does not come back
  * inside the time limit, and a slow base must not cost the others their tables.
  */
+/** At most this many days of meals in one call (about eight tables): small enough to answer well inside the time limit. */
+export const DAYS_PER_CALL = 4;
+
+/** Days grouped by base, then cut into runs of `DAYS_PER_CALL`: each group is one call. */
+export function mealGroups<D extends { baseId: string }>(days: D[], size = DAYS_PER_CALL): D[][] {
+  const byBase = new Map<string, D[]>();
+  for (const d of days) byBase.set(d.baseId, [...(byBase.get(d.baseId) ?? []), d]);
+  const groups: D[][] = [];
+  for (const list of byBase.values()) {
+    // Even pieces rather than a full one and a stub: 5 days become 3 + 2.
+    const parts = Math.ceil(list.length / size);
+    const per = Math.ceil(list.length / parts);
+    for (let i = 0; i < list.length; i += per) groups.push(list.slice(i, i + per));
+  }
+  return groups;
+}
+
 export async function run(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<AgentOutput<"food_scout">> {
-  const baseIds = [...new Set(input.days.map((d) => d.baseId))];
-  if (baseIds.length < 2 || input.days.length <= 6) return runFor(input, ctx);
-  const parts = await Promise.all(baseIds.map((id) => runFor({ ...input, days: input.days.filter((d) => d.baseId === id) }, ctx).catch((error: unknown) => {
-    if (ctx.signal.aborted) throw error;
-    return null;
-  })));
+  const groups = mealGroups(input.days);
+  if (groups.length < 2) return runFor(input, ctx, homesOf(input.days));
+  // Each call gets the time it would have alone, less a margin, so a slow one is cut loose and the others still deliver.
+  const budgetMs = AGENT_META.food_scout.timeoutMs - 12_000;
+  // Calls for the same base draw from separate halves of the same restaurant lists, so two of them cannot both
+  // send the traveler to the same table.
+  const perBase = new Map<string, number>();
+  for (const g of groups) perBase.set(g[0]?.baseId ?? "", (perBase.get(g[0]?.baseId ?? "") ?? 0) + 1);
+  const seenBase = new Map<string, number>();
+  const shares = groups.map((g) => {
+    const id = g[0]?.baseId ?? "";
+    const k = seenBase.get(id) ?? 0;
+    seenBase.set(id, k + 1);
+    return { k, n: perBase.get(id) ?? 1 };
+  });
+  const parts = await Promise.all(groups.map((days, gi) => {
+    const own = new AbortController();
+    const onAbort = (): void => own.abort();
+    ctx.signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => own.abort(), budgetMs);
+    return runFor({ ...input, days }, { ...ctx, signal: own.signal }, homesOf(input.days), shares[gi])
+      .catch((error: unknown) => {
+        if (ctx.signal.aborted) throw error;
+        return null;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        ctx.signal.removeEventListener("abort", onAbort);
+      });
+  }));
   const picks = parts.flatMap((p) => p?.picks ?? []).sort((a, b) => a.dayIndex - b.dayIndex);
   if (picks.length === 0) throw new Error("No dining picks could be researched for this route.");
+  const missed = groups.filter((_, i) => parts[i] === null).flatMap((g) => g.map((d) => (d as { index: number }).index + 1));
+  if (missed.length > 0) ctx.note(`no tables found yet for day ${missed.join(", ")}; delivering the rest`);
+  // Ids are unique across the whole trip, whatever each call named its picks.
+  const seen = new Set<string>();
+  for (const p of picks) {
+    let id = p.id;
+    for (let n = 2; seen.has(id); n++) id = `${p.id}-${n}`;
+    seen.add(id);
+    p.id = id;
+  }
   return { picks, summary: countedSummary(picks, "") };
 }
 
-async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<AgentOutput<"food_scout">> {
+type Spot = { title: string; lat: number | null; lng: number | null; type: string; start: string; end: string };
+
+/** The stay of each base: where the transfer into that base ends. */
+export function homesOf(days: AgentInput<"food_scout">["days"]): Map<string, Spot> {
+  const homes = new Map<string, Spot>();
+  for (const d of days) {
+    if (homes.has(d.baseId)) continue;
+    const t = d.items.find((x) => x.type === "transfer" && x.lat != null && x.lng != null);
+    if (t) homes.set(d.baseId, { title: t.title.replace(/^Transfer to /, ""), lat: t.lat, lng: t.lng, type: "stay", start: t.start, end: t.end });
+  }
+  return homes;
+}
+
+const kmBetween = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => {
+  const rad = (x: number): number => (x * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+
+async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<string, Spot> = homesOf(input.days), share: { k: number; n: number } = { k: 0, n: 1 }): Promise<AgentOutput<"food_scout">> {
+  const mine = <T>(list: T[]): T[] => (share.n <= 1 ? list : list.filter((_, i) => i % share.n === share.k));
   const { brief, route, days, taste } = input;
   const pack = resolvePack(null, brief, route);
   const registry = new PlaceRegistry();
@@ -55,15 +127,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
   const dayIndexes = new Set(days.map((d) => d.index));
   // Every lunch and dinner the day plan holds is a slot to fill: exactly one pick each.
   const toMin = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-  // The stay of each base is where its arrival transfer ends.
-  const homeOf = (baseId: string): { title: string; lat: number | null; lng: number | null; type: string; start: string; end: string } | null => {
-    for (const d of days) {
-      if (d.baseId !== baseId) continue;
-      const t = d.items.find((x) => x.type === "transfer" && x.lat != null && x.lng != null);
-      if (t) return { title: t.title.replace(/^Transfer to /, ""), lat: t.lat, lng: t.lng, type: "stay", start: t.start, end: t.end };
-    }
-    return null;
-  };
+  const homeOf = (baseId: string): Spot | null => homes.get(baseId) ?? null;
   const mealSlots = days.flatMap((d) => d.items.filter((i) => i.type === "meal").map((i) => {
     const meal = /dinner/i.test(i.title) ? "dinner" as const : /breakfast/i.test(i.title) ? "breakfast" as const : "lunch" as const;
     const stops = d.items.filter((x) => x.lat != null && x.lng != null && x.type !== "meal" && x.type !== "transfer");
@@ -74,9 +138,16 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
     const sincePrev = prev ? toMin(i.start) - toMin(prev.end) : null;
     const home = homeOf(d.baseId);
     const at = prev && sincePrev !== null && sincePrev <= 30 ? prev : next && next.type !== "departure" ? next : (sincePrev !== null && sincePrev > 120 && home) ? home : prev ?? home ?? stops[0] ?? null;
+    // How far the table may be: the minutes the plan leaves on each side, at city speed (30 km/h), less a little slack.
+    const reach = (minutes: number): number => Math.max(1.2, ((minutes - 6) / 60) * 30);
+    const limits = [
+      prev && prev.lat != null && prev.lng != null && sincePrev !== null && sincePrev <= 60 ? { from: prev.title, lat: prev.lat, lng: prev.lng, km: reach(sincePrev) } : null,
+      next && next.lat != null && next.lng != null && next.type !== "departure" ? { from: next.title, lat: next.lat, lng: next.lng, km: reach(toMin(next.start) - toMin(i.end)) } : null,
+    ].filter((x): x is { from: string; lat: number; lng: number; km: number } => x !== null);
     return {
       dayIndex: d.index, date: d.date, meal, start: i.start, end: i.end, near: at ? { name: at.title, lat: at.lat, lng: at.lng } : null,
       comingFrom: prev ? prev.title : null, goingTo: next ? next.title : null, minutesBeforeNextStop: next ? toMin(next.start) - toMin(i.end) : null,
+      withinKmOf: limits.map((l) => ({ place: l.from, km: Math.round(l.km * 10) / 10 })), limits,
     };
   }));
   const scheduledNames = new Set(days.flatMap((d) => d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => slug(i.title))));
@@ -91,7 +162,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
     try {
       const list = await places.searchText({ query: `best ${diet ? `${diet} ` : ""}local restaurants in ${base.name}${country ? `, ${country}` : ""}`, near: { lat: base.lat, lng: base.lng }, radiusM: 6_000, includedType: "restaurant", minRating: 4.2, maxResults: 20 }, { signal: ctx.signal });
       registry.add(list);
-      return [base.id, list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY").slice(0, 15).map(placeForFood)];
+      return [base.id, mine(list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY")).slice(0, 15).map(placeForFood)];
     } catch {
       return [base.id, []];
     }
@@ -111,7 +182,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
     try {
       const list = await places.searchText({ query: `${diet ? `${diet} ` : ""}restaurants near ${p.name}`, near: { lat: p.lat, lng: p.lng }, radiusM: 1_200, includedType: "restaurant", minRating: 4.2, maxResults: 12 }, { signal: ctx.signal });
       registry.add(list);
-      return { near: p.name, for: p.slots, restaurants: list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY").slice(0, 10).map(placeForFood) };
+      return { near: p.name, for: p.slots, restaurants: mine(list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY")).slice(0, 10).map(placeForFood) };
     } catch {
       return { near: p.name, for: p.slots, restaurants: [] };
     }
@@ -128,7 +199,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
         index: d.index, date: d.date, baseId: d.baseId, base: baseOf(d.baseId).name, title: d.title,
         items: d.items.map((i) => ({ type: i.type, title: i.title, start: i.start, end: i.end, lat: i.lat, lng: i.lng })),
       })),
-      mealSlots, aroundMeals, nearbyRestaurants,
+      mealSlots: mealSlots.map(({ limits: _limits, ...slot }) => slot), aroundMeals, nearbyRestaurants,
     }),
     toOutput: (w) => {
       const picks: DiningPick[] = [];
@@ -148,6 +219,11 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx): Promise<Age
         // Google's hours decide whether it is open for that meal on that weekday.
         if (slot && isIsoDate(slot.date) && isOpenAt(place, weekday(slot.date), toMin(slot.start), Math.min(toMin(slot.start) + 60, 24 * 60 - 1)) === false) {
           problems.push(`${place.name} is closed for ${p.meal} on day ${dayIndex + 1} (${slot.date}, ${slot.start}); pick a place that is open then`);
+          continue;
+        }
+        const tooFar = !coverageAsked && slot ? slot.limits.find((l) => kmBetween(place, l) > l.km) : undefined;
+        if (tooFar) {
+          problems.push(`${place.name} is ${kmBetween(place, tooFar).toFixed(1)} km from ${tooFar.from}, too far for the time the plan leaves around the day ${dayIndex + 1} ${p.meal} (within ${tooFar.km.toFixed(1)} km); pick a table nearer, searching around that stop if you need to`);
           continue;
         }
         const maps: Source[] = place.googleMapsUri ? [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }] : [];

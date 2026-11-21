@@ -192,8 +192,10 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
   const dayStart = Math.max(hm(7), Math.min(hm(11), args.dayStartMin ?? SOLVER.earliestStart));
   const dinnerStart = Math.max(hm(17, 30), Math.min(hm(21), args.dinnerStartMin ?? hm(18, 30)));
   const lunchStart = Math.max(hm(11, 30), Math.min(hm(14), args.lunchStartMin ?? hm(12)));
-  const dayEnd = Math.max(SOLVER.dayEnd, dinnerStart + 90);
-  const mealSpecs: MealSpec[] = MEALS.map((m) => (m.key === "lunch" ? { ...m, windowStart: lunchStart, windowEnd: lunchStart + 150 } : { ...m, windowStart: dinnerStart, windowEnd: Math.min(dinnerStart + 150, dayEnd + 30) }));
+  // Where dinner is late the evening is long: a sunset at 20:00 and a table at 21:30 is an ordinary night in Lisbon.
+  const lateTable = dinnerStart >= hm(19);
+  const dayEnd = Math.max(SOLVER.dayEnd, dinnerStart + (lateTable ? 180 : 150));
+  const mealSpecs: MealSpec[] = MEALS.map((m) => (m.key === "lunch" ? { ...m, windowStart: lunchStart, windowEnd: lunchStart + 150 } : { ...m, windowStart: dinnerStart, windowEnd: Math.min(dinnerStart + (lateTable ? 180 : 150), dayEnd + (lateTable ? 0 : 30)) }));
 
   for (let i = 0; i < count; i++) {
     const base = baseByDay[i] ?? lastBase;
@@ -202,7 +204,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     const home = homeOf(base, args.stays);
     const before: DayItem[] = [];
     const after: DayItem[] = [];
-    let leave: number = Math.max(SOLVER.earliestLeave, dayStart - 60);
+    let leave: number = Math.max(SOLVER.earliestLeave, dayStart - (dayStart >= hm(10) ? 30 : 60));
     let flexibleMorning = true;
     let end: number = dayEnd;
     if (i === 1 && lateArrival) {
@@ -283,9 +285,12 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     }
 
     // Landing around midday still deserves a lunch once the bags are down.
-    const specs = i === 0 && before.length > 0 ? mealSpecs.map((m) => (m.key === "lunch" ? { ...m, windowEnd: Math.max(m.windowEnd, ARRIVAL_LUNCH_END) } : m)) : mealSpecs;
+    let specs = i === 0 && before.length > 0 ? mealSpecs.map((m) => (m.key === "lunch" ? { ...m, windowEnd: Math.max(m.windowEnd, ARRIVAL_LUNCH_END) } : m)) : mealSpecs;
+    // An evening flight home: dinner moves earlier so it is eaten before leaving for the airport, not skipped.
+    if (last && end >= hm(17) && end < dinnerStart + 60) specs = specs.map((m) => (m.key === "dinner" ? { ...m, windowStart: Math.max(hm(16, 30), end - 75) } : m));
+    const settle = before.length > 0 ? MEAL_BUFFER_MIN : 0; // bags down after a transfer, exactly as the sequencer allows for
     const meals = specs.filter((m) => {
-      const start = ceilTo(Math.max(leave, m.windowStart), SOLVER.stepMin);
+      const start = ceilTo(Math.max(leave + settle, m.windowStart), SOLVER.stepMin);
       return start + m.durationMin <= Math.min(m.windowEnd, end);
     });
 
@@ -304,7 +309,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
 /* ------------------------------------------------------------------ */
 
 type SeqNode =
-  | { kind: "act"; id: string; act: Activity; relaxed: boolean }
+  | { kind: "act"; id: string; act: Activity; relaxed: boolean; late: boolean }
   | { kind: "meal"; id: string; meal: MealSpec };
 interface Placed { node: SeqNode; start: number; end: number; travel: number | null }
 interface SeqResult { placed: Placed[]; travel: number; finish: number }
@@ -329,7 +334,9 @@ export const EAT_NEARBY_WITHIN_MIN = 30;
 function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlaced: boolean, tm: TravelFn, gapBefore = 0, mealMin = 0, afterAct = false): { start: number; end: number; travel: number | null } | null {
   if (node.kind === "meal") {
     const m = node.meal;
-    const start = ceilTo(Math.max(t + (afterAct ? MEAL_BUFFER_MIN : 0), m.windowStart), SOLVER.stepMin);
+    // Straight after a stop the table is nearby; after a stop far out of town it is on the way back, so allow for the ride.
+    const buffer = afterAct ? Math.min(40, Math.max(MEAL_BUFFER_MIN, tm(loc, day.home) - 5)) : 0;
+    const start = ceilTo(Math.max(t + buffer, m.windowStart), SOLVER.stepMin);
     return start + m.durationMin <= Math.min(m.windowEnd, day.end) ? { start, end: start + m.durationMin, travel: null } : null;
   }
   const a = node.act;
@@ -342,8 +349,11 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
     const remaining = mealMin === 0 ? travel : gapBefore <= EAT_NEARBY_WITHIN_MIN ? travel : Math.max(Math.min(travel, MEAL_BUFFER_MIN), travel - gapBefore);
     earliest = Math.max(t + remaining, day.earliestStart);
   }
-  let latest = day.end - a.durationMin;
   const hours = openWindow(a);
+  // A night market or a late show the traveler added by name is not cut off at the usual end of the day: it may run
+  // as late as it is open (never past 23:30). Everything the planner chose itself still ends by the day's end.
+  const lastEnd = node.late && !day.last && hours !== null ? Math.max(day.end, Math.min(hours.close, hm(23, 30))) : day.end;
+  let latest = lastEnd - a.durationMin;
   if (strictWindow && a.bestTime !== "any") {
     const [ws, we] = BEST_TIME_WINDOWS[a.bestTime];
     const windowLatest = we - Math.min(a.durationMin, we - ws) / 2;
@@ -364,8 +374,8 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
 }
 
 /** Best feasible order for one day (least travel, then earliest finish), or null when the set cannot fit. */
-function sequenceDay(day: DayCtx, acts: Activity[], relaxed: ReadonlySet<string>, tm: TravelFn): SeqResult | null {
-  const nodes: SeqNode[] = [...acts].sort((a, b) => cmp(a.id, b.id)).map((act) => ({ kind: "act", id: act.id, act, relaxed: relaxed.has(act.id) }));
+function sequenceDay(day: DayCtx, acts: Activity[], relaxed: ReadonlySet<string>, tm: TravelFn, late: ReadonlySet<string> = new Set()): SeqResult | null {
+  const nodes: SeqNode[] = [...acts].sort((a, b) => cmp(a.id, b.id)).map((act) => ({ kind: "act", id: act.id, act, relaxed: relaxed.has(act.id), late: late.has(act.id) }));
   for (const meal of day.meals) nodes.push({ kind: "meal", id: meal.key, meal });
   const n = nodes.length;
   const used: boolean[] = new Array<boolean>(n).fill(false);
@@ -461,7 +471,9 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
   const openOn = (a: Activity, d: DayCtx): boolean => (a.openDays === null || a.openDays.includes(d.weekday)) && !(a.bestTime === "sunrise" && (d.last || !d.flexibleMorning || d.earliestStart >= hm(9) || sunrises >= 1));
   // A stop far from the stay costs the day more than its own effort: the ride out and back is part of it. This keeps a
   // day trip from sharing its day with sights at the other end of town.
-  const load = (a: Activity, d: DayCtx): number => a.energy + Math.max(0, Math.min(0.4, (tm(d.home, a) - 45) / 150));
+  // (Two sights in the same far place share the ride: only the first of them carries it.)
+  const load = (a: Activity, d: DayCtx): number =>
+    a.energy + ((assigned[d.index] ?? []).some((x) => x.id !== a.id && tm(a, x) <= 20) ? 0 : Math.max(0, Math.min(0.4, (tm(d.home, a) - 45) / 150)));
   // An outing far from the stay owns its part of the map for the day: it is not paired with a sight a long ride away from it.
   const FAR_MIN = 45;
   const clashes = (a: Activity, d: DayCtx): boolean => (assigned[d.index] ?? []).some((x) => tm(a, x) >= FAR_MIN && (tm(d.home, a) >= FAR_MIN || tm(d.home, x) >= FAR_MIN));
@@ -472,6 +484,8 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
   for (const p of args.pin ?? []) if (byId.has(p.activityId) && !dropped.has(p.activityId) && validDay(p.dayIndex)) fixed.set(p.activityId, { dayIndex: p.dayIndex, type: "activity" });
   for (const p of args.anchors) if (byId.has(p.activityId) && !dropped.has(p.activityId) && validDay(p.dayIndex)) fixed.set(p.activityId, { dayIndex: p.dayIndex, type: "anchor" });
 
+  /** What the traveler asked for by name (accepted finds and pins): these may run late in the evening. */
+  const askedFor: ReadonlySet<string> = new Set(fixed.keys());
   const assigned: Activity[][] = days.map(() => []);
   const energy: number[] = days.map(() => 0);
   const placedIds = new Set<string>();
@@ -482,7 +496,13 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
     const key = `${d.index}|${ids.join("|")}`;
     const hit = seqCache.get(key);
     if (hit !== undefined) return hit;
-    const r = sequenceDay(d, acts, relaxed, tm);
+    let r = sequenceDay(d, acts, relaxed, tm, askedFor);
+    // A day with nothing on it that still cannot be sequenced has a meal that does not fit: the meal goes, not the day.
+    for (let drop = d.meals.length - 1; r === null && acts.length === 0 && drop >= 0; drop--) {
+      d.meals = d.meals.filter((_, i) => i !== drop);
+      seqCache.clear();
+      r = sequenceDay(d, acts, relaxed, tm, askedFor);
+    }
     seqCache.set(key, r);
     return r;
   };
@@ -620,7 +640,11 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
       const m = p.node.meal;
       return fed.some((f) => (f.end - f.start >= 90 || (f.node.kind === "act" && IS_A_MEAL.test(f.node.act.name))) && f.start < m.windowEnd + 30 && f.end > m.windowStart - 60);
     };
-    const flexible: DayItem[] = r.placed.filter((p) => !covered(p)).map((p) => {
+    // An early dinner before the flight home is only worth having when lunch was hours ago: where lunch is late,
+    // a second meal an hour after it is dropped.
+    const lunchEnd = r.placed.find((p) => p.node.kind === "meal" && p.node.meal.key === "lunch")?.end ?? null;
+    const tooSoon = (p: Placed): boolean => d.last && p.node.kind === "meal" && p.node.meal.key === "dinner" && p.start < hm(18) && lunchEnd !== null && p.start - lunchEnd < 150;
+    const flexible: DayItem[] = r.placed.filter((p) => !covered(p) && !tooSoon(p)).map((p) => {
       if (p.node.kind === "meal") return item({ id: `d${d.index}-${p.node.meal.key}`, type: "meal", title: p.node.meal.title, start: fmtMin(p.start), end: fmtMin(p.end) });
       const a = p.node.act;
       return item({

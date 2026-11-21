@@ -27,6 +27,12 @@ const ADVICE: Record<string, [string, string]> = {
   ie: ["https://www.ireland.ie/en/dfa/overseas-travel/advice/", "Ireland Department of Foreign Affairs travel advice"],
   nz: ["https://www.safetravel.govt.nz/destinations", "SafeTravel (New Zealand Government)"],
 };
+/** A checklist speaks about the trip, not about the research: sentences on what could not be opened or read are dropped. */
+export function plain(detail: string): string {
+  const kept = detail.trim().split(/(?<=[.!?])\s+/).filter((sentence) => !/\bI (could not|couldn't|was unable to|did not manage to) (open|read|load|fetch|access|reach)\b/i.test(sentence) && !/\bthe (page|text|site) I (could|fetched|read|opened)\b/i.test(sentence));
+  return (kept.join(" ") || detail.trim()).trim();
+}
+
 /**
  * The traveler's own government's page for this destination, where its address follows a fixed pattern (UK, US).
  * It states in one place whether a visa is needed, for how long one may stay and how long the passport must be valid.
@@ -113,13 +119,13 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
           sources = sources.filter((s) => isOfficialSource(s.url));
           if (sources.length === 0) continue;
           if (it.category === "entry") entryConfirmed = true;
-        } else if (sources.length === 0 && packSource) sources = [packSource];
+        } else if (sources.length === 0) sources = packSource ? [packSource] : ledger.consulted(1);
         if (sources.length === 0) continue;
         let id = slug(it.id) || slug(it.title);
         for (let n = 2; ids.has(id); n++) id = `${slug(it.id) || slug(it.title)}-${n}`;
         ids.add(id);
         items.push({
-          id, category: it.category, title: it.title.trim(), detail: it.detail.trim(), deadline: isIsoDate(it.deadline) && it.deadline.slice(0, 10) >= ctx.now.slice(0, 10) ? it.deadline.slice(0, 10) : null,
+          id, category: it.category, title: it.title.trim(), detail: plain(it.detail), deadline: isIsoDate(it.deadline) && it.deadline.slice(0, 10) >= ctx.now.slice(0, 10) ? it.deadline.slice(0, 10) : null,
           cost: it.costUsd >= 0 ? Math.round(it.costUsd * 100) / 100 : null, choices: [...new Set(it.choices)], choice: null, sources,
         });
       }

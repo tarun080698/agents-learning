@@ -1,4 +1,6 @@
-import { Dossier } from "@trip/protocol";
+import { DayPlan, Dossier } from "@trip/protocol";
+import { z } from "zod";
+import { buildIcs } from "./algos";
 import type { Db } from "./contracts";
 import { buildDossierFor } from "./lock";
 import { snapshot } from "./tick";
@@ -24,5 +26,10 @@ export async function getSharedDossier(db: Db, args: { shareToken: string }): Pr
     order by e.seq desc limit 1`;
   const payload = rows[0]?.payload as { dossier?: unknown } | undefined;
   const parsed = Dossier.safeParse(payload?.dossier);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  const d = parsed.data;
+  // Snapshots are stored without the calendar text; it is derived from the snapshot's own days.
+  if (d.ics) return d;
+  const days = z.array(DayPlan).safeParse(d.days);
+  return { ...d, ics: days.success ? buildIcs({ tripId: d.tripId, title: d.title, version: d.version, lockedAt: d.lockedAt, days: days.data }) : "" };
 }

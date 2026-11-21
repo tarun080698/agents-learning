@@ -68,6 +68,8 @@ export interface SlotMeta {
   label: string; constraints: string[]; prior: Prior | null;
   /** Reasons every candidate of the last research was thrown out by the sanity checks; sent back to the agent on the one automatic re-run. */
   guard?: string[];
+  /** A refine that compares ("closer", "cheaper"): the option it was said about, so the answer can be checked against it. */
+  compare?: { optionId: string; wants: "closer" | "cheaper" } | null;
   /** Changes the slot's inputs hash without changing its inputs: forces fresh research (retry after a failure, price re-check). */
   nonce?: string | null;
 }
@@ -99,6 +101,10 @@ export interface Meta {
   transfers: Record<string, number>;
   /** Whether this trip's research came from demo agents (set from the first finished task; a trip never mixes the two silently). */
   mock?: boolean | null;
+  /** Exchange rate for showing amounts in the traveler's home currency (looked up by the host, never inside a tick). */
+  fx?: { currency: string; rate: number; asOf: string } | null;
+  /** The first reply, when it was shown before the intake finished (it is not said twice). */
+  earlyAck?: string | null;
   /** Hash the final check was started for ahead of time (dining and checklist assumed accepted as offered). */
   reviewSpec?: string | null;
   /** A lock that is waiting for prices to be re-checked. `moved` lists slots whose price changed by more than the threshold. */

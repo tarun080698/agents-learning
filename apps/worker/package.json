@@ -12,11 +12,12 @@
     "journey": "tsx --env-file=../../.env.local scripts/journey.ts"
   },
   "dependencies": {
-    "postgres": "^3.4.5",
-    "@trip/protocol": "workspace:*",
-    "@trip/engine": "workspace:*",
     "@trip/agents": "workspace:*",
+    "@trip/engine": "workspace:*",
+    "@trip/knowledge": "workspace:*",
+    "@trip/protocol": "workspace:*",
     "@trip/tools": "workspace:*",
-    "@trip/knowledge": "workspace:*"
+    "postgres": "^3.4.5",
+    "undici": "^8.13.0"
   }
 }

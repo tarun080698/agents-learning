@@ -72,9 +72,11 @@ function preMessage(s: TripState, c: CardRec): string | null {
       return `Stays${base ? ` in ${base}` : ""} are ready; my pick is ${pick}. ${why}`.trim();
     }
     case "day_plan": {
-      const anchor = s.meta.discovery.accepted[0]?.title;
+      // "Built around X" only when X is really on the plan.
+      const anchored = p.days.some((d) => d.items.some((i) => i.type === "anchor"));
+      const anchor = anchored ? s.meta.discovery.accepted[0]?.title : undefined;
       const flagged = p.findings.filter((f) => f.severity !== "info").length;
-      const lead = `Your ${plural(p.days.length, "day")}${anchor ? `, built around ${lowerFirst(anchor)}` : ""}.`;
+      const lead = `Your ${plural(p.days.length, "day")}${anchor ? `, built around ${/^[A-Z][\p{L}'-]* [A-Z]/u.test(anchor) ? anchor : lowerFirst(anchor)}` : ""}.`; // a name ("Chicago River ...") keeps its capital
       return flagged > 0 ? `${lead} The Critic flagged ${plural(flagged, "thing")} worth a look.` : lead;
     }
     case "dining":

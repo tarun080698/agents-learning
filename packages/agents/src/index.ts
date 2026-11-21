@@ -4,6 +4,13 @@ import { AGENT_META } from "./meta";
 import { runMock } from "./mocks";
 
 export { AGENT_META, type AgentMeta } from "./meta";
+/** The marker on a progress note that carries the first reply (see `enableEarlyReply`). Kept in step with claude.ts. */
+export const EARLY_PREFIX = "\u0001reply:";
+/** Lets the intake show its first sentence while the rest of the brief is still being written. */
+export async function enableEarlyReply(on = true): Promise<void> {
+  const { setEarlyReply } = await import("./claude");
+  setEarlyReply(on);
+}
 export * from "./errors";
 export { MOCKS } from "./mocks";
 
@@ -13,6 +20,34 @@ export function isMock(env: Record<string, string | undefined> = process.env): b
   if (mode === "true" || mode === "1" || mode === "yes") return true;
   if (mode === "false" || mode === "0" || mode === "no") return false;
   return !(env.ANTHROPIC_API_KEY ?? "").trim();
+}
+
+/**
+ * Loads the real-agent code and opens the connection to the API before the first task arrives, so the first trip
+ * after a start does not pay for it (imports and a TLS handshake are most of a second on a two-second budget).
+ * Costs nothing: no model is called. Safe to call in mock mode (it does nothing then).
+ */
+export async function prewarm(env: Record<string, string | undefined> = process.env): Promise<boolean> {
+  if (isMock(env)) return false;
+  await import("./real");
+  await keepAlive();
+  // One real intake on a canned message (a fraction of a cent): the API compiles a structured-output schema the first
+  // time it sees it, which made the first trip after every start or schema change wait four seconds instead of two.
+  try {
+    await runAgent("intake", { prompt: "A weekend in Lisbon from Boston in May", today: new Date().toISOString().slice(0, 10), memories: [] }, { mock: false, signal: AbortSignal.timeout(12_000) });
+  } catch {
+    // only a warm-up
+  }
+  return true;
+}
+
+/** One free request to the API host: opens (or keeps open) the connection the agents use. */
+export async function keepAlive(): Promise<void> {
+  try {
+    await fetch("https://api.anthropic.com/", { method: "HEAD", signal: AbortSignal.timeout(5_000) });
+  } catch {
+    // only a warm-up
+  }
 }
 
 /** True when re-running the task could succeed (timeouts, rate limits, transient failures). */

@@ -140,8 +140,9 @@ async function trial(db: Db, persona: Persona, ownerId: string, o: { think: numb
     byAgent[agent] = row;
   }
   const hard = failures(checks);
-  const judgeHard = (verdict?.defects ?? []).filter((d) => d.severity !== "minor");
-  const status = journey.locked && hard.length === 0 && judgeHard.length === 0 && (verdict != null || !o.judge) ? "pass" : "fail";
+  // The bar: nothing wrong in code, the judge would book it (4 or 5), no blocker, and no major that is an error of fact or logic.
+  const judgeHard = (verdict?.defects ?? []).filter((d) => d.severity === "blocker" || (d.severity === "major" && d.kind === "error"));
+  const status = journey.locked && hard.length === 0 && judgeHard.length === 0 && (verdict != null ? verdict.scores.wouldBook >= 4 : !o.judge) ? "pass" : "fail";
   return { persona: persona.id, label: persona.label, journey, checks, verdict, judgeError, tasks: facts.tasks, cost: { tripUsd: facts.tripUsd, judgeUsd, byAgent }, shareUrl, status };
 }
 
@@ -172,12 +173,12 @@ function summaryMd(reports: TrialReport[], startedAt: string): string {
   const out: string[] = [];
   const total = reports.reduce((s, r) => s + r.cost.tripUsd + r.cost.judgeUsd, 0);
   out.push(`# Trial runs ${startedAt}`, "", `Spend: ${usd(total)} (trips ${usd(reports.reduce((s, r) => s + r.cost.tripUsd, 0))}, judge ${usd(reports.reduce((s, r) => s + r.cost.judgeUsd, 0))})`, "");
-  out.push("| Persona | Status | Prompt to lock | Engine wait | Checks failed (blocker/major/minor) | Judge (book/route/flight/stay/days/food/logistics/value) | Judge defects (b/M/m) | Cost | Trip |", "|---|---|---|---|---|---|---|---|---|");
+  out.push("| Persona | Status | Prompt to lock | Engine wait | Checks failed (blocker/major/minor) | Judge (book/route/flight/stay/days/food/logistics/value) | Judge defects: blocker / major error / major quality / minor | Cost | Trip |", "|---|---|---|---|---|---|---|---|---|");
   for (const r of reports) {
     const f = (sev: string): number => r.checks.filter((c) => !c.pass && c.severity === sev).length;
     const s = r.verdict?.scores;
-    const dd = (sev: string): number => (r.verdict?.defects ?? []).filter((d) => d.severity === sev).length;
-    out.push(`| ${r.persona} | ${r.status.toUpperCase()}${r.journey.locked ? "" : " (not locked)"} | ${sec(r.journey.timeline.lockMs)} | ${sec(r.journey.timeline.waitMs)} | ${f("blocker")}/${f("major")}/${f("minor")} | ${s ? [s.wouldBook, s.routeLogic, s.flightSanity, s.stayQuality, s.dayPlan, s.food, s.logistics, s.value].join("/") : r.judgeError ? "judge failed" : "-"} | ${dd("blocker")}/${dd("major")}/${dd("minor")} | ${usd(r.cost.tripUsd)} | ${r.shareUrl ?? r.journey.tripId} |`);
+    const dd = (sev: string, kind?: string): number => (r.verdict?.defects ?? []).filter((d) => d.severity === sev && (!kind || d.kind === kind)).length;
+    out.push(`| ${r.persona} | ${r.status.toUpperCase()}${r.journey.locked ? "" : " (not locked)"} | ${sec(r.journey.timeline.lockMs)} | ${sec(r.journey.timeline.waitMs)} | ${f("blocker")}/${f("major")}/${f("minor")} | ${s ? [s.wouldBook, s.routeLogic, s.flightSanity, s.stayQuality, s.dayPlan, s.food, s.logistics, s.value].join("/") : r.judgeError ? "judge failed" : "-"} | ${dd("blocker")}/${dd("major", "error")}/${dd("major", "quality")}/${dd("minor")} | ${usd(r.cost.tripUsd)} | ${r.shareUrl ?? r.journey.tripId} |`);
   }
   for (const r of reports) {
     const t = r.journey.timeline;
@@ -191,7 +192,7 @@ function summaryMd(reports: TrialReport[], startedAt: string): string {
     if (r.verdict) {
       const s = r.verdict.scores;
       out.push(`**Judge** would book ${s.wouldBook} · route ${s.routeLogic} · flights ${s.flightSanity} · stay ${s.stayQuality} · days ${s.dayPlan} · food ${s.food} · logistics ${s.logistics} · value ${s.value}`, "", r.verdict.summary, "");
-      for (const d of r.verdict.defects) out.push(`- [${d.severity}] (${d.area}) ${d.title}: ${d.evidence} -> ${d.fix}`);
+      for (const d of r.verdict.defects) out.push(`- [${d.severity}/${d.kind}] (${d.area}) ${d.title}: ${d.evidence} -> ${d.fix}`);
     } else if (r.judgeError) out.push(`**Judge failed:** ${r.judgeError}`);
     out.push("", "**Agents** (runs, average and slowest run, cost)");
     for (const [agent, c] of Object.entries(r.cost.byAgent).sort((a, b) => (b[1].maxMs ?? 0) - (a[1].maxMs ?? 0))) out.push(`- ${agent}: ${c.runs} runs, avg ${sec(c.avgMs)}, max ${sec(c.maxMs)}, ${usd(c.usd)}`);
@@ -239,7 +240,7 @@ async function main(): Promise<void> {
         const hard = failures(report.checks);
         console.log(`=== ${persona.id}: ${report.status.toUpperCase()} · lock ${sec(report.journey.timeline.lockMs)} · ${hard.length} blocker/major check failures · judge ${report.verdict ? Object.values(report.verdict.scores).join("/") : "-"} · ${usd(report.cost.tripUsd)}`);
         for (const c of hard) console.log(`    [${c.severity}] ${c.id}: ${c.evidence}`.slice(0, 600));
-        for (const d of report.verdict?.defects ?? []) console.log(`    judge [${d.severity}] (${d.area}) ${d.title}: ${d.evidence}`.slice(0, 600));
+        for (const d of report.verdict?.defects ?? []) console.log(`    judge [${d.severity}/${d.kind}] (${d.area}) ${d.title}: ${d.evidence}`.slice(0, 600));
         reports.sort((a, b) => personas.findIndex((x) => x.id === a.persona) - personas.findIndex((x) => x.id === b.persona));
         writeFileSync(join(dir, "summary.md"), summaryMd(reports, startedAt));
       }

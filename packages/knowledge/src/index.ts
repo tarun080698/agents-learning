@@ -64,4 +64,4 @@ export {
   maxStopsFor, metroAirports, nearestAirport, nonstopHours, sameMetro, type Airport, type Point,
 } from "./airports";
 export { cleanPlaceName, findPlaceMentions, locatePlace, normalizePlace, reconcileOrigin, resolveOrigin, type LocatedPlace, type OriginRef, type PlaceMention } from "./places";
-export { costTier, nightlyBand, type CostTier } from "./costs";
+export { costTier, currencyOf, nightlyBand, type CostTier } from "./costs";

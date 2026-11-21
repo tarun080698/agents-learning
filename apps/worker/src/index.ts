@@ -1,7 +1,8 @@
-import { AGENT_META, isMock, isRetryable, runAgent, usageOfError } from "@trip/agents";
-import { configureEngine, createDb, heartbeatTask, recoverOrphanedTasks, releaseTask, workerApi } from "@trip/engine";
-import { closeToolCache, routes } from "@trip/tools";
+import { AGENT_META, EARLY_PREFIX, enableEarlyReply, isMock, isRetryable, keepAlive, prewarm, runAgent, usageOfError } from "@trip/agents";
+import { configureEngine, createDb, earlyReply, heartbeatTask, recoverOrphanedTasks, releaseTask, workerApi } from "@trip/engine";
+import { closeToolCache, fx, routes } from "@trip/tools";
 import type postgres from "postgres";
+import { Agent, setGlobalDispatcher } from "undici";
 import { jsonLog, redact, runWorker, type CostRow } from "./loop";
 
 type Db = postgres.Sql;
@@ -33,6 +34,9 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
 
+  // Exchange rates for showing a trip in the traveler's home currency (keyless public rates, cached for hours).
+  configureEngine({ fxRate: async (from, to) => (await fx.rate(from, to)).rate });
+
   // Real mode with a Google key: airport transfers use measured driving times instead of a distance estimate.
   if (!isMock() && process.env.GOOGLE_MAPS_API_KEY) {
     configureEngine({
@@ -43,6 +47,17 @@ async function main(): Promise<void> {
       },
     });
   }
+
+  // The first reply has two seconds. Idle connections are kept for a minute instead of four seconds, the agent code
+  // and the connection are warmed before the first task, and a free request every 45 s keeps one connection open.
+  setGlobalDispatcher(new Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000 }));
+  // The first sentence of the reply is shown as soon as it is written, about a second in.
+  if (!isMock()) await enableEarlyReply();
+  const warmed = Date.now();
+  if (await prewarm().catch(() => false)) jsonLog("worker.warm", { ms: Date.now() - warmed });
+  const warmer = setInterval(() => { if (!isMock()) void keepAlive(); }, 45_000);
+  warmer.unref();
+  controller.signal.addEventListener("abort", () => clearInterval(warmer), { once: true });
 
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
   // Short visibility timeout, kept alive by the heartbeat: a task whose worker dies is back in the queue within seconds.
@@ -69,9 +84,11 @@ async function main(): Promise<void> {
       },
       heartbeatMs: 5_000,
       release: releaseTask,
+      earlyReply,
+      earlyPrefix: EARLY_PREFIX,
       signal: controller.signal,
       concurrency: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 8,
-      pollMs: 250,
+      pollMs: 100,
       vtSeconds,
       // A restart (tsx watch, a deploy) is not worth waiting on a 30-second model call: release and move on.
       shutdownGraceMs: Number(process.env.WORKER_SHUTDOWN_GRACE_MS ?? 1_000),

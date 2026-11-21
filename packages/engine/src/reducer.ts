@@ -358,6 +358,8 @@ function onRefine(s: TripState, a: Of<"refine">): void {
   if (pick?.data.kind === "stay") versus = ` (compared with ${pick.data.name}: ${money(pick.data.price.amount)} a night${pick.data.walkMinToCenter != null ? `, a ${Math.round(pick.data.walkMinToCenter)}-minute walk from the centre` : ""}; offer places that beat it on this)`;
   else if (pick?.data.kind === "flights") versus = ` (compared with ${pick.title}: leaves ${pick.data.outbound.departLocal?.slice(11, 16) ?? "?"}, returns ${pick.data.inbound.departLocal?.slice(11, 16) ?? "?"}, ${money(pick.data.price.amount)})`;
   s.slotMeta(slot.slotId).constraints.push(`${text}${versus}`);
+  const wants = /\b(closer|nearer|more central|walkable)\b/i.test(text) ? "closer" : /\b(cheaper|less expensive|lower price)\b/i.test(text) ? "cheaper" : null;
+  s.slotMeta(slot.slotId).compare = pick && pick.data.kind === "stay" && wants ? { optionId: pick.id, wants } : null;
   resetSlot(s, slot, { remove: false });
   s.event("slot.refined", { slotId: slot.slotId, text });
 }

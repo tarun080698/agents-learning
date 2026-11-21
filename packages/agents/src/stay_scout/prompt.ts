@@ -14,9 +14,12 @@ Work in this order:
 What makes a good shortlist:
 - Mostly in the chosen neighbourhood, plus one or two deliberate contrasts (cheaper, or a different setting) so the traveler has a real choice.
 - Inside the budget band per night (it is set for this destination and party), or just outside it with a reason. Rating 4.0 or better with a meaningful number of reviews. Operational.
+- A party with children or more than two adults: one of the facts must say how they sleep there ("family room for four", "two connecting rooms", "two-bedroom villa") and pricePerNightUsd is for that, not for a double. A pick without such a fact is priced in code as two rooms.
 - Suits the party: with children, a pool or family rooms and no adults-only or party places; for a couple, not a dorm; hostels only for low budgets. Real lodging only: no serviced offices, timeshare sales desks or long-stay corporate apartments.
 - What the traveler asked for in "request" (a quiet street, near the beach, an onsen, walkable) decides the area.
 - A constraint that compares names what it is compared with ("closer to the centre (compared with X: $45 a night, a 6-minute walk from the centre...)"): every candidate must beat X on that point, and X itself is not offered again. Search nearer the centre, or lower down the price range, to find them.
+- nearbyStays entries that carry walkMinFromCentre were looked up right at the centre because the traveler asked for somewhere closer: choose from those.
+- A constraint about arriving late (after-midnight check-in, 24-hour reception) means hotels with a staffed front desk, not homestays, guesthouses or self-check-in apartments; say in the facts that it is a hotel with a front desk and that late arrival should be noted on the booking.
 - Constraints in the input are hard filters ("<= 10 min walk to Old Town", "cheaper"). Never return a property named in excludeNames.
 - Different kinds of place, not five near-identical hotels.
 

@@ -136,7 +136,8 @@ export function lockTrip(s: TripState): void {
   const range = b.dates.start ? fmtRange(b.dates.start, b.dates.end) : null;
   const parts = [range && !s.trip.title.includes(range) ? range : null, R ? plural(R.data.bases.length, "base") : null, nDays > 0 ? plural(nDays, "day") : null].filter((x): x is string => !!x);
   const dossier = buildDossierFor(s, now);
-  s.event("trip.locked", { version: s.trip.version, lockedAt: now, total: budget.total, currency: budget.currency, dossier });
+  // The calendar file is rebuilt from the days when the snapshot is read: it is large and adds nothing to the ledger.
+  s.event("trip.locked", { version: s.trip.version, lockedAt: now, total: budget.total, currency: budget.currency, dossier: { ...dossier, ics: "" } });
   emitCard(s, { type: "reveal", title: s.trip.title, subtitle: parts.join(" · "), version: s.trip.version, total: budget.total, currency: budget.currency, shareToken: s.trip.shareToken }, { state: "shown" });
   say(s, `Locked as v${s.trip.version}: ${money(budget.total, budget.currency)} all in. Your itinerary, checklist and share link are ready.`);
 }

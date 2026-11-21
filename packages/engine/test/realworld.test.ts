@@ -262,6 +262,22 @@ describe("the rhythm of the day and the map", () => {
     }
   });
 
+  it("keeps a sunset the traveler added, at its real hour, with dinner after it where people dine late", () => {
+    const sunset = sight("senhora-do-monte", 38.7192, -9.1328, { name: "Sunset at Senhora do Monte", bestTime: "sunset", durationMin: 90, openHours: { open: "19:45", close: "21:30" }, priority: 1 });
+    const r = solve({ activities: [...pool, sunset], anchors: [{ activityId: "senhora-do-monte", dayIndex: 1 }], dayStartMin: 10 * 60, lunchStartMin: 13 * 60, dinnerStartMin: 19 * 60 + 30 });
+    const day = r.days[1]!;
+    const stop = day.items.find((i) => i.activityId === "senhora-do-monte");
+    expect(stop?.type).toBe("anchor");
+    expect(min(stop!.start)).toBeGreaterThanOrEqual(19 * 60 + 45);
+    expect(min(stop!.end)).toBeLessThanOrEqual(21 * 60 + 30);
+    const dinner = day.items.find((i) => i.title === "Dinner")!;
+    expect(min(dinner.start)).toBeGreaterThanOrEqual(min(stop!.end));
+    expect(min(dinner.end)).toBeLessThanOrEqual(22 * 60 + 30);
+    // And a slow morning means the door, not just the first sight: nobody leaves before 09:30 for the day trip.
+    const trip = r.days.flatMap((d) => d.items).find((i) => i.activityId === "pena");
+    if (trip) expect(min(trip.start) - (trip.travelMinFromPrev ?? 0)).toBeGreaterThanOrEqual(9 * 60 + 30);
+  });
+
   it("a dawn landing off an overnight flight is a gentle day, and a morning flight home leaves no sightseeing", () => {
     const r = solve();
     const first = r.days[0]!;
@@ -276,6 +292,17 @@ describe("the rhythm of the day and the map", () => {
     const day = r.days.find((d) => d.items.some((i) => i.activityId === "pena"));
     expect(day).toBeDefined();
     expect(day!.items.some((i) => i.activityId === "oceanario")).toBe(false);
+  });
+
+  it("two sights in the same far town share the ride, so a relaxed day trip can hold both", () => {
+    const sintra = sight("sintra-palace", 38.7976, -9.3906, { durationMin: 90, priority: 0.85, energy: 0.4 });
+    const r = solve({ activities: [...pool, sintra], pin: [{ activityId: "sintra-palace", dayIndex: 2 }, { activityId: "pena", dayIndex: 2 }] });
+    const day = r.days[2]!;
+    expect(day.items.filter((i) => i.activityId === "pena" || i.activityId === "sintra-palace")).toHaveLength(2);
+    // Left to itself the solver pairs them too, rather than making the trip out twice.
+    const free = solve({ activities: [...pool, sintra], pace: "moderate" });
+    const penaDay = free.days.find((d) => d.items.some((i) => i.activityId === "pena"));
+    expect(penaDay?.items.some((i) => i.activityId === "sintra-palace")).toBe(true);
   });
 
   it("a full day with nothing fixed reads as a day off", () => {
@@ -294,5 +321,80 @@ describe("the rhythm of the day and the map", () => {
     expect(hop.note).toContain("This is a flight (book it separately)");
     expect(min(hop.end)).toBeLessThanOrEqual(15 * 60); // in Barcelona by mid-afternoon, with an evening left
     expect(hop.cost).toBeGreaterThan(0);
+  });
+});
+
+describe("round two: an evening flight home, and money in the traveler's own currency", () => {
+  const min = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+  it("eats dinner before leaving for a late flight instead of skipping it", () => {
+    const late = flight(leg({ from: "JFK", to: "DAD", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-21T00:50", arriveLocal: "2027-02-22T10:40", durationHours: 21.8 }), leg({ from: "DAD", to: "JFK", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-26T22:30", arriveLocal: "2027-02-27T11:30", durationHours: 25 }), 1250, "1 stop via ICN · Korean Air");
+    const r = solveDays({ ...solveArgs(), flights: late });
+    const last = r.days[r.days.length - 1]!;
+    const dinner = last.items.find((i) => i.title === "Dinner");
+    const depart = last.items.find((i) => i.type === "departure")!;
+    expect(dinner).toBeDefined();
+    expect(min(dinner!.end)).toBeLessThanOrEqual(min(depart.start));
+    expect(min(dinner!.start)).toBeGreaterThanOrEqual(17 * 60);
+  });
+
+  it("a night market the traveler added runs after dinner, later than the planner's own evenings, and a mid-evening flight still gets an early dinner", () => {
+    const goa = RouteData.parse({ kind: "route", name: "North", bases: [{ id: "vagator", name: "Vagator", nights: 3, lat: 15.6, lng: 73.74, why: "" }], entryAirport: "GOX", exitAirport: "GOX", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const hop = flight(leg({ from: "BOM", to: "GOX", airline: "IndiGo", departLocal: "2026-12-18T05:35", arriveLocal: "2026-12-18T06:50", durationHours: 1.3 }), leg({ from: "GOX", to: "BOM", airline: "IndiGo", departLocal: "2026-12-21T21:40", arriveLocal: "2026-12-21T23:00", durationHours: 1.3 }), 190, "Nonstop · IndiGo");
+    const market = Activity.parse({ id: "night-market", baseId: "vagator", name: "Arpora Saturday Night Market", blurb: "", lat: 15.565, lng: 73.765, durationMin: 150, bestTime: "evening", openDays: [6], openHours: { open: "18:00", close: "23:59" }, priority: 1, energy: 0.3, sources: [] });
+    const beach = Activity.parse({ id: "beach", baseId: "vagator", name: "Vagator Beach", blurb: "", lat: 15.6, lng: 73.735, durationMin: 120, bestTime: "any", priority: 0.7, energy: 0.2, sources: [] });
+    const r = solveDays({ startDate: "2026-12-18", route: goa, flights: hop, stays: [], activities: [market, beach], anchors: [{ activityId: "night-market", dayIndex: 1 }], pace: "moderate" as const });
+    const saturday = r.days[1]!;
+    const stop = saturday.items.find((i) => i.activityId === "night-market");
+    expect(stop?.type).toBe("anchor");
+    expect(saturday.items.some((i) => i.title === "Dinner")).toBe(true);
+    expect(min(stop!.end)).toBeLessThanOrEqual(23 * 60 + 30);
+    const last = r.days[3]!;
+    const dinner = last.items.find((i) => i.title === "Dinner");
+    expect(dinner).toBeDefined();
+    expect(min(dinner!.end)).toBeLessThanOrEqual(min(last.items.find((i) => i.type === "departure")!.start));
+  });
+
+  it("derives the display currency from where the traveler flies from, and leaves it out for dollar travelers", () => {
+    expect(normalizeBrief(Brief.parse({ origin: { city: "Mumbai", airport: "BOM" } })).budget.displayCurrency).toBe("INR");
+    expect(normalizeBrief(Brief.parse({ origin: { city: "Sydney", airport: "SYD" } })).budget.displayCurrency).toBe("AUD");
+    expect(normalizeBrief(Brief.parse({ origin: { city: "London", airport: "LHR" } })).budget.displayCurrency).toBe("GBP");
+    expect(normalizeBrief(Brief.parse({ origin: { city: "Lisbon", airport: "LIS" } })).budget.displayCurrency).toBe("EUR");
+    expect(normalizeBrief(Brief.parse({ origin: { city: "New York", airport: "JFK" } })).budget.displayCurrency ?? null).toBeNull();
+    expect(normalizeBrief(Brief.parse({})).budget.displayCurrency ?? null).toBeNull();
+  });
+});
+
+describe("round two: an afternoon landing, and words that name a place", () => {
+  const min = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+  it("an arrival too late for lunch still gets its dinner and its pinned sight (a meal that cannot be seated never empties the day)", () => {
+    const bcn = RouteData.parse({ kind: "route", name: "Barcelona", bases: [{ id: "barcelona", name: "Barcelona", nights: 2, lat: 41.3874, lng: 2.1686, why: "" }], entryAirport: "BCN", exitAirport: "BCN", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const hop = flight(leg({ from: "LHR", to: "BCN", airline: "Vueling", departLocal: "2026-12-11T10:00", arriveLocal: "2026-12-11T13:10", durationHours: 2.2 }), leg({ from: "BCN", to: "LHR", airline: "Vueling", departLocal: "2026-12-13T18:45", arriveLocal: "2026-12-13T20:10", durationHours: 2.4 }), 170, "Nonstop · Vueling");
+    const museum = Activity.parse({ id: "picasso", baseId: "barcelona", name: "Picasso Museum Barcelona", blurb: "", lat: 41.3852, lng: 2.1809, durationMin: 90, bestTime: "any", openHours: { open: "10:00", close: "19:00" }, priority: 0.9, energy: 0.3, sources: [] });
+    const r = solveDays({ startDate: "2026-12-11", route: bcn, flights: hop, stays: [], activities: [museum], anchors: [], pin: [{ activityId: "picasso", dayIndex: 0 }], pace: "moderate" as const, ...({ lunchStartMin: 13 * 60 + 30, dinnerStartMin: 20 * 60 + 30 } as object) });
+    const first = r.days[0]!;
+    expect(first.items.some((i) => i.activityId === "picasso")).toBe(true);
+    const dinner = first.items.find((i) => i.title === "Dinner");
+    expect(dinner).toBeDefined();
+    expect(min(dinner!.start)).toBeGreaterThanOrEqual(20 * 60 + 30);
+  });
+
+  it("does not serve an early dinner an hour after a late lunch on the day of the flight home", () => {
+    const bcn = RouteData.parse({ kind: "route", name: "Barcelona", bases: [{ id: "barcelona", name: "Barcelona", nights: 2, lat: 41.3874, lng: 2.1686, why: "" }], entryAirport: "BCN", exitAirport: "BCN", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const hop = flight(leg({ from: "LHR", to: "BCN", airline: "Vueling", departLocal: "2026-12-11T09:55", arriveLocal: "2026-12-11T13:10", durationHours: 2.3 }), leg({ from: "BCN", to: "LHR", airline: "Vueling", departLocal: "2026-12-13T20:50", arriveLocal: "2026-12-13T22:05", durationHours: 2.3 }), 130, "Nonstop · Vueling");
+    const sightAt = (id: string, lng: number): Activity => Activity.parse({ id, baseId: "barcelona", name: id, blurb: "", lat: 41.385, lng, durationMin: 90, bestTime: "any", priority: 0.8, energy: 0.3, sources: [] });
+    const r = solveDays({ startDate: "2026-12-11", route: bcn, flights: hop, stays: [], activities: [sightAt("palau", 2.174), sightAt("picasso", 2.181), sightAt("beach", 2.19)], anchors: [], pace: "packed" as const, ...({ lunchStartMin: 13 * 60 + 30, dinnerStartMin: 20 * 60 + 30 } as object) });
+    const last = r.days[2]!;
+    const lunch = last.items.find((i) => i.title === "Lunch");
+    const dinner = last.items.find((i) => i.title === "Dinner");
+    if (lunch && dinner) expect(min(dinner.start) - min(lunch.end)).toBeGreaterThanOrEqual(150);
+    expect(last.items.filter((i) => i.type === "meal").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("a summary that names a particular place the day does not have is caught even when one of its words is common", () => {
+    const day: DayPlan = { index: 0, date: "2026-12-11", baseId: "barcelona", title: "Arrival", summary: "", items: [{ id: "d0-arrival", type: "arrival", title: "Arrive at BCN", start: "13:10", end: "14:10", activityId: null, placeId: null, lat: null, lng: null, travelMinFromPrev: null, note: null, cost: null }] };
+    expect(summaryHolds("You land at 13:10, then walk over to Carrer Montcada for the Picasso Museum later in the afternoon.", day, ["Picasso Museum Barcelona", "Sagrada Familia"])).toBe(false);
+    expect(summaryHolds("You land at 13:10 and settle in; the old town is close if you want a stroll.", day, ["Picasso Museum Barcelona", "Gothic Quarter old town walk"])).toBe(true);
   });
 });

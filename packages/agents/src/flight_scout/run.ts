@@ -59,7 +59,7 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     if (!l.departLocal || !l.arriveLocal || tzA === null || tzB === null || !a || !b) return l;
     const elapsed = (ms(l.arriveLocal) - ms(l.departLocal)) / 3_600_000 - (tzB - tzA);
     const band = durationBand(distanceKm(a, b), l.stops);
-    if (elapsed >= band.min - 1 && elapsed <= band.max + 1 && (l.durationHours === null || Math.abs(elapsed - l.durationHours) > 0.75)) return { ...l, durationHours: Math.round(Math.min(band.max, Math.max(band.min, elapsed)) * 10) / 10 };
+    if (elapsed >= band.min - 1 && elapsed <= band.max + 1 && (l.durationHours === null || Math.abs(elapsed - l.durationHours) > 0.15)) return { ...l, durationHours: Math.round(Math.min(band.max, Math.max(band.min, elapsed)) * 10) / 10 };
     return l;
   };
   /** Same date rules as the engine: land on the first day, leave on the last, with times on both directions. */
@@ -73,6 +73,8 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     if (o.departLocal > o.arriveLocal && diffDays(o.departLocal.slice(0, 10), o.arriveLocal.slice(0, 10)) < 0) return "outbound arrives before it departs";
     return null;
   };
+  let varietyAsked = false;
+  const cabinOnly = /carry[- ]?on|cabin bag|hand (luggage|baggage)|no checked/i.test(`${brief.rawPrompt} ${brief.hard.mustDo.join(" ")} ${brief.hard.avoid.join(" ")} ${wishes.join(" ")}`);
   ctx.note(`searching ${origin || brief.origin?.city || "home"} to ${entry}${start ? ` around ${start}` : ""}`);
 
   const leg = (l: z.infer<typeof Leg>, from: string, to: string): FlightData["outbound"] => {
@@ -119,6 +121,11 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
           problems.push(`"${c.title.trim() || c.summary.trim()}" names no airline for one direction; give the carrier that flies it`);
           continue;
         }
+        // "Carry-on only" is a question about the fare: an itinerary that does not say what cabin bag it includes has not answered it.
+        if (cabinOnly && !c.baggageNote.trim()) {
+          problems.push(`"${c.title.trim() || c.summary.trim()}" has no baggageNote: the traveler flies carry-on only, so say what cabin bag this fare on this airline includes (size or weight) and what it costs if it is extra`);
+          continue;
+        }
         if (outbound.durationHours === null || inbound.durationHours === null) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" has no durationHours`);
           continue;
@@ -135,8 +142,19 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
         let id = `flight-${from}-${entry}-${slug([...outbound.via, outbound.airline ?? "direct"].join("-")) || "option"}`.toLowerCase();
         for (let n = 2; ids.has(id); n++) id = `${id.replace(/-\d+$/, "")}-${n}`;
         ids.add(id);
-        const title = c.title.trim();
-        candidates.push({ id, title: title && title.length <= 60 && !/^(cheapest|best|fastest)\b[^·]*$/i.test(title) ? title : data.summary, data, sources });
+        // The label says when it leaves each way, read off the times themselves so it can never contradict them.
+        const tod = (local: string | null): string => {
+          const h = local ? Number(local.slice(11, 13)) : Number.NaN;
+          return Number.isNaN(h) ? "" : h < 5 ? "overnight" : h < 12 ? "morning" : h < 17 ? "afternoon" : h < 21 ? "evening" : "late evening";
+        };
+        const when = outbound.departLocal && inbound.departLocal ? `, ${tod(outbound.departLocal)} out, ${tod(inbound.departLocal)} back` : "";
+        candidates.push({ id, title: `${data.summary}${when}`.slice(0, 90), data, sources });
+      }
+      const carriers = new Set(candidates.map((c) => `${c.data.outbound.airline}|${c.data.outbound.via.join(",")}`));
+      const allLate = candidates.length > 0 && candidates.every((c) => (c.data.outbound.arriveLocal ?? "").slice(11, 16) >= "20:00" || (c.data.outbound.arriveLocal ?? "").slice(11, 16) < "05:00");
+      if (!varietyAsked && candidates.length > 0 && (candidates.length < 3 || carriers.size < 2 || allLate) && wishes.length === 0) {
+        varietyAsked = true;
+        throw new Error(`${candidates.length} usable ${candidates.length === 1 ? "itinerary" : "itineraries"}${carriers.size < 2 ? ", all on one airline and routing" : ""}${allLate ? ", all landing late at night (the traveler loses the first evening and has to check in after dark)" : ""}. Return 3 to 5 that give a real choice: at least two different airlines or connection points${allLate ? ", and at least one that lands before 18:00 local time on the landing day if any airline flies it (leave home earlier if needed)" : ""}. Keep the good ones you already have. If no such alternative really exists on this route, return the same list again.`);
       }
       if (candidates.length === 0 && problems.length > 0) throw new Error(`Every candidate breaks the rules for this route:\n- ${problems.slice(0, 6).join("\n- ")}\nReturn itineraries a person would actually fly (see routeCheck in the input): the real nonstop or one-stop options with their true total duration, local departure and arrival times, landing on ${start ?? "the trip's first day"} and leaving on ${end ?? "its last day"}.`);
       if (candidates.length === 0) throw new Error("No usable candidates: each needs a positive priceTotalUsd and at least one source URL that web_search or web_fetch returned in this run.");

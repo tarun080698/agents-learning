@@ -1,4 +1,4 @@
-import { findPack } from "@trip/knowledge";
+import { currencyOf, findPack } from "@trip/knowledge";
 import { Brief } from "@trip/protocol";
 import type { Blocker } from "@trip/protocol";
 import { AIRPORTS, cleanPlaceName, reconcileOrigin } from "./airports";
@@ -56,6 +56,9 @@ export function normalizeBrief(brief: Brief, prefer: "dates" | "nights" = "dates
     b.passportCountry = name;
     b.assumptions = [...b.assumptions.filter((x) => x.field !== "passportCountry"), { field: "passportCountry", label: `${name} passport`, confidence: 0.6, source: "default" }];
   }
+  // Amounts are kept in one currency; the traveler's home currency (from where they fly) is only for showing them.
+  const homeCurrency = currencyOf(home);
+  b.budget.displayCurrency = homeCurrency && homeCurrency !== b.budget.currency ? homeCurrency : null;
   const d = b.dates;
   if (!d.start) d.end = null;
   else if (d.end && d.end > d.start && (prefer === "dates" || b.nights == null)) b.nights = diffDays(d.start, d.end);

@@ -30,3 +30,18 @@ export function nightlyBand(countryIso: string | null | undefined, level: Level,
   const big = party.children > 0 || party.adults > 2;
   return big ? { min: Math.round(band.min * 1.2), max: Math.round(band.max * 1.5) } : band;
 }
+
+const EURO = "AT BE HR CY EE FI FR DE GR IE IT LV LT LU MT NL PT SK SI ES MC SM VA AD ME XK".split(" ");
+const CURRENCY: Record<string, string> = {
+  US: "USD", CA: "CAD", MX: "MXN", BR: "BRL", AR: "ARS", CL: "CLP", CO: "COP", PE: "PEN",
+  GB: "GBP", CH: "CHF", SE: "SEK", NO: "NOK", DK: "DKK", IS: "ISK", PL: "PLN", CZ: "CZK", HU: "HUF", RO: "RON", BG: "BGN", TR: "TRY",
+  IN: "INR", PK: "PKR", BD: "BDT", LK: "LKR", NP: "NPR", CN: "CNY", HK: "HKD", TW: "TWD", JP: "JPY", KR: "KRW", SG: "SGD", MY: "MYR", TH: "THB", VN: "VND", ID: "IDR", PH: "PHP",
+  AU: "AUD", NZ: "NZD", AE: "AED", SA: "SAR", QA: "QAR", IL: "ILS", EG: "EGP", ZA: "ZAR", KE: "KES", NG: "NGN", MA: "MAD",
+};
+
+/** The currency people from a country think in (ISO 4217), or null when the table does not know it. */
+export function currencyOf(countryIso: string | null | undefined): string | null {
+  const c = (countryIso ?? "").toUpperCase();
+  if (EURO.includes(c)) return "EUR";
+  return CURRENCY[c] ?? null;
+}

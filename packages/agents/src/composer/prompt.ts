@@ -11,6 +11,7 @@ For every day in the schedule, in order:
 
 solverHints: leave every list empty unless there is a reason to change the schedule.
 - The solver can do three things only: drop an activity, pin an activity to a day, and make a day lighter or fuller. It cannot set clock times or change transfers, so do not promise that in your text.
+- When a request names several activities for one day ("move X to day 3 alongside Y", "do A and B together"), pin every one of them to that day, including the one that is already there: otherwise making room for one can push the other out.
 - With a refine request, translate the traveler's words into hints. "Slower" or "easier" for a day: energyBudgetByDay for that day around 0.3-0.4. "Pack more in": around 0.85-0.95. "Skip X": put that activity id in drop. "Do X on day N": pin it. A refine with a dayIndex applies to that day only; leave the other days' text exactly as their schedule reads.
 - Without a refine request, add hints only for a real problem: a heavy first day after a long-haul arrival (lower that day's budget) or a must-do left unscheduled (pin it).
 - When you return hints, the solver will re-pack and your titles and summaries are kept, so write the affected day's text for the day as it will be after the change (keep its highest-priority stop, speak of a long lunch or free time rather than naming stops that may be dropped).

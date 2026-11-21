@@ -16,7 +16,11 @@ const REFINE_CHIPS: Record<string, string[]> = {
 export const fallbackSource = (s: TripState, title = "Assembled by the trip engine from researched options"): Source => ({ url: "about:trip-engine", title, retrievedAt: s.clock() });
 
 export function currentBudget(s: TripState): ReturnType<typeof algos.computeBudget> {
-  return algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
+  const budget = algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
+  // The home-currency view rides along when a rate is known for it; every amount itself stays as computed.
+  const fx = s.meta.fx;
+  const want = s.trip.brief.budget.displayCurrency ?? null;
+  return fx && want && fx.currency === want && fx.rate > 0 ? { ...budget, display: { currency: fx.currency, rate: fx.rate, asOf: fx.asOf } } : budget;
 }
 
 /** The (at most three) options a slot offers, in card order: best fit, best value, wildcard. */

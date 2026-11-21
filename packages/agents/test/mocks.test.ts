@@ -40,7 +40,7 @@ describe("AGENT_META", () => {
     for (const id of AGENT_IDS) expect(AGENT_META[id], id).toBeDefined();
     expect(AGENT_META.intake).toMatchObject({ model: "claude-haiku-5-5", effort: "low", timeoutMs: 15_000 });
     expect(AGENT_META.concierge).toMatchObject({ model: "claude-opus-5-5", effort: "low", fast: true, timeoutMs: 20_000 });
-    expect(AGENT_META.strategist).toMatchObject({ model: "claude-opus-5-5", effort: "high", fast: true, timeoutMs: 60_000 }); // multi-base routes need the extra seconds
+    expect(AGENT_META.strategist).toMatchObject({ model: "claude-opus-5-5", effort: "medium", fast: true, timeoutMs: 60_000 }); // the route card is what the traveler waits for: high effort took 36-51 s on a multi-base trip
     expect(AGENT_META.composer).toMatchObject({ effort: "medium", fast: true, timeoutMs: 45_000 });
     expect(AGENT_META.critic).toMatchObject({ model: "claude-opus-5-5", effort: "high", fast: true, timeoutMs: 60_000 }); // on the critical path twice: before the day plan and before the lock
     expect(AGENT_META.flight_scout).toMatchObject({ model: "claude-sonnet-5-5", maxSearches: 6, timeoutMs: 90_000 });

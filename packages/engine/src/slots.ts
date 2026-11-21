@@ -183,6 +183,8 @@ function reviewInputs(s: TripState, brief: Brief, assume: boolean): Record<strin
     if (!pending) {
       if (slot.required && !isSettled(slot)) return null;
       if (!slot.required && (slot.status === "researching" || slot.status === "options_ready" || slot.status === "stale")) return null;
+      // Dining that failed waits for the traveler's word (try again, or skip it): the trip never locks quietly without it.
+      if (slot.kind === "dining" && slot.status === "failed") return null;
     }
     const o = pending ?? s.option(slot.decision?.optionId);
     const how = slot.status === "waived" ? "waived" : isExternal(slot) ? "external" : o ? "chosen" : null;

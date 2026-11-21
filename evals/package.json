@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "trial": "tsx --env-file=../.env.local src/run.ts",
-    "inspect": "tsx --env-file=../.env.local src/inspect.ts"
+    "inspect": "tsx --env-file=../.env.local src/inspect.ts",
+    "agent": "tsx --env-file=../.env.local src/agent.ts"
   },
   "dependencies": {
     "@trip/agents": "workspace:*",

@@ -7,16 +7,39 @@ import { AIRPORTS, distanceKm, locatePlace, reconcileOrigin } from "@trip/knowle
 import { destinationFor } from "./places";
 import { SYSTEM } from "./prompt";
 
-/** Kept small on purpose: this call gates the first reply, and its latency is mostly output tokens. */
+/**
+ * Kept small on purpose: this call gates the first reply, and its latency is almost entirely output tokens. Short keys,
+ * and nothing the code can work out for itself (see `expand`).
+ */
 const Wire = z.object({
-  destination: z.string(), country: z.string(), destinationAirport: z.string(), originCity: z.string(), originAirport: z.string(), originFrom: z.enum(["message", "memory", "none"]),
-  startDate: z.string(), endDate: z.string(), dateHint: z.string(), nights: z.number(),
-  adults: z.number(), children: z.number(), travelersStated: z.boolean(),
-  budgetLevel: z.enum(["low", "mid", "high"]), budgetCapUsd: z.number(), budgetStated: z.boolean(),
-  pace: z.enum(["relaxed", "moderate", "packed", "unknown"]),
-  interests: z.array(z.string()), dietary: z.array(z.string()), accessibility: z.array(z.string()), avoid: z.array(z.string()), mustDo: z.array(z.string()),
-  passportCountry: z.string(), title: z.string(), ack: z.string(),
+  // First on purpose: it is shown to the traveler the moment it is written, while the rest follows.
+  ack: z.string(),
+  dest: z.string(), country: z.string(), destAirport: z.string(), city: z.string(), airport: z.string(), start: z.string(), end: z.string(), hint: z.string(), nights: z.number(),
+  adults: z.number(), kids: z.number(), level: z.enum(["low", "mid", "high"]), cap: z.number(), pace: z.enum(["relaxed", "moderate", "packed", "unknown"]),
+  interests: z.array(z.string()), diet: z.array(z.string()), access: z.array(z.string()), avoid: z.array(z.string()), must: z.array(z.string()), passport: z.string(),
 });
+
+const PARTY = /\b(solo|alone|myself|just me|for me|couple|we|we're|us|our|wife|husband|partner|girlfriend|boyfriend|friends?|family|kids?|children|child|adults?|two|three|four|five|six|\d+\s*(people|travell?ers|adults|of us))\b/i;
+const BUDGET = /\b(budget|cheap|afford|shoestring|backpack|mid-?range|luxur|splurge|high-?end|five-?star|5-?star|upscale|premium)|[$\u00a3\u20ac\u20b9]\s?\d|\b\d+\s?(usd|dollars|k)\b/i;
+
+/** The compact answer in full words, with what code can tell for itself: where the origin came from and what was stated. */
+function expand(c: z.infer<typeof Wire>, prompt: string) {
+  const text = prompt.toLowerCase();
+  const named = (v: string): boolean => v.trim().length >= 3 && text.includes(v.trim().toLowerCase());
+  const hasOrigin = Boolean(c.city.trim() || c.airport.trim());
+  const originFrom: "message" | "memory" | "none" = !hasOrigin ? "none" : named(c.city) || named(c.airport) || /\bfrom\b|\bout of\b|\bleaving\b|\bdeparting\b/.test(text) ? "message" : "memory";
+  // A month is not a date: when the message names no day of the month, whatever days came back are a guess and are dropped.
+  const namesDay = /\b\d{1,2}(st|nd|rd|th)?\b\s*(of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\d{4}-\d{2}-\d{2}|\b\d{1,2}\/\d{1,2}\b|\b(today|tomorrow|tonight|this (weekend|friday|saturday|sunday|monday|tuesday|wednesday|thursday)|next (week|weekend|friday|saturday|sunday|monday|tuesday|wednesday|thursday)|christmas|new year|easter|thanksgiving)\b/i.test(prompt);
+  const guessed = !namesDay && Boolean(c.start.trim());
+  const month = guessed ? new Date(`${c.start.slice(0, 10)}T00:00:00Z`) : null;
+  const monthHint = month && !Number.isNaN(month.getTime()) ? `${month.toLocaleString("en-US", { month: "long", timeZone: "UTC" })} ${month.getUTCFullYear()}` : "";
+  return {
+    destination: c.dest, country: c.country, destinationAirport: c.destAirport, originCity: c.city, originAirport: c.airport, originFrom,
+    startDate: guessed ? "" : c.start, endDate: guessed ? "" : c.end, dateHint: guessed ? c.hint.trim() || monthHint : c.hint, nights: c.nights, adults: c.adults, children: c.kids, travelersStated: PARTY.test(prompt),
+    budgetLevel: c.level, budgetCapUsd: c.cap, budgetStated: c.cap > 0 || BUDGET.test(prompt), pace: c.pace,
+    interests: c.interests, dietary: c.diet, accessibility: c.access, avoid: c.avoid, mustDo: c.must, passportCountry: c.passport, ack: c.ack,
+  };
+}
 
 const clean = (s: string) => s.trim();
 const list = (items: string[]) => [...new Set(items.map((s) => s.trim().toLowerCase()).filter(Boolean))];
@@ -29,10 +52,27 @@ function partyLabel(adults: number, children: number): string {
 
 export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<AgentOutput<"intake">> {
   ctx.note("reading your request");
+  let sent = false;
+  const early = ctx.early;
   return structuredCall({
-    agent: "intake", run: ctx, system: SYSTEM, wire: Wire, maxTokens: 4_000,
+    onText: early
+      ? (snapshot) => {
+          if (sent) return;
+          const m = /"ack"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(snapshot);
+          if (!m) return;
+          sent = true;
+          try {
+            const text = JSON.parse(`"${m[1]}"`) as string;
+            if (text.trim()) early(text);
+          } catch {
+            // the full answer follows anyway
+          }
+        }
+      : undefined,
+    agent: "intake", run: ctx, system: SYSTEM, wire: Wire, maxTokens: 1_500,
     content: userContent({ message: input.prompt, today: input.today, memories: input.memories }),
-    toOutput: (w) => {
+    toOutput: (compact) => {
+      const w = expand(compact, input.prompt);
       const patch: Record<string, unknown> = { rawPrompt: input.prompt };
       // Chips and blockers are written in code so they always read the same way and always match the brief.
       const assumptions: Assumption[] = [];
@@ -98,7 +138,7 @@ export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<Age
       if (!hasOrigin) blockers.push("origin");
       if (!nights && !start) blockers.push("nights");
 
-      return { briefPatch: patch, assumptions, blockers: blockers.slice(0, 2), title: clean(w.title) || (destination ? destination + " trip" : "New trip"), ack: clean(w.ack) };
+      return { briefPatch: patch, assumptions, blockers: blockers.slice(0, 2), title: destination ? (nights ? destination + " \u00b7 " + nights + (nights === 1 ? " night" : " nights") : destination + " trip") : "New trip", ack: clean(w.ack) };
     },
   });
 }

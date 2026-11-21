@@ -11,12 +11,17 @@ type LatLng = { lat: number; lng: number };
 export type TransferMeasure = (from: LatLng, to: LatLng) => Promise<number | null>;
 
 let transferMeasure: TransferMeasure | null = null;
+/** Units of `to` per 1 unit of `from`, or null when no rate is available. */
+export type FxLookup = (from: string, to: string) => Promise<number | null>;
+let fxLookup: FxLookup | null = null;
 
 /**
  * Optional services the host process can plug in. The engine itself does no network I/O; the worker passes a
  * routing lookup here so airport transfers use real driving times in real mode.
  */
-export function configureEngine(o: { transferMinutes?: TransferMeasure | null }): void {
+export function configureEngine(o: { transferMinutes?: TransferMeasure | null; fxRate?: FxLookup | null }): void {
   if (o.transferMinutes !== undefined) transferMeasure = o.transferMinutes;
+  if (o.fxRate !== undefined) fxLookup = o.fxRate;
 }
+export const getFxLookup = (): FxLookup | null => fxLookup;
 export const getTransferMeasure = (): TransferMeasure | null => transferMeasure;
