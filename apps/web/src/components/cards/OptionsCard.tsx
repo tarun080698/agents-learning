@@ -12,6 +12,8 @@ import { Freshness, SourcesDisclosure } from "../ui/Bits";
 import { Button, Chip } from "../ui/Button";
 import { Money, useMoney } from "../ui/Money";
 import { RateRangeLine } from "../ui/RateRange";
+import { SendButton, useSending } from "../ui/SendButton";
+
 import { Photo } from "../ui/Photo";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
@@ -209,12 +211,14 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
   const done = payload.chosenId != null;
 
   const choose = (optionId: string) => { if (!done) void act({ type: "choose", slotId: payload.slotId, optionId }); };
+  const [refining, sendingRefine] = useSending();
+  const [rejectingBusy, sendingReject] = useSending();
   const sendRefine = (text: string) => {
     const t = text.trim();
     if (!t || done) return;
     markBusy(card.id, `Looking again: “${t}”`);
     setRefine("");
-    void act({ type: "refine", slotId: payload.slotId, text: t });
+    sendingRefine(act({ type: "refine", slotId: payload.slotId, text: t }));
   };
 
   const isActive = activeCardId === card.id && !done && rejecting == null;
@@ -337,8 +341,8 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                   {rejected ? (
                     <p className="mt-3 text-[12.5px] text-ink-3">Removed{o.rejection ? `: ${o.rejection}` : ""}</p>
                   ) : rejecting === o.id ? (
-                    <form className="mt-3 space-y-2 anim-rise" onSubmit={(e) => { e.preventDefault(); void act({ type: "reject", slotId: payload.slotId, optionId: o.id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); setRejecting(null); setReason(""); }}>
-                      <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why not? (optional)" aria-label="Reason for removing this option" className="h-9 w-full rounded-full border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
+                    <form className="mt-3 space-y-2 anim-rise" onSubmit={(e) => { e.preventDefault(); sendingReject(act({ type: "reject", slotId: payload.slotId, optionId: o.id, ...(reason.trim() ? { reason: reason.trim() } : {}) })); setRejecting(null); setReason(""); }}>
+                      <div className="flex items-center gap-1.5"><input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why not? (optional)" aria-label="Reason for removing this option" className="h-11 min-w-0 flex-1 desk:h-9 rounded-full border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" /><SendButton disabled={!reason.trim()} busy={rejectingBusy} /></div>
                       <div className="flex gap-2">
                         <Button type="submit" size="sm" variant="danger">Remove it</Button>
                         <Button size="sm" variant="quiet" onClick={() => { setRejecting(null); setReason(""); }}>Keep</Button>
@@ -364,12 +368,13 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
         <Chip tone="accent" icon={<Sparkles size={13} />} disabled={done} onClick={() => void act({ type: "delegate", slotId: payload.slotId })} data-testid="you-pick">You pick</Chip>
         {payload.refineChips.map((c) => <Chip key={c} disabled={done} onClick={() => sendRefine(c)}>{c}</Chip>)}
-        <form className="flex min-w-[180px] flex-1 items-center" onSubmit={(e) => { e.preventDefault(); sendRefine(refine); }}>
+        <form className="flex min-w-[200px] flex-1 items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); sendRefine(refine); }} data-testid="refine-form">
           <input
             value={refine} onChange={(e) => setRefine(e.target.value)} disabled={done}
             placeholder="Or refine in your own words" aria-label={`Refine ${label}`}
-            className="h-9 min-w-0 flex-1 rounded-full border border-line bg-transparent px-3.5 text-[13.5px] outline-none focus:border-ink disabled:opacity-50"
+            className="h-11 min-w-0 flex-1 rounded-full border border-line bg-transparent px-3.5 text-[13.5px] outline-none focus:border-ink disabled:opacity-50 desk:h-9"
           />
+          <SendButton disabled={done || !refine.trim()} busy={refining} />
         </form>
       </div>
     </CardShell>

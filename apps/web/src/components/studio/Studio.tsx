@@ -1,7 +1,7 @@
 "use client";
 
 import type { Action, TripView } from "@trip/protocol";
-import { Archive, ChevronDown, ChevronUp, CloudOff, MapPinned, RefreshCw } from "lucide-react";
+import { Archive, CloudOff, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +11,7 @@ import { isLockedStatus, scrollBehavior } from "@/lib/format";
 import type { ActionMeta } from "@/lib/optimistic";
 import { pinsOf } from "@/lib/map";
 import { useHydrated } from "@/lib/useHydrated";
+import { useIsDesk } from "@/lib/useIsDesk";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
 import { useTripView, type TripViewSource } from "@/lib/useTripView";
 import { BookingPanel } from "../dossier/BookingPanel";
@@ -81,7 +82,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   const root = useRef<HTMLDivElement>(null);
   useKeyboardInset(root, view != null);
   const [boardOpen, setBoardOpen] = useState(false);
-  const [mapOpen, setMapOpen] = useState(false);
+  const desk = useIsDesk();
   const [bookingsOpen, setBookingsOpen] = useState(false);
   const [busy, setBusy] = useState<Record<string, { note: string; sig: string; at: number }>>({});
   const initialIds = useRef<Set<string> | null>(null);
@@ -130,7 +131,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   const [mapGo, setMapGo] = useState(false);
   const hasCards = view != null && view.feed.length > 0;
   useEffect(() => {
-    if (mapGo || !hasCards) return;
+    if (mapGo || !hasCards || desk !== true) return;
     let idle = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const go = () => setMapGo(true);
@@ -139,7 +140,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
       else timer = setTimeout(go, 300);
     });
     return () => { cancelAnimationFrame(raf); if (idle && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idle); if (timer) clearTimeout(timer); };
-  }, [mapGo, hasCards]);
+  }, [mapGo, hasCards, desk]);
 
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -156,6 +157,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   // Which card the traveler answered last, so exactly that one offers a plain "Undo".
   const [lastActed, setLastActed] = useState<string | null>(null);
   const [acted, setActed] = useState(false);
+  const [actSeq, setActSeq] = useState(0);
   const act = useCallback((action: Action, meta?: ActionMeta) => {
     const v = viewRef.current;
     let target: string | null = null;
@@ -164,6 +166,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     else if (action.type === "undo") setLastActed(null);
     if (target) setLastActed(target);
     if (action.type !== "focus") setActed(true);
+    if (action.type !== "focus" && action.type !== "checklist_set") setActSeq((n) => n + 1);
     return dispatch(action, meta);
   }, [dispatch]);
 
@@ -307,7 +310,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
       <MoneyProvider base={view.budget.currency} display={view.budget.display}>
       <div
         ref={root}
-        className="grid h-[var(--app-h,100dvh)] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
+        className="grid h-[var(--app-h,100dvh)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)]"
         data-testid="studio" data-hydrated={hydrated} data-trip-status={view.trip.status} data-amending={view.trip.amending || undefined} data-version={view.trip.version} data-realtime={realtime} data-pending={pending.length}
       >
         {/* First tab stop: past the bar, the map and the board, straight to what needs an answer. */}
@@ -319,14 +322,14 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
         </a>
         <div className="desk:col-span-2"><TripBar view={view} onOpenBoard={() => setBoardOpen(true)} /></div>
 
-        <aside className={cn("relative flex min-h-0 flex-col border-b border-line desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:h-auto desk:gap-3 desk:border-b-0 desk:border-l desk:p-3", mapOpen ? "h-[46dvh]" : "h-[112px]", "max-desk:[[data-keyboard]_&]:hidden")} aria-label="Map and trip board">
-          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} defer={!mapGo} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} compact={!mapOpen} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
-            <button
-              type="button" onClick={() => setMapOpen((v) => !v)} aria-expanded={mapOpen}
-              className="tap absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-full bg-surface/95 group-data-[map=live]/map:bottom-6 px-3 text-[12px] font-semibold text-ink shadow-[0_1px_4px_rgb(0_0_0/0.18)] backdrop-blur-sm desk:hidden" data-testid="map-toggle"
-            >
-              <MapPinned size={13} aria-hidden />{mapOpen ? "Smaller map" : "Expand map"}{mapOpen ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
-            </button>
+        {/*
+          Phones (780 px and narrower) get the trip bar, the conversation and the composer, nothing else: the map
+          is a desktop companion here and belongs to the dossier once the plan is locked. It is not rendered on a
+          phone at all, so the map script is never requested there.
+        */}
+        {desk !== false ? (
+        <aside className="relative hidden min-h-0 flex-col gap-3 border-l border-line p-3 desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:flex" aria-label="Map and trip board">
+          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} defer={!mapGo || desk !== true} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
           </MapPanel>
           <div className="hidden shrink-0 rounded-[20px] border border-line bg-surface/70 p-3 desk:block">
             <div className="mb-2 flex items-center justify-between">
@@ -337,8 +340,9 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
             <TasteBars view={view} />
           </div>
         </aside>
+        ) : null}
 
-        <Lane feed={view.feed} crew={laneCrew} thinking={thinking} thinkingText={thinkingText} isLive={isLive} className="desk:col-start-1 desk:row-start-2" />
+        <Lane actSeq={actSeq} feed={view.feed} crew={laneCrew} thinking={thinking} thinkingText={thinkingText} isLive={isLive} className="desk:col-start-1 desk:row-start-2" />
 
         {archived ? (
           <div className="border-t border-line bg-paper/95 px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] pt-3 desk:col-start-1 desk:row-start-3 desk:px-6 desk:pb-4" data-testid="archived-banner">

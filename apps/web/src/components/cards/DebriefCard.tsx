@@ -1,7 +1,9 @@
 "use client";
 
+import { Loader } from "lucide-react";
 import type { Card, CardPayload } from "@trip/protocol";
 import { useState } from "react";
+import { useSending } from "../ui/SendButton";
 import { Button, Chip } from "../ui/Button";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
@@ -37,6 +39,7 @@ export function DebriefCard({ card, payload, collapsed }: { card: Card; payload:
   const [note, setNote] = useState("");
   const [pace, setPace] = useState<Pace | null>(null);
   const answered = payload.answered;
+  const [busy, sending] = useSending();
 
   if (collapsed) {
     const bestTitle = payload.activities.find((a) => a.id === payload.bestId)?.title ?? null;
@@ -55,7 +58,7 @@ export function DebriefCard({ card, payload, collapsed }: { card: Card; payload:
   const send = () => {
     if (!pace || answered) return;
     const text = note.trim();
-    void act({ type: "debrief_answer", cardId: card.id, bestId: best, issues, pace, ...(text ? { note: text } : {}) });
+    sending(act({ type: "debrief_answer", cardId: card.id, bestId: best, issues, pace, ...(text ? { note: text } : {}) }));
   };
 
   return (
@@ -98,7 +101,7 @@ export function DebriefCard({ card, payload, collapsed }: { card: Card; payload:
         </Step>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button variant="primary" disabled={!pace || answered} onClick={send} data-testid="debrief-send">Send</Button>
+          <Button variant="primary" disabled={!pace || answered || busy} aria-busy={busy || undefined} icon={busy ? <Loader size={15} className="animate-spin" /> : undefined} onClick={send} data-testid="debrief-send">Send</Button>
           {!pace && !answered ? <span className="text-[12.5px] text-ink-3">Choose a pace to send</span> : null}
         </div>
       </div>

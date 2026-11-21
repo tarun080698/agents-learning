@@ -9,6 +9,8 @@ import { reopenNote } from "@/lib/reopened";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { Sources } from "../ui/Bits";
 import { Button } from "../ui/Button";
+import { SendButton, useSending } from "../ui/SendButton";
+
 import { Money } from "../ui/Money";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
@@ -105,12 +107,13 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
   const accept = () => { if (!locked) void act({ type: "accept", cardId: card.id }); };
   useCardKeys(activeCardId === card.id && !locked, { Enter: accept, y: accept });
 
+  const [reworking, sendingRework] = useSending();
   const refineDay = (dayIndex: number) => {
     const t = (texts[dayIndex] ?? "").trim();
     if (!t) return;
     setTexts((x) => ({ ...x, [dayIndex]: "" }));
     markBusy(card.id, `Reworking day ${dayIndex + 1}`);
-    void act({ type: "refine", slotId: payload.slotId, text: t, dayIndex });
+    sendingRework(act({ type: "refine", slotId: payload.slotId, text: t, dayIndex }));
   };
   const applyFix = (f: Finding) => {
     if (!f.fix) return;
@@ -177,13 +180,13 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
                 <div className="px-3 pb-3 pt-1 anim-fade">
                   <DayTimeline day={day} />
                   {!locked ? (
-                    <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); refineDay(day.index); }}>
+                    <form className="mt-3 flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); refineDay(day.index); }} data-testid="day-refine-form">
                       <input
                         value={texts[day.index] ?? ""} onChange={(e) => setTexts((x) => ({ ...x, [day.index]: e.target.value }))}
                         placeholder={`Change day ${day.index + 1}: slower, swap something, start later`} aria-label={`Refine day ${day.index + 1}`}
-                        className="h-9 min-w-0 flex-1 rounded-full border border-line bg-surface px-3.5 text-[13.5px] outline-none focus:border-ink"
+                        className="h-11 min-w-0 flex-1 rounded-full border border-line bg-surface px-3.5 text-[13.5px] outline-none focus:border-ink desk:h-9"
                       />
-                      <Button type="submit" size="sm" variant="solid" disabled={!(texts[day.index] ?? "").trim()}>Rework</Button>
+                      <SendButton disabled={!(texts[day.index] ?? "").trim()} busy={reworking} />
                     </form>
                   ) : null}
                 </div>

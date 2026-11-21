@@ -59,7 +59,9 @@ const LaneItem = memo(function LaneItem({ card, live }: { card: Card; live: bool
   );
 });
 
-export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: {
+export function Lane({ feed, crew, thinking, thinkingText, isLive, className, actSeq = 0 }: {
+  /** Goes up by one each time the traveler acts; their own action always brings the latest card into view. */
+  actSeq?: number;
   feed: Card[]; crew: CrewStatus[]; thinking: boolean; thinkingText: string; isLive: (id: string) => boolean; className?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -89,6 +91,16 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
     toBottom(false);
   }, [feed, toBottom]);
 
+  // The traveler just acted (sent a message, answered a card): for a few seconds whatever arrives is theirs to
+  // see, wherever they had scrolled to. Their own send always wins over "do not move a reader who scrolled up".
+  const ownUntil = useRef(0);
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (settle.current) clearTimeout(settle.current); }, []);
+  useEffect(() => {
+    if (actSeq === 0) return;
+    ownUntil.current = Date.now() + 8000;
+  }, [actSeq]);
+
   // New cards: follow them, unless the reader scrolled up to look at something.
   useEffect(() => {
     if (!mounted.current) return;
@@ -97,13 +109,29 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
     for (const c of fresh) seen.current.add(c.id);
     const el = scroller.current;
     if (!el) return;
-    if (!atBottom.current && !fresh.some((c) => c.payload.type === "user_message")) { setUnseen((n) => n + fresh.length); return; }
-    requestAnimationFrame(() => {
+    const own = fresh.some((c) => c.payload.type === "user_message") || Date.now() < ownUntil.current;
+    if (!atBottom.current && !own) { setUnseen((n) => n + fresh.length); return; }
+    setUnseen(0);
+    atBottom.current = true;
+    const follow = () => {
+      if (own) { toBottom(true); return; }
+      // An agent's card taller than the lane is shown from its top; anything shorter, from the end of the feed.
+      // Measured against the lane itself: `offsetTop` is useless here, because a card that is animating in has a
+      // transform, which makes its own wrapper the offset parent and its offsetTop 0 (that sent the lane to the top).
       const first = el.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(fresh[0]!.id)}"]`);
-      const tall = first ? el.scrollHeight - first.offsetTop > el.clientHeight - 24 : false;
-      if (first && tall) el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: scrollBehavior() });
+      if (!first) { toBottom(true); return; }
+      const top = first.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      const tall = el.scrollHeight - top > el.clientHeight - 24;
+      if (tall) el.scrollTo({ top: Math.max(0, Math.min(top - 16, el.scrollHeight - el.clientHeight)), behavior: scrollBehavior() });
       else toBottom(true);
-    });
+    };
+    // Not cancelled when the feed changes again: a second view landing in the same frame must not lose the scroll.
+    requestAnimationFrame(follow);
+    // Answered cards fold to a summary about half a second later, which moves the end of the feed: settle once more.
+    if (own) {
+      if (settle.current) clearTimeout(settle.current);
+      settle.current = setTimeout(() => { settle.current = null; if (atBottom.current) toBottom(true); }, 700);
+    }
   }, [feed, toBottom]);
 
   // The typing row appearing should not strand it below the fold.
@@ -122,10 +150,10 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
       {unseen > 0 ? (
         <button
           type="button" onClick={() => { setUnseen(0); toBottom(true); }}
-          className="absolute bottom-3 left-1/2 z-10 inline-flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper shadow-pop anim-rise"
+          className="tap absolute bottom-3 left-1/2 z-10 inline-flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper shadow-pop anim-rise"
           data-testid="new-below"
         >
-          <ArrowDown size={14} aria-hidden />{unseen === 1 ? "1 new" : `${unseen} new`}
+          New <ArrowDown size={14} aria-hidden /><span className="sr-only">{unseen === 1 ? "1 new card below" : `${unseen} new cards below`}</span>
         </button>
       ) : null}
     </main>

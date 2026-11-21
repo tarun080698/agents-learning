@@ -1,7 +1,7 @@
 "use client";
 
 import type { Card, CardPayload } from "@trip/protocol";
-import { ArrowRight, Check, Link2, Paperclip, Plane, Ticket } from "lucide-react";
+import { ArrowRight, Check, Link2, MapPinned, Paperclip, Plane, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { bookingLine, clock, hashString, isLockedStatus, shortTitle, statusLabel } from "@/lib/format";
@@ -122,6 +122,10 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Link href={dossierHref} className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="open-dossier">
           Open the dossier <ArrowRight size={16} aria-hidden />
+        </Link>
+        {/* phones have no map in the Studio: once the plan is locked it lives in the dossier */}
+        <Link href={`${dossierHref}?tab=itinerary`} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96] desk:hidden" data-testid="open-map">
+          <MapPinned size={15} aria-hidden />See it on the map
         </Link>
         {sharePath ? (
           <button type="button" onClick={() => void copy()} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold transition-transform duration-100 hover:bg-sunken active:scale-[0.96]" data-testid="copy-share">

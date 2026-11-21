@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { airportByCode, searchAirports } from "@/lib/airports";
 import { BUDGET_LABEL, PACE_LABEL, briefChange, draftFromBrief, withNights, withRange, type BriefDraft } from "@/lib/brief";
 import { cn } from "@/lib/cn";
+import { useIsDesk } from "@/lib/useIsDesk";
 import { dateRange, plural } from "@/lib/format";
 import { currencyChoices, rateNote, type DisplayRate } from "@/lib/money";
 import { Button } from "../ui/Button";
@@ -18,17 +19,6 @@ import { useStudio } from "./context";
 
 export type DetailsFocus = "origin" | "destination" | "dates" | null;
 
-function useIsDesk(): boolean | null {
-  const [desk, setDesk] = useState<boolean | null>(null);
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 781px)");
-    const sync = () => setDesk(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-  return desk;
-}
 
 const INPUT = "h-11 min-w-0 rounded-xl border border-line-strong bg-paper/60 px-3 text-[14.5px] outline-none transition-colors focus:border-ink desk:h-10";
 

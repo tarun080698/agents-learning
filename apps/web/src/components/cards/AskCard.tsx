@@ -1,7 +1,7 @@
 "use client";
 
 import type { Assumption, Card, CardPayload } from "@trip/protocol";
-import { ArrowRight, CalendarDays, Pencil, X } from "lucide-react";
+import { CalendarDays, Pencil, X } from "lucide-react";
 import { useState } from "react";
 import { originPatch } from "@/lib/airports";
 import { DISPLAY_FIELD, displayCurrencyPatch, withDisplayAssumption } from "@/lib/brief";
@@ -11,6 +11,7 @@ import { currencyChoices } from "@/lib/money";
 import { Button, Chip } from "../ui/Button";
 import { useEscape } from "@/lib/useEscape";
 import { DateRange } from "../ui/DateRange";
+import { SendButton, useSending } from "../ui/SendButton";
 import { AirportSuggestions } from "../studio/AirportField";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
@@ -137,14 +138,14 @@ function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDo
         </div>
       ) : null}
       {assumption.field === DISPLAY_FIELD ? <CurrencyEditor onDone={onDone} /> : (
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); submitText(); }}>
+        <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); submitText(); }}>
           <input
             value={text} onChange={(e) => setText(e.target.value)} autoFocus={!presets && assumption.field !== "dates"}
             aria-label={`New value for ${assumption.label}`}
             placeholder={assumption.field === "origin" ? "Airport code or city, e.g. BOS" : assumption.field === "nights" ? "Number of nights" : assumption.field === "destination" ? "Where to instead?" : "Or say it in your own words"}
-            className="h-9 min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink"
+            className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink desk:h-9"
           />
-          <Button type="submit" size="sm" variant="solid" disabled={!text.trim()}>Change</Button>
+          <SendButton disabled={!text.trim()} />
         </form>
       )}
     </div>
@@ -157,6 +158,7 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
   const [editing, setEditing] = useState<string | null>(null);
   const [calendarFor, setCalendarFor] = useState<string | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
+  const [answering, sendingAnswer] = useSending();
   // Escape closes the calendar first, then the assumption editor.
   useEscape(calendarFor != null || editing != null, () => { if (calendarFor != null) setCalendarFor(null); else setEditing(null); });
 
@@ -168,7 +170,7 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
   const open = payload.questions.filter((q) => q.answer == null);
   const answerWith = (next: Record<string, string>) => {
     setDraft(next);
-    if (open.every((q) => next[q.id] != null)) void act({ type: "answer", cardId: card.id, answers: next });
+    if (open.every((q) => next[q.id] != null)) sendingAnswer(act({ type: "answer", cardId: card.id, answers: next }));
   };
   const set = (qid: string, value: string) => answerWith({ ...draft, [qid]: value });
   // The display currency is one of the things assumed, whether or not the engine listed it (see withDisplayAssumption).
@@ -227,7 +229,7 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
                     aria-label={q.prompt} placeholder={q.id === "origin" ? "Airport code or city" : "Type your answer"}
                     className="h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-paper/60 px-4 outline-none focus:border-ink"
                   />
-                  <Button type="submit" variant="solid" size="md" disabled={!(texts[q.id] ?? "").trim()} icon={<ArrowRight size={16} />} aria-label="Send answer" className="px-3" />
+                  <SendButton disabled={!(texts[q.id] ?? "").trim()} busy={answering} className="desk:size-11" />
                 </form>
               )}
               {showCalendar ? (

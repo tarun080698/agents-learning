@@ -26,7 +26,7 @@ test.describe("performance budgets", () => {
     expect(Math.max(...samples), `tap to paint, ms: ${samples.map((s) => s.toFixed(0)).join(", ")}`).toBeLessThan(100);
   });
 
-  test("cards do not shift the layout, and the map script waits for the first card", async ({ page }) => {
+  test("cards do not shift the layout, and the map script waits for the first card", async ({ page, isMobile }) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __cls: number };
       w.__cls = 0;
@@ -44,6 +44,8 @@ test.describe("performance budgets", () => {
     await page.waitForTimeout(800);
     // no browser key configured means no request at all, which also satisfies "not before the first card"
     if (mapsAt != null) expect(mapsAt, "the Maps script was requested before the first card was on screen").toBeGreaterThanOrEqual(firstCardAt - 50);
+    // phones have no map in the Studio, so the script is never asked for there
+    if (isMobile) expect(mapsAt, "the Maps script must not load in the Studio on a phone").toBeNull();
     const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
     expect(cls, "cumulative layout shift").toBeLessThan(0.05);
     // photos are lazy unless they belong to the step on screen

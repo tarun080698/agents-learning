@@ -32,10 +32,13 @@ test.describe("studio fixture", () => {
     await expect(page.getByTestId("trip-title")).toHaveText("Central Vietnam");
     await expect(page.getByRole("progressbar", { name: /2 of 8 decisions/ })).toBeVisible();
     await expect(page.getByTestId("crew-live")).toContainText("Food Scout");
-    await expect(page.getByTestId("map")).toHaveAttribute("data-map", "static");
-    await expect(page.locator('[data-pin="stay-da-nang"]')).toBeAttached();
-    await expect(page.locator('[data-path="day-0"]')).toBeAttached();
+    if (!isMobile) {
+      await expect(page.getByTestId("map")).toHaveAttribute("data-map", "static");
+      await expect(page.locator('[data-pin="stay-da-nang"]')).toBeAttached();
+      await expect(page.locator('[data-path="day-0"]')).toBeAttached();
+    }
     if (isMobile) {
+      await expect(page.getByTestId("map")).toHaveCount(0); // phones: bar, conversation, composer; the map is in the dossier
       await page.getByTestId("open-board").click();
       await expect(page.getByRole("dialog", { name: "Trip board" }).locator('[data-slot-chip="flights"]')).toBeVisible();
       await page.keyboard.press("Escape");
@@ -286,7 +289,7 @@ test.describe("studio fixture", () => {
     expect(fix).toEqual({ type: "refine", slotId: "days", text: "Keep the Han River night cruise on day 4 instead of the Dragon Bridge fire show.", dayIndex: 3 });
 
     await days.getByRole("textbox", { name: "Refine day 1" }).fill("start later");
-    const refine = await actionFrom(page, () => days.getByRole("button", { name: "Rework" }).click());
+    const refine = await actionFrom(page, () => days.getByTestId("day-refine-form").getByRole("button", { name: "Send" }).click());
     expect(refine).toEqual({ type: "refine", slotId: "days", text: "start later", dayIndex: 0 });
     await expect(days.getByRole("status")).toBeHidden({ timeout: 6000 });
 
@@ -393,11 +396,7 @@ test.describe("studio fixture", () => {
     }
     if (isMobile) {
       await openFixture(page);
-      const map = page.getByTestId("map");
-      const before = (await map.boundingBox())?.height ?? 0;
-      await page.getByTestId("map-toggle").click();
-      expect((await map.boundingBox())?.height ?? 0).toBeGreaterThan(before * 2);
-      await expectNoHorizontalScroll(page);
+      await expect(page.getByTestId("map-toggle")).toHaveCount(0);
     }
   });
 });

@@ -86,7 +86,7 @@ function AttachForm({ hint, what, act, uploadUrl, demo, onSent, onCancel }: {
       <p className="mt-1 text-[12px] text-ink-3">PDF, image, .eml or .txt, up to 8 MB.</p>
       {demo ? <p className="mt-1 text-[12px] text-ink-3" data-testid="booking-demo-note">Demo data: PDFs and images are not read, paste the text instead.</p> : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="submit" variant="solid" disabled={sending || (!pasted && !file)} data-testid="booking-submit">{sending ? "Sending" : "Read it"}</Button>
+        <Button type="submit" variant="solid" disabled={sending || (!pasted && !file)} aria-busy={sending || undefined} title="Send it to be read" data-testid="booking-submit">{sending ? "Sending" : "Send"}</Button>
         <Button variant="quiet" onClick={onCancel} disabled={sending}>Cancel</Button>
       </div>
     </form>
