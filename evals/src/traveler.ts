@@ -139,6 +139,7 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
     if (ms > 0) { timeline.thinkMs += ms; await sleep(ms); }
   };
 
+  let sawSavings = false;
   let refined = false;
   let delegated = false;
   let discoveryTaken = false;
@@ -259,9 +260,12 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         handled.add(card.id);
         if (!(await act({ type: "answer", cardId: card.id, answers }))) throw new Error(`the ask card refused the persona's answers: ${JSON.stringify(answers)}`);
       } else if (p.type === "gate") {
-        step("gate", `"${p.title}" -> accept`);
+        // Over budget at the lock: "show me savings" once, then (the plan being what it is) lock anyway.
+        const accept = p.gate !== "lock" || sawSavings;
+        if (p.gate === "lock" && !sawSavings) { sawSavings = true; for (const c of v.feed) if (c.payload.type === "review") handled.delete(c.id); }
+        step("gate", `"${p.title}" -> ${accept ? p.confirmLabel || "accept" : p.cancelLabel || "decline"}`);
         handled.add(card.id);
-        await act({ type: "gate", cardId: card.id, accept: true });
+        await act({ type: "gate", cardId: card.id, accept });
       } else if (p.type === "options") {
         const kind = kindOf(p.slotId) as OptionKind;
         handled.add(card.id);

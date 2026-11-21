@@ -584,7 +584,10 @@ describe("feature flags", () => {
     await act(tripId, { type: "express" });
     await runTasks(tripId);
     const v = await view(tripId);
-    expect(primary(v, "review").payload).toMatchObject({ canLock: true, findings: [] });
+    // Nothing from a Critic: only what the code itself can say (here, that some tickets have no price yet).
+    expect(primary(v, "review").payload.canLock).toBe(true);
+    expect(primary(v, "review").payload.findings.filter((f) => !f.id.startsWith("code:"))).toEqual([]);
+    expect(primary(v, "review").payload.findings.every((f) => f.severity !== "blocker")).toBe(true);
     expect((await tasks(tripId)).filter((t) => t.agent === "critic" && t.slotId === "review")).toEqual([]);
     await act(tripId, { type: "lock" });
     expect((await view(tripId)).trip.status).toBe("ready");

@@ -323,3 +323,44 @@ describe("recovering tasks a dead worker left running", () => {
     }
   }, T);
 });
+
+describe("locking over the budget", () => {
+  it("asks first, shows where the money could come from, and locks only when the traveler says so", async () => {
+    const tripId = await newTrip();
+    await runTasks(tripId, { only: ["intake"] });
+    // A budget well under what this trip costs.
+    await act(tripId, { type: "edit_brief", patch: { budget: { cap: 1000 } }, confirmed: true });
+    await toStaysDecided(tripId);
+    await runTasks(tripId);
+    for (let i = 0; i < 4; i++) if (!(await acceptOpen(tripId, []))) break;
+    let v = await view(tripId);
+    expect(primary(v, "review").payload.canLock).toBe(true);
+    expect(v.budget.total).toBeGreaterThan(1050);
+
+    await act(tripId, { type: "lock" });
+    v = await view(tripId);
+    expect(v.trip.status).not.toBe("ready");
+    const gate = v.feed.filter((c) => c.payload.type === "gate" && c.state === "shown").pop()!;
+    if (gate.payload.type !== "gate") throw new Error("expected a gate");
+    expect(gate.payload.gate).toBe("lock");
+    expect(gate.payload.title).toMatch(/^This plan is \$[\d,]+ over your \$1,000 budget$/);
+    expect(gate.payload.confirmLabel).toBe("Lock anyway");
+    expect(gate.payload.cancelLabel).toBe("Show me savings");
+
+    // "Show me savings": the three biggest swaps from what was already researched, and nothing is locked.
+    await act(tripId, { type: "gate", cardId: gate.id, accept: false });
+    v = await view(tripId);
+    expect(v.trip.status).not.toBe("ready");
+    const said = v.feed.filter((c) => c.payload.type === "message").map((c) => (c.payload.type === "message" ? c.payload.text : ""));
+    expect(said.some((text) => /^Where the money could come from: .*saves about \$\d/.test(text))).toBe(true);
+
+    // Asked again, and this time "lock anyway".
+    await act(tripId, { type: "lock" });
+    v = await view(tripId);
+    const again = v.feed.filter((c) => c.payload.type === "gate" && c.state === "shown").pop()!;
+    await act(tripId, { type: "gate", cardId: again.id, accept: true });
+    await runTasks(tripId);
+    v = await view(tripId);
+    expect(v.trip.status).toBe("ready");
+  }, T);
+});

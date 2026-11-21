@@ -1,3 +1,4 @@
+import { totalText } from "./faults";
 import { randomBytes } from "node:crypto";
 import type { Dossier } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
@@ -147,7 +148,7 @@ export function lockTrip(s: TripState): void {
   // The calendar file is rebuilt from the days when the snapshot is read: it is large and adds nothing to the ledger.
   s.event("trip.locked", { version: s.trip.version, lockedAt: now, total: budget.total, currency: budget.currency, dossier: { ...dossier, ics: "" } });
   emitCard(s, { type: "reveal", title: s.trip.title, subtitle: parts.join(" · "), version: s.trip.version, total: budget.total, currency: budget.currency, shareToken: s.trip.shareToken }, { state: "shown" });
-  say(s, `Locked as v${s.trip.version}: ${money(budget.total, budget.currency)} all in. Your itinerary, checklist and share link are ready.`);
+  say(s, `Locked as v${s.trip.version}: ${totalText(money(budget.total, budget.currency), budget.unpricedCount ?? 0)}. Your itinerary, checklist and share link are ready.`);
 }
 
 /** `amend`: a locked trip becomes editable again; the review must pass again and re-locking bumps the version. */

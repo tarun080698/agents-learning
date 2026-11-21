@@ -38,6 +38,12 @@ const countedSummary = (picks: DiningPick[], remark: string): string => {
 /** At most this many days of meals in one call (about eight tables): small enough to answer well inside the time limit. */
 export const DAYS_PER_CALL = 4;
 
+/** The reason for a table with what the bill comes to a head ("≈ $12 each"), so a party's total is not read as one person's. */
+export function eachNote(why: string, total: number, people: number): string {
+  if (people < 2 || /each\b/i.test(why)) return why;
+  return `${why.trim()}${why.trim() && !/[.!?]$/.test(why.trim()) ? "." : ""} ≈ $${Math.max(1, Math.round(total / people))} each.`.trim();
+}
+
 /**
  * A believable bill for the whole party: what the model estimated, held under what a meal at that price level costs
  * a head where the trip is (a "$$$" dinner in Goa is not $70 each), and under a mid-priced meal on a budget trip.
@@ -310,6 +316,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
         picks.push({
           id: `dining-d${dayIndex + 1}-${p.meal}-${slug(place.name)}`.slice(0, 80), dayIndex, meal: p.meal, name: place.name, placeId: place.placeId, lat: place.lat, lng: place.lng, dish: FILLER.test(p.dish.trim()) ? null : p.dish.trim(), why: FILLER.test(p.why.trim()) ? `${place.rating ? `Rated ${place.rating}, ` : ""}${slot?.near ? `close to ${slot.near.name}` : "close to where you will be"}.`.replace(/^c/, "C") : p.why.trim(),
           priceLevel: p.priceLevel, estCost: mealCost(p.estCostUsd > 0 ? p.estCostUsd : perHead * people, p.priceLevel, people, route.entryAirport, brief.budget.level), needsBooking: p.needsBooking, rating: place.rating,
+          ...(people > 1 ? { why: eachNote(FILLER.test(p.why.trim()) ? "" : p.why.trim(), mealCost(p.estCostUsd > 0 ? p.estCostUsd : perHead * people, p.priceLevel, people, route.entryAirport, brief.budget.level), people) || undefined } : {}),
           photos: place.photoRefs.slice(0, 1).map((ref) => photoUrl(ref)), sources,
         });
       }

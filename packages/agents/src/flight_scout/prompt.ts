@@ -18,6 +18,7 @@ Method (you have at most 6 searches; three well-chosen ones are usually enough):
 - Prefer aggregator route pages and airline route pages over blogs.
 
 Rules:
+- airline is the carrier's name and nothing else: no flight number, no "nonstop", no remark. If the flight uses another airport of the same city than the one you were given (Mopa GOX instead of Dabolim GOI), say so in parentheses after the name with both codes, exactly like "IndiGo (from GOX, not GOI)"; it is read in code and the plan is built around that airport.
 - Only airlines and connection airports that your sources show for this route. Never invent an airline, a hub or a flight number.
 - outbound runs from the origin airport to the arrival airport; inbound from the departure airport back to the origin. via lists connection airports as IATA codes in order; stops is their count.
 - Dates. The trip's dates are the nights at the destination. The outbound flight must LAND on "landOn" (local date at the arrival airport): work the departure date backwards, which on long-haul routes means leaving home the day before, or two days before across the date line. The return must DEPART on "returnOn" (local date at the departure airport). A candidate that lands a day late or leaves a day early is thrown away.

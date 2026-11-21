@@ -2,7 +2,7 @@ import { currencyOf, findPack } from "@trip/knowledge";
 import { Brief } from "@trip/protocol";
 import type { Blocker } from "@trip/protocol";
 import { AIRPORTS, cleanPlaceName, reconcileOrigin } from "./airports";
-import { addDays, diffDays, fmtRange, monthChips, monthFromHint, todayIso } from "./dates";
+import { addDays, diffDays, fmtRange, monthChips, monthFromHint, todayIso, rangeChips } from "./dates";
 import { EngineError } from "./errors";
 import { decide, emitCard, isSettled, retireCard, type CardInput } from "./ops";
 import type { TripState } from "./state";
@@ -123,7 +123,7 @@ function question(b: Blocker, brief: Brief): AskQuestion {
     case "dates": {
       // A month the traveler already named leads the chips and the question says so.
       const hinted = monthFromHint(brief.dates.hint, todayIso());
-      return { id: "dates", prompt: hinted && brief.dates.hint ? `Which dates in ${brief.dates.hint.replace(/^./, (c) => c.toUpperCase())}?` : "When are you going?", input: "date_range", chips: monthChips(todayIso(), 6, brief.dates.hint) };
+      return { id: "dates", prompt: hinted && brief.dates.hint ? `Which dates in ${brief.dates.hint.replace(/^./, (c) => c.toUpperCase())}?` : "When are you going?", input: "date_range", chips: hinted && monthFromHint(brief.dates.hint, todayIso()) ? rangeChips(monthFromHint(brief.dates.hint, todayIso()) as string, todayIso(), brief.nights) : monthChips(todayIso(), 6, brief.dates.hint) };
     }
     case "origin": return { id: "origin", prompt: "Where are you flying from?", input: "text", chips: [] };
     case "destination": return { id: "destination", prompt: "Where would you like to go?", input: "text", chips: [] };

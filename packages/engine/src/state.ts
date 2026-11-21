@@ -118,6 +118,8 @@ export interface Meta {
   reviewSpec?: string | null;
   /** A lock that is waiting for prices to be re-checked. `moved` lists slots whose price changed by more than the threshold. */
   lockRecheck: { at: string; slots: string[]; moved: string[] } | null;
+  /** The traveler was shown that the plan is over their budget and chose to lock anyway (the total they agreed to). */
+  overBudgetOk?: number | null;
   /* ---- after the plan ---- */
   /** Booking confirmations attached to (or waiting on) items of the plan. */
   bookings?: BookingRecord[];

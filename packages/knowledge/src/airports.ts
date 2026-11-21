@@ -427,6 +427,7 @@ export const METRO_AIRPORTS: Record<string, string[]> = {
   MIA: ["MIA", "FLL"],
   DFW: ["DFW", "DAL"],
   HOU: ["IAH", "HOU"],
+  GOA: ["GOI", "GOX"], // Dabolim and Mopa: one destination, two airports an hour and a half apart
   LAX: ["LAX", "BUR", "SNA"],
   SFO: ["SFO", "OAK", "SJC"],
   LON: ["LHR", "LGW", "STN", "LTN", "LCY"],

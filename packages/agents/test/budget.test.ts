@@ -204,3 +204,32 @@ describe("what a meal costs", () => {
     expect(mealCost(0.2, "$", 1, "DAD", "mid")).toBe(1);
   });
 });
+
+describe("the carrier and the airport a flight really uses", () => {
+  it("keeps the airline a plain name and moves the leg to the airport the remark names", async () => {
+    const { readCarrier } = await import("../src/flight_scout/run");
+    // Goa, live: the leg said GOI while the airline field said the flight leaves from Mopa.
+    expect(readCarrier("IndiGo (nonstop from Mopa GOX, not GOI)", "GOI", "BOM")).toEqual({ airline: "IndiGo", from: "GOX", to: "BOM" });
+    expect(readCarrier("IndiGo (from GOX, not GOI)", "BOM", "GOI")).toEqual({ airline: "IndiGo", from: "BOM", to: "GOX" });
+    expect(readCarrier("IndiGo 6E-261 (nonstop)", "BOM", "GOI")).toEqual({ airline: "IndiGo", from: "BOM", to: "GOI" });
+    expect(readCarrier("Air India Express IX-1238 (nonstop)", "BOM", "GOI").airline).toBe("Air India Express");
+    expect(readCarrier("Korean Air", "JFK", "DAD")).toEqual({ airline: "Korean Air", from: "JFK", to: "DAD" });
+    // Remarks without brackets are remarks all the same.
+    expect(readCarrier("Air India Express nonstop BOM-GOI", "BOM", "GOI").airline).toBe("Air India Express");
+    expect(readCarrier("ANA , nonstop SFO to NRT", "SFO", "NRT").airline).toBe("ANA");
+    expect(readCarrier("United, nonstop KIX to SFO", "KIX", "SFO").airline).toBe("United");
+    expect(readCarrier("Delta Air Lines", "JFK", "ORD").airline).toBe("Delta Air Lines");
+    // A hub named in a remark is not a sibling of either end: nothing moves.
+    expect(readCarrier("Philippine Airlines (via MNL)", "JFK", "DAD")).toEqual({ airline: "Philippine Airlines", from: "JFK", to: "DAD" });
+  });
+
+  it("says what a bill comes to a head, and lands the Goa dinner in a sane band", async () => {
+    const { eachNote, mealCost } = await import("../src/food_scout/run");
+    const bill = mealCost(140, "$$$", 2, "GOX", "low");
+    expect(bill / 2).toBeGreaterThanOrEqual(8);
+    expect(bill / 2).toBeLessThanOrEqual(25);
+    expect(eachNote("Goan fish thali by the river", bill, 2)).toBe(`Goan fish thali by the river. ≈ $${Math.round(bill / 2)} each.`);
+    expect(eachNote("", 24, 2)).toBe("≈ $12 each.");
+    expect(eachNote("Great for one", 12, 1)).toBe("Great for one");
+  });
+});

@@ -41,6 +41,9 @@ async function main(): Promise<void> {
     const loaded = await loadJourney(db, tripId, base.id);
     if (loaded.mock && !process.argv.includes("--allow-mock")) throw new Error("this trip was planned with demo data (mock agents); judging it says nothing about real trips. Pass --allow-mock to do it anyway.");
     if (!loaded.journey.locked && !process.argv.includes("--allow-unlocked")) throw new Error(`this trip is not locked yet (status "${loaded.journey.view?.trip.status ?? "?"}"). Lock it in the UI first, or pass --allow-unlocked.`);
+    // Dates picked by tapping a month or a range chip are whatever the brief ended up with: the plan is held to those.
+    const played = loaded.journey.view?.trip.brief.dates;
+    if (played?.start && played.end && !/\d{4}-\d{2}-\d{2}\s*\.\.\s*\d{4}-\d{2}-\d{2}/.test(loaded.answers.dates ?? "")) loaded.answers.dates = `${played.start}..${played.end}`;
     const { persona, notes } = personaAsPlayed(base, loaded.journey.prompt, loaded.answers);
     for (const n of notes) console.log(`note: ${n}`);
 

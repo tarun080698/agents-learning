@@ -1,7 +1,7 @@
 import { CREW } from "@trip/protocol";
 import type { CrewStatus, MapFeature, TripOption, TripStatus, TripSummary, TripView } from "@trip/protocol";
 import { AIRPORTS } from "./airports";
-import { mergeDining } from "./algos/meals";
+import { mergeDining, reachablePicks } from "./algos/meals";
 import { bookables, bookingPending, bookingProgress, bookingsView } from "./booking";
 import { currentBudget } from "./cards";
 import { isLockedStatus, lifecycleStatus, statusFor, tripEnd } from "./lifecycle";
@@ -139,7 +139,10 @@ export function buildView(s: TripState): TripView {
   const diningOpt = chosenOption(s, "dining");
   const daysOpt = chosenOption(s, "days");
   if (diningOpt && diningOpt.data.kind === "dining" && daysOpt && daysOpt.data.kind === "days") {
-    const merged = mergeDining(daysOpt.data.days, diningOpt.data.picks);
+    // A table the day no longer reaches is not on the day plan, so it is not on the dining list either.
+    const kept = reachablePicks(daysOpt.data.days, diningOpt.data.picks);
+    if (kept.length !== diningOpt.data.picks.length) diningOpt.data = { ...diningOpt.data, picks: kept };
+    const merged = mergeDining(daysOpt.data.days, kept);
     const o = options[daysOpt.id];
     if (o && o.data.kind === "days") options[daysOpt.id] = { ...o, data: { ...o.data, days: merged } };
     for (const c of feed) if (c.payload.type === "day_plan" && c.payload.optionId === daysOpt.id) c.payload = { ...c.payload, days: merged };

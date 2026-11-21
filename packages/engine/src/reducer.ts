@@ -1,3 +1,5 @@
+import { currentBudget } from "./cards";
+import { overBudgetGate, savingsText } from "./faults";
 import { Action } from "@trip/protocol";
 import type { ActionType, Assumption, Brief, ImpactPreview } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
@@ -11,9 +13,7 @@ import { EngineError } from "./errors";
 import { answerDebrief, archiveTrip, startDebrief } from "./lifecycle";
 import { amendTrip, beginAmend, lockTrip, startPriceRecheck } from "./lock";
 import { memoryFromRejection, memoryFromStayChoice } from "./memory";
-import {
-  cancelTasks, cardForSlot, decide, emitCard, isDecided, isExternal, isLocked, learnFromChoice, resetSlot, retireCard, retireSlotCards, say, undecide,
-} from "./ops";
+import { cancelTasks, cardForSlot, decide, emitCard, isDecided, isExternal, isLocked, learnFromChoice, resetSlot, retireCard, retireSlotCards, say, undecide, showCard } from "./ops";
 import { rerankPending } from "./ranking";
 import { affectedByBrief, chosenOption, expectedHash, workingRoute } from "./slots";
 import type { CardRec, OptionRec, SlotRec, TripState } from "./state";
@@ -102,7 +102,7 @@ export function applyAction(s: TripState, action: Action): void {
     case "waive": return onWaive(s, action);
     case "bring_own": return onBringOwn(s, action);
     case "undo": return onUndo(s);
-    case "lock": return startPriceRecheck(s) ? undefined : lockTrip(s);
+    case "lock": return overBudgetGate(s) || startPriceRecheck(s) ? undefined : lockTrip(s);
     case "amend": return amendTrip(s, action.text);
     case "focus": return onFocus(s, action);
     case "explain": return onExplain(s, action);
@@ -267,6 +267,15 @@ function onGate(s: TripState, a: Of<"gate">): void {
   card.payload.accepted = a.accept;
   card.state = "answered";
   s.event("gate.resolved", { cardId: card.id, accepted: a.accept });
+  if (card.payload.gate === "lock") {
+    // Over budget: "lock anyway" records the total agreed to; the other answer lists where the money could come from.
+    if (a.accept) {
+      s.meta.overBudgetOk = currentBudget(s).total;
+      // The review stepped back while the question was on screen: it is the card the lock is made from, so it returns first.
+      const review = [...s.cards].reverse().find((c) => c.payload.type === "review" && c.state === "candidate");
+      if (review && !s.cards.some((c) => c.payload.type === "review" && c.state === "shown")) showCard(s, review);
+    } else say(s, savingsText(s));
+  }
   if (a.accept && card.payload.pendingAction != null) applyInternal(s, card.payload.pendingAction, "gate");
 }
 

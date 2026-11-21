@@ -254,7 +254,9 @@ describe("guided journey: Vietnam, 4 nights", () => {
     v = await view(tripId);
     const review = primary(v, "review");
     expect(review.payload.canLock).toBe(true);
-    expect(review.payload.findings.map((f) => f.severity)).toEqual(["warning"]);
+    // The Critic's one warning, after whatever the code itself notes (tickets without a price are an info line).
+    expect(review.payload.findings.filter((f) => !f.id.startsWith("code:")).map((f) => f.severity)).toEqual(["warning"]);
+    expect(review.payload.findings.filter((f) => f.id.startsWith("code:")).every((f) => f.severity !== "blocker")).toBe(true);
     const dayCosts = afterDays.flatMap((d) => d.items).reduce((a, i) => a + (i.cost ?? 0), 0);
     const expectedTotal = 1120 + 78 * 3 + stayTotal + dayCosts + 8 * 10 + 21 + 25;
     expect(review.payload.budget.total).toBeCloseTo(expectedTotal, 2);

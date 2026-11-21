@@ -19,6 +19,27 @@ type Candidate = AgentOutput<"flight_scout">["candidates"][number];
 const LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const iata = (codes: string[]) => codes.map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c));
 
+/**
+ * The carrier as a plain name ("IndiGo 6E-261 (nonstop from Mopa GOX, not GOI)" is "IndiGo"), and the airports the
+ * leg really uses: when the remark names another airport within reach of the one planned for and says it is not
+ * that one (or says the flight is from or into it), the leg takes the named airport.
+ */
+export function readCarrier(raw: string, from: string, to: string): { airline: string; from: string; to: string } {
+  const remark = [...raw.matchAll(/\(([^)]*)\)/g)].map((m) => m[1] ?? "").join(" ");
+  const airline = raw.replace(/\([^)]*\)/g, " ").replace(/\s*[,;:]\s.*$/, " ").replace(/\s+\b(non-?stop|direct|one-?stop|\d\s*stops?|via|from|to|operated by)\b.*$/i, " ")
+    .replace(/\s+\b[A-Z0-9]{2}[- ]?\d{2,4}\b/g, " ").replace(/\s+\b[A-Z]{3}\s*[-–>]+\s*[A-Z]{3}\b.*$/, " ").replace(/\s+/g, " ").replace(/[\s,;:·-]+$/, "").trim();
+  const near = (a: string, b: string): boolean => { const x = AIRPORTS[a], y = AIRPORTS[b]; return !!x && !!y && a !== b && distanceKm(x, y) <= 120; };
+  const named = [...new Set([...remark.matchAll(/\b([A-Z]{3})\b/g)].map((m) => m[1] ?? ""))].filter((c) => AIRPORTS[c]);
+  const swap = (planned: string): string => {
+    const sibling = named.find((c) => near(c, planned));
+    if (!sibling) return planned;
+    const denies = new RegExp(`\\bnot\\s+(?:from\\s+|into\\s+|via\\s+)?${planned}\\b`, "i").test(remark);
+    const says = new RegExp(`\\b(?:from|into|to|out of|at|via)\\b[^,;)]*\\b${sibling}\\b`, "i").test(remark);
+    return denies || says ? sibling : planned;
+  };
+  return { airline, from: swap(from), to: swap(to) };
+}
+
 export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promise<AgentOutput<"flight_scout">> {
   const { brief, route } = input;
   const origin = (brief.origin?.airport ?? "").toUpperCase();
@@ -77,7 +98,11 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
   const cabinOnly = /carry[- ]?on|cabin bag|hand (luggage|baggage)|no checked/i.test(`${brief.rawPrompt} ${brief.hard.mustDo.join(" ")} ${brief.hard.avoid.join(" ")} ${wishes.join(" ")}`);
   ctx.note(`searching ${origin || brief.origin?.city || "home"} to ${entry}${start ? ` around ${start}` : ""}`);
 
-  const leg = (l: z.infer<typeof Leg>, from: string, to: string): FlightData["outbound"] => {
+  const leg = (l: z.infer<typeof Leg>, nominalFrom: string, nominalTo: string): FlightData["outbound"] => {
+    // A remark such as "(nonstop from Mopa GOX, not GOI)" says which airport the flight really uses: the leg carries
+    // that airport, and the carrier's name is left as a name.
+    const { airline, from, to } = readCarrier(l.airline, nominalFrom, nominalTo);
+    l = { ...l, airline };
     const via = iata(l.via).filter((c) => c !== from && c !== to);
     return {
       from, to, stops: via.length, via, departLocal: LOCAL.test(l.departLocal) ? l.departLocal.slice(0, 16) : null, arriveLocal: LOCAL.test(l.arriveLocal) ? l.arriveLocal.slice(0, 16) : null,
@@ -133,7 +158,9 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
         // The card line is written in code so it is short and always matches the data; the reasoning lives in the title and the fare.
         const shape = (l: FlightData["outbound"]): string => (l.stops === 0 ? "Nonstop" : `${l.stops} stop${l.stops === 1 ? "" : "s"} via ${l.via.join(", ")}`);
         const carriers = outbound.airline === inbound.airline ? outbound.airline ?? "" : `${outbound.airline} / ${inbound.airline}`;
-        const summary = `${shape(outbound) === shape(inbound) ? shape(outbound) : `${shape(outbound)} out, ${shape(inbound).toLowerCase()} back`} · ${carriers}`.slice(0, 80);
+        // A flight that uses another airport of the same city says so where the traveler chooses it.
+        const other = [outbound.to !== entry ? `into ${outbound.to}` : "", inbound.from !== exit ? `back from ${inbound.from}` : ""].filter(Boolean).join(", ");
+        const summary = `${shape(outbound) === shape(inbound) ? shape(outbound) : `${shape(outbound)} out, ${shape(inbound).toLowerCase()} back`} · ${carriers}${other ? ` · ${other}` : ""}`.slice(0, 80);
         const data: FlightData = {
           kind: "flights", summary, outbound, inbound,
           price: { amount: Math.round(c.priceTotalUsd), currency: "USD", basis: "total", freshness: "estimate", checkedAt: ctx.now },

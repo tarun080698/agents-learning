@@ -106,6 +106,50 @@ describe("trial checks", () => {
     expect(failed(build({ days: folded }))).toContain("prices.rides_and_party");
   });
 
+  it("catch the round-five classes: the wrong airport, a late ride, an 'all in' total with unpriced tickets, a lock over budget", () => {
+    const withDay = (k: number, items: DayPlan["items"]): DayPlan[] => days.map((d) => (d.index === k ? { ...d, items } : d));
+    // The flight home leaves from Midway; the plan drives to O'Hare.
+    const mdw = { ...flights, inbound: { ...flights.inbound, from: "MDW" } };
+    const wrong = runChecks(build({ flights: mdw })).find((x) => x.id === "flights.airports_match_plan");
+    expect(wrong).toMatchObject({ pass: false, severity: "blocker" });
+    expect(wrong?.evidence).toContain("leaves from MDW");
+    const remark = { ...flights, inbound: { ...flights.inbound, airline: "American (from MDW, not ORD)" } };
+    expect(runChecks(build({ flights: remark })).find((x) => x.id === "flights.airline_is_a_name")).toMatchObject({ pass: false, severity: "blocker" });
+    expect(runChecks(build()).find((x) => x.id === "flights.airline_is_a_name")?.pass).toBe(true);
+
+    // Lunch out at the far stop, then the ride to that stop.
+    const far = { lat: 41.7906, lng: -87.583 };
+    const late = withDay(1, [item("l1", "meal", "Lunch", "12:00", "13:00", { lat: far.lat + 0.001, lng: far.lng }), item("r", "transfer", "Ride to Museum of Science and Industry", "13:15", "13:50"), item("msi", "activity", "Museum of Science and Industry", "13:50", "15:50", far), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: late }))).toContain("days.ride_before_place");
+    const first = withDay(1, [item("r", "transfer", "Ride to Museum of Science and Industry", "11:20", "11:55"), item("l1", "meal", "Lunch", "12:00", "13:00", { lat: far.lat + 0.001, lng: far.lng }), item("msi", "activity", "Museum of Science and Industry", "13:10", "15:10", far), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: first }))).not.toContain("days.ride_before_place");
+
+    // Five tickets without a price and a message that says "all in".
+    const open = withDay(1, days[1]!.items.map((i) => (i.id === "sky" ? { ...i, cost: null, note: "Ticket price not confirmed." } : i)));
+    const said = build({ days: open });
+    said.view.feed = [{ id: "m", tripId: "t", slotId: null, state: "shown", payload: { type: "message", text: "Locked as v1: $774 all in." }, score: {}, shownAt: AT, createdAt: AT }] as never;
+    expect(failed(said)).toContain("budget.partial_total_labelled");
+    const honest = build({ days: open });
+    honest.view.budget.unpricedCount = 1;
+    expect(failed(honest)).not.toContain("budget.partial_total_labelled");
+
+    // Locked 30% over the budget without the traveler being asked.
+    const over = build();
+    over.view.budget.cap = 600;
+    expect(failed(over)).toContain("budget.over_cap_was_asked");
+    over.view.feed = [{ id: "g", tripId: "t", slotId: "review", state: "answered", payload: { type: "gate", gate: "lock", title: "This plan is $215 over your $600 budget", detail: "", pendingAction: { type: "lock" }, confirmLabel: "Lock anyway", cancelLabel: "Show me savings", accepted: true }, score: {}, shownAt: AT, createdAt: AT }] as never;
+    expect(failed(over)).not.toContain("budget.over_cap_was_asked");
+
+    // A $140 dinner for one on a budget trip; a bare "Dinner" is a major, one marked as the traveler's pick is a known gap.
+    const dear = build({ dining: dining.map((p, k) => (k === 1 ? { ...p, estCost: 140 } : p)) });
+    dear.view.trip.brief.budget.level = "low";
+    expect(failed(dear)).toContain("dining.estimates_sane");
+    const marked = withDay(1, days[1]!.items.map((i) => (i.id === "d1" ? { ...i, title: "Dinner near Skydeck: your pick" } : i)));
+    const gap = runChecks(build({ days: marked, dining: dining.filter((p) => !(p.dayIndex === 1 && p.meal === "dinner")) }));
+    expect(gap.find((x) => x.id === "dining.open_meals_said")).toMatchObject({ pass: false, severity: "minor" });
+    expect(gap.find((x) => x.id === "dining.covers_every_meal")?.pass).toBe(true);
+  });
+
   it("read the hour a find names, and time a hop the way people move", () => {
     expect(statedMinute("Add the 2:30 pm show on Saturday, April 10 to your Kyoto day?")).toBe(14 * 60 + 30);
     expect(statedMinute("The market runs from 6 pm to 11 pm.")).toBeNull();

@@ -63,11 +63,14 @@ export const mock: MockFn<"food_scout"> = (input) => {
       const candidates = pool
         .filter((s) => s.baseId === day.baseId && !used.has(s.key))
         .sort((a, b) => Number(b.meal === meal) - Number(a.meal === meal) || distance2(here, a) - distance2(here, b));
-      const spot = candidates[0];
+      // When the base's demo spots are used up, one of them is visited again (on another day) rather than leaving a
+      // meal with no table: no finished plan has a bare "Dinner".
+      const again = candidates[0] ? null : pool.filter((s) => s.baseId === day.baseId && !picks.some((p) => p.dayIndex === day.index && p.name === s.name)).sort((a, b) => Number(b.meal === meal) - Number(a.meal === meal) || distance2(here, a) - distance2(here, b))[0] ?? null;
+      const spot = candidates[0] ?? again;
       if (spot) {
         used.add(spot.key);
         picks.push({
-          id: `dining-${spot.key}`, dayIndex: day.index, meal, name: spot.name, placeId: null, lat: spot.lat, lng: spot.lng, dish: spot.dish, why: spot.why,
+          id: again ? `dining-${spot.key}-d${day.index + 1}` : `dining-${spot.key}`, dayIndex: day.index, meal, name: spot.name, placeId: null, lat: spot.lat, lng: spot.lng, dish: spot.dish, why: spot.why,
           priceLevel: spot.level, estCost: Math.round(spot.cost * Math.max(1, brief.travelers.adults + brief.travelers.children * 0.6)), needsBooking: spot.booking, rating: spot.rating, photos: [],
           sources: pack ? sourcesForBase(pack, spot.baseId, 1) : [demoSource(base.name, retrievedAt)],
         });

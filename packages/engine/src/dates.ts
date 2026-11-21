@@ -95,6 +95,22 @@ export function defaultStartForMonth(ym: string, today: string, nights: number |
   return start;
 }
 
+/**
+ * When the traveler named a month, three concrete ranges in it to tap instead of the month alone: early, mid and
+ * late, each starting on the weekday a trip of that length starts on, never sooner than the usual lead time.
+ */
+export function rangeChips(ym: string, today: string, nights: number | null): { value: string; label: string }[] {
+  const n = nights != null && nights > 0 ? nights : 4;
+  const out: { value: string; label: string }[] = [];
+  for (const part of ["early", "mid", "late"] as const) {
+    const start = defaultStartForMonth(ym, today, n, part);
+    const end = addDays(start, n);
+    if (out.some((c) => c.value.startsWith(start))) continue;
+    out.push({ value: `${start}..${end}`, label: `${fmtRange(start, end)} (${part})` });
+  }
+  return out;
+}
+
 export type DatesAnswer = { kind: "range"; start: string; end: string } | { kind: "start"; start: string } | { kind: "month"; month: string };
 
 /** Accepts "2027-02-22..2027-02-26", "2027-02-22..26", "2027-02-22", "2027-02" and month names ("Feb", "late February"). */

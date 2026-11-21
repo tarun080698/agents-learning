@@ -1,3 +1,4 @@
+import { FAULT, planFaults, unpriced } from "./faults";
 import { displayOf } from "./fx";
 import type { Finding, OptionRole, Source } from "@trip/protocol";
 import { algos } from "./algos";
@@ -20,7 +21,8 @@ export function currentBudget(s: TripState): ReturnType<typeof algos.computeBudg
   const budget = algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
   // The home-currency view rides along when a rate is known for it; every amount itself stays as computed.
   const display = displayOf(s.trip.brief.budget, s.meta.fx);
-  return display ? { ...budget, display } : budget;
+  const unpricedCount = unpriced(s).length;
+  return { ...budget, ...(display ? { display } : {}), ...(unpricedCount > 0 ? { unpricedCount } : {}) };
 }
 
 /** The (at most three) options a slot offers, in card order: best fit, best value, wildcard. */
@@ -84,8 +86,10 @@ export function buildChecklistCard(s: TripState, option: OptionRec, meta: CardMe
   return emitCard(s, { type: "checklist", slotId: "logistics", optionId: option.id, items: option.data.items }, { slotId: "logistics", meta, score: { readiness: 1, leverage: LEVERAGE.logistics } });
 }
 
-export function buildReviewCard(s: TripState, findings: Finding[]): CardRec {
+export function buildReviewCard(s: TripState, given: Finding[]): CardRec {
   retireSlotCards(s, "review");
+  // What code can prove about the plan comes first and decides whether it may lock: the Critic's reading follows.
+  const findings = [...planFaults(s), ...given.filter((f) => !f.id.startsWith(FAULT))];
   const canLock = !findings.some((f) => f.severity === "blocker");
   return emitCard(s, { type: "review", findings, budget: currentBudget(s), canLock }, { slotId: "review", score: { readiness: 1, leverage: LEVERAGE.review, urgency: 1 } });
 }

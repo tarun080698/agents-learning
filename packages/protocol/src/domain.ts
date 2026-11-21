@@ -326,6 +326,8 @@ export const BudgetSummary = z.object({
   currency: z.string(), cap: z.number().nullable(), total: z.number(), lines: z.array(BudgetLine),
   /** Optional: how to show these amounts in the traveler's home currency. `rate` is units of `display.currency` per 1 unit of `currency`. */
   display: z.object({ currency: z.string(), rate: z.number(), asOf: z.string() }).nullable().optional(),
+  /** Optional: scheduled things that cost money but have no confirmed price (a ticket, an event). When above zero the total is partial, never "all in". */
+  unpricedCount: z.number().int().nonnegative().optional(),
 });
 export type BudgetSummary = z.infer<typeof BudgetSummary>;
 

@@ -1,3 +1,4 @@
+import { unpriced } from "./faults";
 import { DUEL_BANK } from "@trip/knowledge";
 import type { AgentId, Trait } from "@trip/protocol";
 import { algos } from "./algos";
@@ -91,7 +92,8 @@ function preMessage(s: TripState, c: CardRec): string | null {
       const warnings = p.findings.filter((f) => f.severity === "warning").length;
       const total = `${money(p.budget.total, p.budget.currency)}${p.budget.cap != null ? ` of ${money(p.budget.cap, p.budget.currency)}` : ""}`;
       if (blockers > 0) return `Almost there: ${plural(blockers, "blocker")} to clear before this can lock. The total stands at ${total}.`;
-      return `Everything is decided: ${total}, ${warnings > 0 ? plural(warnings, "warning") : "no warnings"}. Ready to lock when you are.`;
+      const open = unpriced(s).length;
+      return `Everything is decided: ${total}${open > 0 ? ` plus ${plural(open, "ticket")} not priced yet` : ""}, ${warnings > 0 ? plural(warnings, "warning") : "no warnings"}. Ready to lock when you are.`;
     }
     default:
       return null;

@@ -10,13 +10,102 @@ const mealOf = (title: string): DiningPick["meal"] | null => (/^dinner\b/i.test(
  */
 export function mergeDining(days: DayPlan[], picks: DiningPick[]): DayPlan[] {
   if (picks.length === 0) return days;
-  return named(days, picks).map((d) => ({ ...d, items: settleDay(d.items) }));
+  // A table chosen for an earlier shape of the day, which today's day cannot reach in the time it leaves, is not kept.
+  const kept = reachablePicks(days, picks);
+  return named(days, kept).map((d) => ({ ...d, items: labelOpenMeals(rideFirst(settleDay(d.items))) }));
+}
+
+const kmBetween = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => {
+  const rad = (x: number): number => (x * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+
+/**
+ * The picks that still belong to their day: a table is dropped when the stop before it or after it is now so far
+ * that even with the meal pushed to its latest hour the traveler could not get there and on (a lunch at the safari
+ * park's restaurant on a day that no longer goes to the safari park). Pure.
+ */
+export function reachablePicks(days: DayPlan[], picks: DiningPick[]): DiningPick[] {
+  const gone = new Set<string>();
+  for (const d of named(days, picks)) {
+    const settled = settleDay(d.items);
+    const located = settled.filter((i) => i.lat != null && i.lng != null && i.type !== "transfer");
+    located.forEach((it, k) => {
+      if (it.type !== "meal") return;
+      const prev = located[k - 1];
+      const next = located[k + 1];
+      const short = (a: typeof it, b: typeof it): boolean => toMin(b.start) - toMin(a.end) + 5 < defaultTravelMinutes({ lat: a.lat as number, lng: a.lng as number }, { lat: b.lat as number, lng: b.lng as number });
+      // A table out by the next far stop is fine (the ride moves in front of it); one that is far from everything is not.
+      const byNext = next && kmBetween({ lat: it.lat as number, lng: it.lng as number }, { lat: next.lat as number, lng: next.lng as number }) <= 1.5;
+      const byPrev = prev && kmBetween({ lat: it.lat as number, lng: it.lng as number }, { lat: prev.lat as number, lng: prev.lng as number }) <= 1.5;
+      // And a table that is a long way off the line between what comes before and after is not on the day's route,
+      // even where the clock would just allow it.
+      const here = { lat: it.lat as number, lng: it.lng as number };
+      const detour = prev && next && prev.type !== "arrival" && next.type !== "departure"
+        ? kmBetween({ lat: prev.lat as number, lng: prev.lng as number }, here) + kmBetween(here, { lat: next.lat as number, lng: next.lng as number }) - kmBetween({ lat: prev.lat as number, lng: prev.lng as number }, { lat: next.lat as number, lng: next.lng as number })
+        : 0;
+      if (detour > MAX_DETOUR_KM || (prev && prev.type !== "arrival" && !byNext && short(prev, it)) || (next && next.type !== "departure" && !byPrev && short(it, next))) {
+        const pick = picks.find((x) => x.dayIndex === d.index && x.placeId === it.placeId) ?? picks.find((x) => x.dayIndex === d.index && it.title.endsWith(x.name));
+        if (pick) gone.add(pick.id);
+      }
+    });
+  }
+  return gone.size ? picks.filter((p) => !gone.has(p.id)) : picks;
+}
+
+/**
+ * A meal eaten out by the day's far stop comes after the ride there, not before it: "Lunch at the beach cafe" then
+ * "Ride to the beach" becomes the ride, then lunch, then the beach. The ride keeps its minutes and its price. Pure.
+ */
+export function rideFirst(items: DayPlan["items"]): DayPlan["items"] {
+  const out = items.map((x) => ({ ...x }));
+  for (let k = 0; k + 2 < out.length; k++) {
+    const meal = out[k] as DayPlan["items"][number];
+    const ride = out[k + 1] as DayPlan["items"][number];
+    const stop = out[k + 2] as DayPlan["items"][number];
+    if (meal.type !== "meal" || meal.lat == null || meal.lng == null || ride.type !== "transfer" || !/^Ride to /.test(ride.title) || stop.lat == null || stop.lng == null) continue;
+    if (kmBetween({ lat: meal.lat, lng: meal.lng }, { lat: stop.lat, lng: stop.lng }) > 1.5) continue;
+    const length = toMin(ride.end) - toMin(ride.start);
+    const mealLength = toMin(meal.end) - toMin(meal.start);
+    const earliest = k > 0 ? toMin((out[k - 1] as DayPlan["items"][number]).end) : 7 * 60;
+    // The ride goes where the meal was (or as early as the day allows); the meal follows it; the stop keeps its hour
+    // unless the meal now runs into it, in which case it starts when the meal ends.
+    const rideStart = Math.max(earliest, toMin(meal.start) - length);
+    const mealStart = rideStart + length;
+    const stopLength = toMin(stop.end) - toMin(stop.start);
+    const stopStart = Math.max(toMin(stop.start), mealStart + mealLength + 5);
+    out[k] = { ...ride, start: fmt(rideStart), end: fmt(mealStart) };
+    out[k + 1] = { ...meal, start: fmt(mealStart), end: fmt(mealStart + mealLength), travelMinFromPrev: 0 };
+    out[k + 2] = { ...stop, start: fmt(stopStart), end: fmt(stopStart + stopLength), travelMinFromPrev: defaultTravelMinutes({ lat: meal.lat, lng: meal.lng }, { lat: stop.lat, lng: stop.lng }) };
+    k += 2;
+  }
+  return out;
+}
+
+/** The words a meal carries when no table could be found for it: never a bare "Dinner" in a finished plan. */
+export const OPEN_MEAL = "your pick";
+
+/**
+ * Once tables have been chosen, a lunch or dinner that still has none says so in its own name ("Dinner near the
+ * riverfront: your pick") with a note, so it is a known gap and not a silent one. Breakfasts and airport meals are
+ * left as they are. Pure.
+ */
+export function labelOpenMeals(items: DayPlan["items"]): DayPlan["items"] {
+  return items.map((it, k) => {
+    if (it.type !== "meal" || it.placeId || it.title.includes("·") || !/^(lunch|dinner)$/i.test(it.title.trim())) return it;
+    const before = items.slice(0, k).reverse().find((x) => x.type === "activity" || x.type === "anchor" || (x.type === "transfer" && x.lat != null));
+    const where = before ? (before.type === "transfer" ? "your stay" : before.title) : "your stay";
+    return { ...it, title: `${it.title.trim()} near ${where}: ${OPEN_MEAL}`, note: "No table was found for this meal within reach: choose one on the day, or ask for dining to be looked at again." };
+  });
 }
 
 const toMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const fmt = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 /** The latest a meal may be pushed to start so that the traveler can actually get to it. */
 const MAX_STOP_SHIFT = 30;
+/** A table may add this much to the way between the stops around it, no more. */
+const MAX_DETOUR_KM = 6;
 export const LATEST_MEAL_START: Record<string, number> = { breakfast: 10 * 60, lunch: 15 * 60 + 30, dinner: 21 * 60 + 30 };
 
 /**

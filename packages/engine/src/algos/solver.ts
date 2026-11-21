@@ -188,6 +188,31 @@ function airportRide(airportCode: string, stay: Point, args: SolveArgs): { cost:
   const transit = Math.round(seat * party);
   return transit < taxi ? { cost: transit, how: `priced on the airport train or bus; a taxi is about $${taxi}` } : { cost: taxi, how: "priced as a taxi" };
 }
+/** Countries with a high-speed rail network that joins their main cities. */
+const FAST_RAIL = new Set(["JP", "FR", "ES", "IT", "DE", "CN", "KR", "TW"]);
+
+/**
+ * Getting from one base to the next, door to door, by what a traveler would take: a high-speed train between 150 and
+ * 800 km where the country has them (200 km/h over 1.35 times the straight line), a train or coach at 80 km/h
+ * otherwise, and a flight beyond 800 km (400 km where there is no fast rail): flight time plus two and a half hours.
+ * The fare is per kilometre by the country's cost level, for the whole party.
+ */
+export function intercity(km: number, country: string | null, people = 1): { mode: "fast train" | "train or coach" | "flight"; minutes: number; cost: number } {
+  const tier = costTier(country);
+  const fast = FAST_RAIL.has((country ?? "").toUpperCase());
+  const round5 = (m: number): number => Math.round(m / 5) * 5;
+  if (km > (fast ? 800 : 400)) {
+    const each = (tier === "high" ? 60 : tier === "medium" ? 45 : 30) + km * (tier === "high" ? 0.1 : tier === "medium" ? 0.08 : 0.06);
+    return { mode: "flight", minutes: round5((km / 750) * 60 + 150), cost: Math.round(each * people) };
+  }
+  if (fast && km >= 150) {
+    const each = km * (tier === "high" ? 0.26 : tier === "medium" ? 0.16 : 0.1);
+    return { mode: "fast train", minutes: round5(((km * 1.35) / 200) * 60), cost: Math.round(each * people) };
+  }
+  const each = km * 1.3 * (tier === "high" ? 0.2 : tier === "medium" ? 0.1 : 0.04);
+  return { mode: "train or coach", minutes: round5(((km * 1.3) / 80) * 60 + 20), cost: Math.round(each * people) };
+}
+
 /** Checking out and collecting bags, and the slack kept before it. */
 const CHECK_OUT_MIN = 15;
 const BREAKFAST_MIN = 45;
@@ -301,16 +326,17 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     } else if (prevBase.id !== base.id) {
       const from = homeOf(prevBase, args.stays);
       const start = Math.max(SOLVER.baseChangeStart, dayStart + 30);
-      // Between towns the local-road estimate is meaningless: a few hundred kilometres is a train or a drive, further is a flight.
+      // Between towns the local-road estimate is meaningless: it is a fast train where the country has them, a slower
+      // train or coach elsewhere, and a flight when it is far.
       const km = haversineKm(from, home);
-      // Regional lines and mountain buses are slower than a trunk route: 80 km/h under 300 km, 110 km/h beyond.
-      const minutes = km <= 60 ? tm(from, home) : km <= 300 ? Math.round((km / 80) * 60 + 60) : km <= 800 ? Math.round((km / 110) * 60 + 75) : Math.round((km / 700) * 60 + 210);
-      const how = km <= 60 ? "" : km <= 800 ? ` By train or road: about ${(minutes / 60).toFixed(1)} h door to door.` : ` This is a flight (book it separately): about ${(minutes / 60).toFixed(1)} h door to door.`;
+      const hop = km <= 60 ? null : intercity(km, AIRPORTS[args.route.entryAirport.trim().toUpperCase()]?.country ?? null, Math.max(1, args.partySize ?? 1));
+      const minutes = hop ? hop.minutes : tm(from, home);
+      const how = !hop ? "" : hop.mode === "flight" ? ` This is a flight (book it separately): about ${(minutes / 60).toFixed(1)} h door to door.` : ` By ${hop.mode === "fast train" ? "fast train" : "train or coach"}: about ${(minutes / 60).toFixed(1)} h door to door.`;
       const arrive = Math.min(MIN_PER_DAY - 1, start + minutes);
       before.push(item({
         id: `d${i}-transfer`, type: "transfer", title: `Transfer to ${base.name}`, start: fmtMin(start), end: fmtMin(arrive),
         lat: home.lat, lng: home.lng, placeId: home.placeId, note: `${from.name} to ${home.name}.${how} Check out after breakfast and drop your bags at the next stay.`,
-        cost: legCost(haversineKm(from, home), args),
+        cost: hop ? hop.cost : legCost(haversineKm(from, home), args),
       }));
       leave = arrive;
       flexibleMorning = false;
@@ -453,7 +479,9 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
     // Lunch out of town is eaten out there (40 min at most to find it); dinner waits for the whole ride back to the stay.
     const buffer = afterAct ? Math.min(m.key === "dinner" ? 75 : 40, Math.max(MEAL_BUFFER_MIN, tm(loc, day.home) - 5)) : 0;
     const start = ceilTo(Math.max(t + buffer, m.windowStart), SOLVER.stepMin);
-    return start + m.durationMin <= Math.min(m.windowEnd, day.end) ? { start, end: start + m.durationMin, travel: null } : null;
+    // (On the day of the flight home a meal eaten out by the last stop still leaves the ride back to the stay.)
+    const back = day.last && afterAct ? Math.max(0, tm(loc, day.home) - MEAL_BUFFER_MIN) : 0;
+    return start + m.durationMin <= Math.min(m.windowEnd, day.end - back) ? { start, end: start + m.durationMin, travel: null } : null;
   }
   const a = node.act;
   const travel = tm(loc, a);
@@ -472,7 +500,9 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
   // as late as it is open (never past 23:30). Everything the planner chose itself still ends by the day's end.
   // (An evening event with no published hours, a beach party or a silent disco, is treated the same way.)
   const lateBy = hours !== null ? Math.min(hours.close, hm(23, 30)) : a.bestTime === "evening" ? hm(23, 30) : null;
-  const lastEnd = node.late && !day.last && lateBy !== null ? Math.max(day.end, lateBy) : node.late ? day.end : Math.min(day.end, day.quietBy ?? day.end);
+  const quiet = node.late && !day.last && lateBy !== null ? Math.max(day.end, lateBy) : node.late ? day.end : Math.min(day.end, day.quietBy ?? day.end);
+  // On the day of the flight home the bags are at the stay: a stop ends early enough to get back to them.
+  const lastEnd = day.last ? quiet - tm(a, day.home) : quiet;
   let latest = lastEnd - a.durationMin;
   if (strictWindow && a.bestTime !== "any") {
     const [ws, we] = BEST_TIME_WINDOWS[a.bestTime];
@@ -829,7 +859,7 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
         title: a.name, start: fmtMin(p.start), end: fmtMin(p.end),
         activityId: a.id, placeId: a.placeId, lat: a.lat, lng: a.lng,
         travelMinFromPrev: p.travel,
-        note: [a.needsBooking ? "Book ahead." : null, a.price || !(a.indoor || a.needsBooking || HAS_HOURS.test(a.name)) ? null : "Ticket price not confirmed.", a.openDays === null && a.openHours === null && (a.indoor || HAS_HOURS.test(a.name)) ? "Opening days not confirmed: check before you go." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
+        note: [a.needsBooking ? "Book ahead." : null, a.price ? null : fixed.get(a.id)?.type === "anchor" && (a.bestTime === "evening" || a.openHours !== null) ? "Ticket not included: price not confirmed." : a.indoor || a.needsBooking || HAS_HOURS.test(a.name) ? "Ticket price not confirmed." : null, a.openDays === null && a.openHours === null && (a.indoor || HAS_HOURS.test(a.name)) ? "Opening days not confirmed: check before you go." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
         cost: a.price ? a.price.amount : null,
       });
     });

@@ -433,6 +433,63 @@ export function runChecks(input: CheckInput): CheckResult[] {
       add("route.long_exit_flagged", "major", minutes <= 150 || said, minutes > 150 ? `the last day's ride to the airport is ${minutes} min${said ? " and the route says so" : " and the route never said so"}` : "the last base is within reach of the airport");
     }
 
+    // 9. The airports on the day plan are those of the flight that was chosen, and a carrier is a name, not a remark.
+    if (flights) {
+      const arrivalItem = first?.items.find((it) => it.type === "arrival");
+      const leaving = last ? last.items.filter((it) => it.type === "departure" || (it.type === "transfer" && /airport/i.test(it.title))) : [];
+      const wrong = [arrivalItem && !arrivalItem.title.toUpperCase().includes(flights.outbound.to.toUpperCase()) ? `day 1 says "${arrivalItem.title}" but the flight lands at ${flights.outbound.to}` : "", ...leaving.filter((it) => !it.title.toUpperCase().includes(flights.inbound.from.toUpperCase())).map((it) => `the last day says "${it.title}" but the flight leaves from ${flights.inbound.from}`)].filter(Boolean);
+      add("flights.airports_match_plan", "blocker", wrong.length === 0, wrong.length ? short(wrong) : "the day plan uses the airports of the chosen flights");
+      const remarks = [flights.outbound.airline, flights.inbound.airline].filter((a): a is string => !!a && (/[()]/.test(a) || /\bnot\b|\bnonstop\b|\bfrom\b/i.test(a)));
+      const contradicts = [flights.outbound, flights.inbound].filter((l) => new RegExp(`\\bnot\\s+(?:from\\s+)?(${l.from}|${l.to})\\b`, "i").test(l.airline ?? ""));
+      add("flights.airline_is_a_name", contradicts.length ? "blocker" : "major", remarks.length === 0, remarks.length ? `the airline field carries a remark${contradicts.length ? " that contradicts the leg's own airport" : ""}: ${short(remarks)}` : "airlines are plain names");
+    }
+
+    // 10. A ride to a place comes before the first thing done there (a lunch by the beach is after the ride to the beach).
+    const lateRides: string[] = [];
+    for (const d of days) {
+      d.items.forEach((it, k) => {
+        if (it.type !== "transfer" || !/^Ride to /.test(it.title)) return;
+        const target = d.items[k + 1];
+        if (!target || !located(target)) return;
+        for (let b = k - 1; b >= 0; b--) {
+          const earlier = d.items[b];
+          if (!earlier || earlier.type === "transfer") break;
+          if (located(earlier) && km(earlier, target) <= 1.5) lateRides.push(`day ${d.index + 1}: "${earlier.title}" (${earlier.start}) is already at the place that "${it.title}" (${it.start}) rides to afterwards`);
+        }
+      });
+    }
+    add("days.ride_before_place", "major", lateRides.length === 0, lateRides.length ? short(lateRides) : "every ride comes before the first thing at its destination");
+
+    // 11. A total with unpriced tickets in it says so: never "all in".
+    const openTickets = days.flatMap((d) => d.items).filter((it) => isStop(it) && it.cost == null && /price not confirmed/i.test(it.note ?? ""));
+    const allIn = view.feed.filter((c) => c.payload.type === "message" && /\ball in\b/i.test(c.payload.text)).length;
+    const partialSaid = (view.budget.unpricedCount ?? 0) > 0;
+    add("budget.partial_total_labelled", "major", openTickets.length === 0 || (partialSaid && allIn === 0), openTickets.length === 0 ? "every scheduled ticket has a price" : `${openTickets.length} tickets have no price${partialSaid ? "" : ", the budget does not say so"}${allIn ? ', and a message calls the total "all in"' : ""}`);
+
+    // 12. A plan more than 5% over the traveler's own budget is locked only after they were asked.
+    if (view.budget.cap != null && view.budget.cap > 0 && view.trip.status === "ready") {
+      const overBy = view.budget.total - view.budget.cap;
+      const askedGate = view.feed.some((c) => c.payload.type === "gate" && c.payload.gate === "lock" && c.payload.accepted === true);
+      add("budget.over_cap_was_asked", "major", overBy <= view.budget.cap * 0.05 || askedGate, overBy > view.budget.cap * 0.05 ? `locked $${Math.round(overBy)} over the $${view.budget.cap} budget${askedGate ? " after the traveler chose to" : " without asking"}` : "the total is within the budget (or within 5% of it)");
+    }
+
+    // 13. A move between bases takes what the distance takes: not a crawl, not a teleport.
+    const moves: string[] = [];
+    for (let idx = 1; idx < days.length; idx++) {
+      const d = days[idx];
+      const prevDay = days[idx - 1];
+      if (!d || !prevDay || d.baseId === prevDay.baseId) continue;
+      const a = route.bases.find((b) => b.id === prevDay.baseId);
+      const b = route.bases.find((x) => x.id === d.baseId);
+      const move = d.items.find((it) => it.type === "transfer" && located(it));
+      if (!a || !b || !move) continue;
+      const dist = km(a, b);
+      const took = toMin(move.end) - toMin(move.start);
+      if (dist > 60 && (took > (dist / 45) * 60 + 90 || took < (dist / 300) * 60 + 20)) moves.push(`day ${d.index + 1}: ${a.name} to ${b.name} is ${Math.round(dist)} km and is timed at ${took} min`);
+      if (dist > 60 && (move.cost ?? 0) > dist * 0.45 * people + 80) moves.push(`day ${d.index + 1}: ${a.name} to ${b.name} is priced at $${move.cost} for ${people}`);
+    }
+    add("days.intercity_transfer_sane", "major", moves.length === 0, moves.length ? short(moves) : "moves between bases are timed and priced like the journeys they are");
+
     if (route.bases.length > 1) {
       const missingTransfer: string[] = [];
       for (let idx = 1; idx < days.length; idx++) {
@@ -463,12 +520,18 @@ export function runChecks(input: CheckInput): CheckResult[] {
       if (t.dietary.includes("vegetarian") && MEAT.test(`${p.dish ?? ""}`)) meat.push(`${p.name}: ${p.dish}`);
     }
     const unfilled: string[] = [];
+    const openMeals: string[] = [];
     for (const d of days) for (const it of d.items) {
       if (it.type !== "meal") continue;
       const meal = /dinner/i.test(it.title) ? "dinner" : /breakfast/i.test(it.title) ? "breakfast" : "lunch";
       if (/at the airport/i.test(it.title)) continue; // eaten airside: no table to choose
+      if (/your pick/i.test(it.title)) { openMeals.push(`day ${d.index + 1} ${meal}`); continue; }
       if (meal !== "breakfast" && !dining.some((p) => p.dayIndex === d.index && p.meal === meal)) unfilled.push(`day ${d.index + 1} ${meal}`);
     }
+    add("dining.open_meals_said", "minor", openMeals.length === 0, openMeals.length ? `meals marked as the traveler's own pick (no table within reach was found): ${short(openMeals, 6)}` : "no meal is left for the traveler to find");
+    // What a meal costs a head is believable for the place and the budget.
+    const dear = dining.filter((p) => (p.estCost ?? 0) / people > (brief.budget.level === "low" ? 60 : 250));
+    add("dining.estimates_sane", "major", dear.length === 0, dear.length ? `meal estimates out of range for a ${brief.budget.level}-budget trip: ${short(dear.map((p) => `${p.name} $${Math.round((p.estCost ?? 0) / people)} each`))}` : "meal estimates are in a believable range per person");
     add("dining.covers_every_meal", "major", unfilled.length === 0, unfilled.length ? `meals on the day plan with no place chosen: ${short(unfilled, 6)}` : "every lunch and dinner on the day plan has a place");
     const ids = dining.map((p) => p.id);
     const dupIds = ids.filter((id, idx) => ids.indexOf(id) !== idx);

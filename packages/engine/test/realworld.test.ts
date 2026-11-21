@@ -10,8 +10,10 @@ import { countryName, headForRoute, normalizeBrief } from "../src/brief";
 import { sameThing, sharesWord, stayBand } from "../src/context";
 import { defaultStartForMonth, monthChips, monthFromHint } from "../src/dates";
 import { describeDay, requestedHints, statedStart, summaryHolds, titleDay, withGroupCosts, withRequested } from "../src/days";
-import { LATEST_MEAL_START, settleDay } from "../src/algos/meals";
-import { minVisit } from "../src/algos/solver";
+import { LATEST_MEAL_START, labelOpenMeals, reachablePicks, rideFirst, settleDay } from "../src/algos/meals";
+import { intercity, minVisit } from "../src/algos/solver";
+import { rangeChips } from "../src/dates";
+import { faultsOf, totalText } from "../src/faults";
 import { longExitNote } from "../src/results";
 import { checkFlight, type FlightCheckContext } from "../src/flights";
 import { honestRoles } from "../src/ranking";
@@ -331,7 +333,12 @@ describe("the rhythm of the day and the map", () => {
     const r = solveDays({ startDate: "2027-04-05", route: japan, flights: null, stays: [], activities: [], anchors: [], pace: "moderate" as const });
     const move = r.days[2]!.items.find((i) => i.type === "transfer")!;
     expect(min(move.end) - min(move.start)).toBeLessThan(5 * 60); // about 370 km: under five hours door to door, not fifteen
-    expect(move.note).toContain("By train or road");
+    expect(move.note).toContain("By fast train");
+    // Tokyo to Kyoto is the bullet train: about two and a half hours door to door, at a rail fare.
+    expect(min(move.end) - min(move.start)).toBeGreaterThanOrEqual(135);
+    expect(min(move.end) - min(move.start)).toBeLessThanOrEqual(165);
+    expect(move.cost).toBeGreaterThan(60);
+    expect(move.cost).toBeLessThan(130);
     const twoCities = route([{ id: "rome", name: "Rome", nights: 2, lat: 41.9028, lng: 12.4964 }, { id: "barcelona", name: "Barcelona", nights: 1, lat: 41.3874, lng: 2.1686 }], "FCO", "BCN");
     const hop = solveDays({ startDate: "2026-12-11", route: twoCities, flights: null, stays: [], activities: [], anchors: [], pace: "moderate" as const }).days[2]!.items.find((i) => i.type === "transfer")!;
     expect(hop.note).toContain("This is a flight (book it separately)");
@@ -729,6 +736,99 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     expect(Math.max(...full) - Math.min(...full)).toBeLessThanOrEqual(1);
     expect(r.unusedActivityIds).toEqual([]);
     for (const d of r.days) expect(d.items.filter((i) => i.type === "free").length).toBeLessThanOrEqual(1);
+  });
+
+  it("times and prices a move between bases as the journey it is", () => {
+    const km = (a: [number, number], b: [number, number]): number => { const r = (x: number): number => (x * Math.PI) / 180; const h = Math.sin(r(b[0] - a[0]) / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(r(b[1] - a[1]) / 2) ** 2; return 6371 * 2 * Math.asin(Math.sqrt(h)); };
+    const tokyoKyoto = intercity(km([35.6812, 139.7671], [35.0116, 135.7681]), "JP", 2);
+    expect(tokyoKyoto.mode).toBe("fast train");
+    expect(tokyoKyoto.minutes).toBeGreaterThanOrEqual(135); // 2 h 15
+    expect(tokyoKyoto.minutes).toBeLessThanOrEqual(165); // 2 h 45
+    expect(tokyoKyoto.cost).toBeGreaterThan(150); // two seats on the Shinkansen, not $330
+    expect(tokyoKyoto.cost).toBeLessThan(230);
+    const romeFlorence = intercity(km([41.9028, 12.4964], [43.7696, 11.2558]), "IT", 1);
+    expect(romeFlorence.mode).toBe("fast train");
+    expect(romeFlorence.minutes).toBeGreaterThanOrEqual(90);
+    expect(romeFlorence.minutes).toBeLessThanOrEqual(120);
+    const hanoiDaNang = intercity(km([21.0278, 105.8342], [16.0544, 108.2022]), "VN", 1);
+    expect(hanoiDaNang.mode).toBe("flight");
+    expect(hanoiDaNang.minutes).toBeGreaterThanOrEqual(180);
+    expect(hanoiDaNang.minutes).toBeLessThanOrEqual(240);
+    expect(hanoiDaNang.cost).toBeGreaterThan(40);
+    expect(hanoiDaNang.cost).toBeLessThan(110);
+    // No fast rail and not far: a train or a coach at road speed.
+    expect(intercity(120, "VN", 1).mode).toBe("train or coach");
+    expect(intercity(120, "VN", 1).minutes).toBeGreaterThanOrEqual(120);
+  });
+
+  it("puts the ride before the first thing out there, drops a table the day no longer passes, and names a meal nobody found a table for", () => {
+    const it1 = (id: string, type: DayPlan["items"][number]["type"], title: string, start: string, end: string, at: { lat: number; lng: number } | null, extra: Partial<DayPlan["items"][number]> = {}): DayPlan["items"][number] => ({ id, type, title, start, end, activityId: type === "activity" ? id : null, placeId: null, lat: at?.lat ?? null, lng: at?.lng ?? null, travelMinFromPrev: null, note: null, cost: null, ...extra });
+    const ashvem = { lat: 15.6427, lng: 73.7172 };
+    const panjim = { lat: 15.4989, lng: 73.8278 };
+    // Goa, live: "Lunch at Hari Cafe, Ashvem Beach 12:00" and then "Ride to Ashvem Beach 13:15".
+    const fixed = rideFirst([it1("lunch", "meal", "Lunch · Hari Cafe", "12:00", "13:00", { lat: ashvem.lat + 0.001, lng: ashvem.lng }), it1("ride", "transfer", "Ride to Ashvem Beach", "13:15", "14:00", null, { cost: 9 }), it1("beach", "activity", "Ashvem Beach", "14:00", "17:00", ashvem)]);
+    expect(fixed.map((i) => i.title)).toEqual(["Ride to Ashvem Beach", "Lunch · Hari Cafe", "Ashvem Beach"]);
+    expect(min(fixed[0]!.end) - min(fixed[0]!.start)).toBe(45);
+    expect(fixed[0]!.cost).toBe(9);
+    expect(min(fixed[1]!.start)).toBeGreaterThanOrEqual(min(fixed[0]!.end));
+    expect(min(fixed[2]!.start)).toBeGreaterThanOrEqual(min(fixed[1]!.end));
+    // A lunch in town before a ride out of town is left alone.
+    const inTown = [it1("lunch", "meal", "Lunch · Ritz Classic", "12:00", "13:00", panjim), it1("ride", "transfer", "Ride to Ashvem Beach", "13:15", "14:00", null), it1("beach", "activity", "Ashvem Beach", "14:00", "17:00", ashvem)];
+    expect(rideFirst(inTown).map((i) => i.title)).toEqual(inTown.map((i) => i.title));
+
+    // Bali, live: lunch at the safari park's restaurant on a day that no longer goes to the safari park.
+    const pick = (id: string, name: string, at: { lat: number; lng: number }): DiningPick => ({ id, dayIndex: 0, meal: "lunch", name, placeId: `p-${id}`, lat: at.lat, lng: at.lng, dish: null, why: "", priceLevel: "$$", estCost: 30, needsBooking: false, rating: 4.5, photos: [], sources: [] });
+    const sanur = { lat: -8.6783, lng: 115.2636 };
+    const safari = { lat: -8.585, lng: 115.343 };
+    const day: DayPlan = { index: 0, date: "2027-07-04", baseId: "sanur", title: "", summary: "", items: [it1("beach", "activity", "Karang Beach", "09:00", "11:30", sanur), it1("l", "meal", "Lunch", "12:00", "13:00", null), it1("garden", "activity", "Big Garden Corner", "13:30", "15:00", { lat: sanur.lat + 0.005, lng: sanur.lng })] };
+    expect(reachablePicks([day], [pick("tsavo", "Tsavo Lion Restaurant", safari)])).toEqual([]);
+    expect(reachablePicks([day], [pick("near", "Warung Coconut Tree", { lat: sanur.lat + 0.002, lng: sanur.lng })]).map((x) => x.id)).toEqual(["near"]);
+    const merged = mergeDining([day], [pick("tsavo", "Tsavo Lion Restaurant", safari)]);
+    expect(merged[0]!.items[1]!.title).toBe("Lunch near Karang Beach: your pick");
+    expect(merged[0]!.items[1]!.note).toContain("No table was found");
+    // Breakfast and a named meal are left as they are.
+    expect(labelOpenMeals([it1("b", "meal", "Breakfast", "08:00", "08:45", null), it1("d", "meal", "Dinner · Soul Curry", "19:00", "20:00", panjim, { placeId: "x" })]).map((i) => i.title)).toEqual(["Breakfast", "Dinner · Soul Curry"]);
+  });
+
+  it("finds in code what must stop a lock: the wrong airport, an overlap, a day outside the dates; and says a total is partial", () => {
+    const it2 = (id: string, type: DayPlan["items"][number]["type"], title: string, start: string, end: string): DayPlan["items"][number] => ({ id, type, title, start, end, activityId: null, placeId: null, lat: null, lng: null, travelMinFromPrev: null, note: null, cost: null });
+    const days: DayPlan[] = [
+      { index: 0, date: "2026-12-18", baseId: "panjim", title: "", summary: "", items: [it2("a", "arrival", "Arrive at GOI", "13:40", "14:40"), it2("d0", "meal", "Dinner · Soul Curry", "19:00", "20:00")] },
+      { index: 1, date: "2026-12-21", baseId: "panjim", title: "", summary: "", items: [it2("l", "meal", "Lunch · Ritz Classic", "12:15", "13:15"), it2("o", "transfer", "Check out and collect your bags", "18:05", "18:20"), it2("r", "transfer", "Transfer to GOI airport", "18:20", "19:25"), it2("dep", "departure", "Depart from GOI", "19:25", "21:40")] },
+    ];
+    // Goa, live: the flight home leaves from Mopa (GOX); the plan drives to Dabolim (GOI).
+    const fl = flight(leg({ from: "BOM", to: "GOI", airline: "Air India Express", departLocal: "2026-12-18T12:30", arriveLocal: "2026-12-18T13:40", durationHours: 1.2 }), leg({ from: "GOX", to: "BOM", airline: "IndiGo", departLocal: "2026-12-21T21:40", arriveLocal: "2026-12-21T23:00", durationHours: 1.3 }), 260, "Nonstop");
+    const dates = { start: "2026-12-18", end: "2026-12-21" };
+    const found = faultsOf(days, fl, dates, true);
+    expect(found.map((f) => `${f.id}:${f.severity}`)).toEqual(["code:airports:blocker"]);
+    expect(found[0]!.detail).toContain("leaves from GOX");
+    expect(found[0]!.fix?.instruction).toContain("leaving from GOX");
+    // With the plan built around GOX there is nothing to block.
+    const right = days.map((d) => ({ ...d, items: d.items.map((i) => ({ ...i, title: i.type === "arrival" ? i.title : i.title.replace("GOI", "GOX") })) }));
+    expect(faultsOf(right, fl, dates, true)).toEqual([]);
+    // Two things at once; a day after the trip ends; a meal marked as the traveler's own pick.
+    const clash = right.map((d) => (d.index === 0 ? { ...d, items: [...d.items, it2("x", "activity", "Dona Paula", "19:30", "20:30")] } : d));
+    expect(faultsOf(clash, fl, dates, true).map((f) => f.id)).toEqual(["code:overlap"]);
+    expect(faultsOf(right.map((d) => (d.index === 1 ? { ...d, date: "2026-12-22" } : d)), fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:dates:blocker"]);
+    const open = right.map((d) => (d.index === 0 ? { ...d, items: d.items.map((i) => (i.id === "d0" ? { ...i, title: "Dinner near Ashvem Beach: your pick" } : i)) } : d));
+    expect(faultsOf(open, fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:open-meal:warning"]);
+    const bare = right.map((d) => (d.index === 0 ? { ...d, items: d.items.map((i) => (i.id === "d0" ? { ...i, title: "Dinner" } : i)) } : d));
+    expect(faultsOf(bare, fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:bare-meal:blocker"]);
+    expect(faultsOf(bare, fl, dates, false)).toEqual([]); // before dining is decided a plain "Dinner" is simply not chosen yet
+
+    expect(totalText("$774", 5)).toBe("$774 plus 5 tickets not priced");
+    expect(totalText("$774", 1)).toBe("$774 plus 1 ticket not priced");
+    expect(totalText("$774", 0)).toBe("$774 all in");
+  });
+
+  it("offers three concrete ranges when the traveler named only a month", () => {
+    const chips = rangeChips("2027-02", "2026-11-21", 4);
+    expect(chips.map((c) => c.label)).toEqual(["Feb 1–5 (early)", "Feb 15–19 (mid)", "Feb 22–26 (late)"]);
+    expect(chips.map((c) => c.value)).toEqual(["2027-02-01..2027-02-05", "2027-02-15..2027-02-19", "2027-02-22..2027-02-26"]);
+    // A weekend starts on a Friday.
+    expect(rangeChips("2027-03", "2026-11-21", 2).map((c) => c.value)).toEqual(["2027-03-05..2027-03-07", "2027-03-12..2027-03-14", "2027-03-26..2027-03-28"]);
+    // "Late February" by itself defaults to the last full week.
+    expect(defaultStartForMonth("2027-02", "2026-11-21", 4, "late February")).toBe("2027-02-22");
   });
 
   it("titles the trip after the places the chosen route really goes to", () => {

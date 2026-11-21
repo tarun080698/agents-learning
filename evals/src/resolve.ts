@@ -1,11 +1,15 @@
 import type { Db } from "@trip/engine";
 import type { Activity, DayPlan } from "@trip/protocol";
+import { readCarrier } from "../../packages/agents/src/flight_scout/run";
 import { perHead } from "../../packages/agents/src/logistics_officer/run";
 import { LONG_EXIT_MIN, longExitNote } from "../../packages/engine/src/results";
-import { mergeDining } from "../../packages/engine/src/algos/meals";
+import { mealCost } from "../../packages/agents/src/food_scout/run";
+import { mergeDining, reachablePicks } from "../../packages/engine/src/algos/meals";
 import { allActivities } from "../../packages/engine/src/context";
 import { describeDay, requestedHints, solve, titleDay } from "../../packages/engine/src/days";
+import { totalText } from "../../packages/engine/src/faults";
 import { loadState, type SolverHints } from "../../packages/engine/src/state";
+import { money } from "../../packages/engine/src/text";
 import { distanceKm } from "@trip/knowledge";
 import { chosen, hopMinutes } from "./checks";
 import type { JourneyResult } from "./traveler";
@@ -28,6 +32,16 @@ export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Ac
 
   const s = await db.begin("isolation level repeatable read read only", async (tx) => loadState(tx as never, journey.tripId));
   if (!s) throw new Error("trip state not found");
+  // The flight as the Flight Scout now returns it: a clean carrier name, and the airport the flight really uses.
+  const flightOpt = s.options.find((x) => x.data.kind === "flights" && x.status === "chosen");
+  const viewFlight = chosen(view, "flights");
+  if (flightOpt && flightOpt.data.kind === "flights") {
+    const f = flightOpt.data;
+    const out = readCarrier(f.outbound.airline ?? "", f.outbound.from, f.outbound.to);
+    const back = readCarrier(f.inbound.airline ?? "", f.inbound.from, f.inbound.to);
+    flightOpt.data = { ...f, outbound: { ...f.outbound, airline: out.airline || f.outbound.airline, to: out.to }, inbound: { ...f.inbound, airline: back.airline || f.inbound.airline, from: back.from } };
+    if (viewFlight) viewFlight.data = flightOpt.data;
+  }
   // A pool from a fresh Curator run (today's coverage rules) replaces the stored one when given.
   if (o.pool && s.meta.activities) s.meta.activities = { ...s.meta.activities, items: o.pool };
   // What the engine now says at the route stage about a last base far from the airport home.
@@ -83,6 +97,9 @@ export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Ac
     picks = picks.filter((x) => !stale.has(x.id));
     if (dining && dining.data.kind === "dining") dining.data = { ...dining.data, picks };
   }
+  // What a meal costs a head, as the Food Scout now caps it; and only the tables the new days still reach.
+  picks = reachablePicks(solved.days, picks.map((x) => ({ ...x, estCost: x.estCost == null ? x.estCost : mealCost(x.estCost, x.priceLevel, people, route.entryAirport, view.trip.brief.budget.level) })));
+  if (dining && dining.data.kind === "dining") dining.data = { ...dining.data, picks };
   const merged = mergeDining(solved.days, picks);
   const stops = (d: DayPlan | undefined): string => (d ? d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => i.activityId ?? i.title).join("|") : "");
   const after = merged.map((d) => {
@@ -100,6 +117,13 @@ export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Ac
     view.budget.total = Math.round((view.budget.total - line.amount + now) * 100) / 100;
     line.amount = now;
   }
+  const open = after.flatMap((d) => d.items).filter((i) => (i.type === "activity" || i.type === "anchor") && i.cost == null && /price not confirmed/i.test(i.note ?? "")).length;
+  if (open > 0) view.budget.unpricedCount = open; else delete view.budget.unpricedCount;
+  // The sentence said at the lock, as the engine now words it: never "all in" while tickets are unpriced.
+  for (const c of view.feed) {
+    if (c.payload.type === "message" && /^Locked as v\d+: .* all in\./.test(c.payload.text)) c.payload.text = c.payload.text.replace(/^(Locked as v\d+: )(.*?) all in\./, (_m, head: string) => `${head}${totalText(money(view.budget.total, view.budget.currency), open)}.`);
+  }
+  for (const c of journey.cards) if (c.type === "message") c.summary = c.summary.replace(/^(Locked as v\d+: )(.*?) all in\./, (_m, head: string) => `${head}${totalText(money(view.budget.total, view.budget.currency), open)}.`);
   if (journey.dossier) {
     journey.dossier.days = after;
     journey.dossier.budget = view.budget;

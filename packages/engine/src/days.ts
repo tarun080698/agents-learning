@@ -25,7 +25,7 @@ export function groupCost(price: Price | null | undefined, travelers: number): n
 }
 
 /** Facts the solver states about a stop that a rewritten note must not lose. */
-const KEPT = ["Ticket price not confirmed.", "Opening days not confirmed: check before you go.", "Book ahead."];
+const KEPT = ["Ticket price not confirmed.", "Ticket not included: price not confirmed.", "Opening days not confirmed: check before you go.", "Book ahead."];
 export function keepFacts(written: string | null | undefined, solved: string | null): string | null {
   if (written == null) return solved;
   const missing = KEPT.filter((f) => (solved ?? "").includes(f) && !written.includes(f));

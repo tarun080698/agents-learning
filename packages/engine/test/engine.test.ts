@@ -618,7 +618,8 @@ describe("degraded agents", () => {
     expect(await failAll("critic")).toBe(1); // final review without the Critic still totals the budget and can lock
     v = await view(tripId);
     const review = primary(v, "review");
-    expect(review.payload).toMatchObject({ canLock: true, findings: [] });
+    expect(review.payload.canLock).toBe(true);
+    expect(review.payload.findings.filter((f) => !f.id.startsWith("code:"))).toEqual([]);
     expect(review.payload.budget.total).toBeGreaterThan(1000);
     expect(v.crew.find((c) => c.id === "composer")?.state).toBe("failed");
     expect(v.slots.some((s) => s.status === "failed")).toBe(false);
