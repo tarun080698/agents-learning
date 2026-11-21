@@ -1,4 +1,4 @@
-import { ChecklistItem, DayPlan, DaysData, DiningData, DiningPick, FlightData, LogisticsData, RouteData, StayData, type Bookable, type Booking, type BookingRecord, type Dossier, type MapFeature } from "@trip/protocol";
+import { ChecklistItem, DayPlan, DaysData, DiningData, DiningPick, FlightData, LogisticsData, RouteData, StayData, type SignatureDish, type Bookable, type Booking, type BookingRecord, type Dossier, type MapFeature } from "@trip/protocol";
 import { dateRange, money } from "./format";
 import type { z } from "zod";
 
@@ -12,6 +12,8 @@ export interface DossierModel {
   stays: StayData[];
   days: DayPlan[];
   dining: DiningPick[];
+  /** "Dishes to try", when the dossier carries the dining option whole (older dossiers list only the picks). */
+  dishes: SignatureDish[];
   logistics: ChecklistItem[];
 }
 
@@ -41,7 +43,8 @@ export function readDossier(d: Dossier): DossierModel {
   let days = many(DayPlan, d.days);
   if (days.length === 0) for (const x of d.days) { const w = one(DaysData, x); if (w) days = days.concat(w.days); }
   let dining = many(DiningPick, d.dining);
-  if (dining.length === 0) for (const x of d.dining) { const w = one(DiningData, x); if (w) dining = dining.concat(w.picks); }
+  let dishes: SignatureDish[] = [];
+  if (dining.length === 0) for (const x of d.dining) { const w = one(DiningData, x); if (w) { dining = dining.concat(w.picks); dishes = dishes.concat(w.signatureDishes ?? []); } }
   let logistics = many(ChecklistItem, d.logistics);
   if (logistics.length === 0) for (const x of d.logistics) { const w = one(LogisticsData, x); if (w) logistics = logistics.concat(w.items); }
   return {
@@ -49,7 +52,7 @@ export function readDossier(d: Dossier): DossierModel {
     flights: one(FlightData, d.flights),
     stays: many(StayData, d.stays),
     days: [...days].sort((a, b) => a.index - b.index),
-    dining, logistics,
+    dining, dishes, logistics,
   };
 }
 

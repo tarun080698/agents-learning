@@ -39,8 +39,8 @@ export function buildDossierFixture(currency: string | null = null): Dossier {
  * The same dossier as the public share page gets it: only attached bookings, and nothing that identifies the
  * booking or the traveler (no code, name, price, address, terms or file).
  */
-export function buildSharedDossierFixture(currency: string | null = null): Dossier {
-  const d = buildDossierFixture(currency);
+export function buildSharedDossierFixture(currency: string | null = null, base: Dossier | null = null): Dossier {
+  const d = base ?? buildDossierFixture(currency);
   const bookings = (d.bookings ?? []).filter((b) => b.status === "attached").map((b) => ({
     ...b, mismatches: [], fileId: null, fileName: null,
     booking: { ...b.booking, confirmationCode: null, travelerNames: [], pricePaid: null, currency: null, address: null, cancellation: null },

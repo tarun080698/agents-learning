@@ -88,6 +88,78 @@ for (const scheme of ["light", "dark"] as const) {
       }
     });
 
+    /** Trips that are not made by air, and the newer cards: the budget question, getting there, a day plan that says what you do. */
+    test("ground travel and the readable day plan", async ({ page }, info) => {
+      test.skip(scheme === "dark", "light is enough for these");
+      const shoot = async (screen: string, full = false) => {
+        await page.screenshot({ path: path.join(OUT, `${screen}-${info.project.name}-${scheme}.jpg`), type: "jpeg", quality: 84, fullPage: full });
+      };
+      const open = async (query: string, at: string) => {
+        await page.goto(`/dev/studio?map=static&${query}`);
+        await expect(page.locator('[data-testid="studio"][data-hydrated="true"]')).toBeVisible();
+        await settle(page);
+        await scrollLaneTo(page, at);
+      };
+      await open("trip=boston&stage=ask", "b-ask");
+      await shoot("budget-ask");
+      await page.locator('[data-card-id="b-ask"]').getByRole("button", { name: "Mar 13–15" }).click();
+      await page.waitForTimeout(350);
+      await shoot("budget-ask-continue");
+      await open("trip=boston&stage=budget", "b-budget-msg");
+      await shoot("budget-only");
+
+      await open("trip=boston&stage=plan", "b-msg-getting");
+      await shoot("getting-there-boston");
+      await page.locator('[data-card-id="b-getting"]').getByRole("button", { name: "Compare" }).click();
+      await page.waitForTimeout(300);
+      await scrollLaneTo(page, "b-getting");
+      await shoot("getting-there-boston-compare");
+
+      await open("trip=goa", "g-msg");
+      await shoot("getting-there-goa");
+      await page.locator('[data-card-id="g-getting"]').getByRole("button", { name: "Compare" }).click();
+      await page.waitForTimeout(300);
+      await scrollLaneTo(page, "g-getting");
+      await shoot("getting-there-goa-compare");
+
+      await open("trip=boston&stage=plan", "b-days");
+      await shoot("day-plan");
+      await page.locator('[data-card-id="b-days"] [data-day="1"] > button').click();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => { const lane = document.querySelector<HTMLElement>('[data-testid="lane"]'); const el = lane?.querySelector<HTMLElement>('[data-card-id="b-days"] [data-day="1"]'); if (lane && el) lane.scrollTop += el.getBoundingClientRect().top - lane.getBoundingClientRect().top - 8; });
+      await page.waitForTimeout(350);
+      await shoot("day-plan-day2");
+      await scrollLaneTo(page, "b-dining");
+      await shoot("dining-dishes");
+      await scrollLaneTo(page, "b-checklist");
+      await shoot("checklist-getting-around");
+
+      await open("trip=boston&stage=refined", "b-user-refine");
+      await shoot("refine-could-not");
+
+      await open("trip=boston&stage=done", "b-reveal");
+      await page.evaluate(() => { const lane = document.querySelector<HTMLElement>('[data-testid="lane"]'); if (lane) lane.scrollTop = lane.scrollHeight; });
+      await page.waitForTimeout(450);
+      await shoot("locked-boston");
+
+      for (const [shot, url] of [["dossier-itinerary-boston", "/dev/dossier?map=static&trip=boston"], ["dossier-getting-there-boston", "/dev/dossier?map=static&trip=boston&tab=stays"], ["dossier-dining-boston", "/dev/dossier?map=static&trip=boston&tab=dining"], ["dossier-checklist-boston", "/dev/dossier?map=static&trip=boston&tab=checklist"], ["dossier-booking-boston", "/dev/dossier?map=static&trip=boston&tab=booking"]] as const) {
+        await page.goto(url);
+        await expect(page.locator('[data-testid="dossier"][data-hydrated="true"]')).toBeVisible();
+        await settle(page);
+        await page.evaluate(() => { const tabs = document.querySelector("[data-tab-strip]"); if (tabs) window.scrollTo(0, tabs.getBoundingClientRect().top + window.scrollY - 8); });
+        await page.waitForTimeout(300);
+        await shoot(shot);
+      }
+      await page.goto("/dev/dossier?map=static&trip=boston");
+      await settle(page);
+      await shoot("dossier-itinerary-boston-full", true);
+      await page.goto("/dev/share?map=static&trip=boston");
+      await settle(page);
+      await page.locator("[data-testid='storyboard'] li[data-day='0']").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      await shoot("share-days-boston");
+    });
+
     test("other screens", async ({ page }, info) => {
       const shoot = async (screen: string) => {
         if (scheme === "dark" && !DARK_ONLY.has(screen)) return;

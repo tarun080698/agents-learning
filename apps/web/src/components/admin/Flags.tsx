@@ -14,6 +14,17 @@ const stamp = (iso: string | undefined): string | null => {
 };
 const optionsOf = (spec: FlagSpec) => (spec.kind === "choice" ? spec.options : []);
 
+/** Flags whose name on this page says more than the engine's own label: what it uses and that it is billed. */
+const LABELS: Partial<Record<FlagKey, string>> = {
+  "ask.budget": "Ask for the budget (one optional question)",
+  "days.measured_travel": "Measured travel times (uses Google Routes, costs money)",
+};
+const labelOf = (spec: FlagSpec): string => LABELS[spec.key] ?? spec.label;
+/** What turning a paid flag on means, for the confirmation: who is billed, and from when. */
+const PAID_NOTE: Partial<Record<FlagKey, string>> = {
+  "days.measured_travel": "Every day plan composed from now on is billed by Google Routes, on every trip.",
+};
+
 function Switch({ on, disabled, labelledBy, onChange }: { on: boolean; disabled: boolean; labelledBy: string; onChange: (next: boolean) => void }) {
   return (
     <button
@@ -84,7 +95,7 @@ export function FeatureFlags({ initial }: { initial: FlagSettings }) {
       setData(payload);
       const now = flagValueLabel(payload.values[spec.key], optionsOf(spec));
       const when = payload.journey.includes(spec.key) ? "Trips created from now on get it." : "It applies at once.";
-      setMessage({ tone: "ok", text: payload.overridden.includes(spec.key) ? `${spec.label}: ${now}. ${when}` : `${spec.label} is back to its default (${now}). ${when}` });
+      setMessage({ tone: "ok", text: payload.overridden.includes(spec.key) ? `${labelOf(spec)}: ${now}. ${when}` : `${labelOf(spec)} is back to its default (${now}). ${when}` });
     } catch (err) {
       setMessage({ tone: "error", text: err instanceof Error ? err.message : "Could not save." });
     } finally {
@@ -121,7 +132,7 @@ export function FeatureFlags({ initial }: { initial: FlagSettings }) {
                 <li key={key} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-3 last:border-0" data-testid="flag-row" data-key={key} data-overridden={overridden} data-value={String(value)}>
                   <div className="min-w-0 flex-1 basis-[250px]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span id={labelId} className="text-[14px] font-semibold">{spec.label}</span>
+                      <span id={labelId} className="text-[14px] font-semibold" data-testid="flag-label">{labelOf(spec)}</span>
                       {costs ? <span className={cn(pill, "bg-warn-soft text-warn")} data-testid="flag-costs">Costs money</span> : null}
                       {overridden ? <span className={cn(pill, "bg-accent-soft text-accent-deep")} data-testid="flag-changed">Changed</span> : <span className={cn(pill, "bg-sunken text-ink-2")} data-testid="flag-default">Default</span>}
                     </div>
@@ -135,14 +146,14 @@ export function FeatureFlags({ initial }: { initial: FlagSettings }) {
                     {spec.kind === "boolean" ? (
                       <Switch on={value === true} disabled={disabled} labelledBy={labelId} onChange={(next) => { if (next && costs) setConfirming(key); else void save(spec, next); }} />
                     ) : spec.kind === "number" ? (
-                      <NumberStepper value={Number(value)} min={spec.min} max={spec.max} label={spec.label} disabled={disabled} labelledBy={labelId} onChange={(next) => void save(spec, next)} />
+                      <NumberStepper value={Number(value)} min={spec.min} max={spec.max} label={labelOf(spec)} disabled={disabled} labelledBy={labelId} onChange={(next) => void save(spec, next)} />
                     ) : (
                       <Choice value={String(value)} options={spec.options} disabled={disabled} labelledBy={labelId} onChange={(next) => void save(spec, next)} />
                     )}
                     {overridden ? (
                       <button
                         type="button" disabled={disabled} onClick={() => void save(spec, fallback)} data-testid="flag-reset"
-                        aria-label={`Reset ${spec.label} to the default, ${flagValueLabel(fallback, optionsOf(spec))}`}
+                        aria-label={`Reset ${labelOf(spec)} to the default, ${flagValueLabel(fallback, optionsOf(spec))}`}
                         className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line-strong px-3 text-[13px] font-semibold text-ink hover:bg-sunken disabled:opacity-50 desk:h-9"
                       >
                         <RotateCcw size={13} aria-hidden />Reset
@@ -150,8 +161,8 @@ export function FeatureFlags({ initial }: { initial: FlagSettings }) {
                     ) : null}
                   </div>
                   {confirming === key ? (
-                    <div role="group" aria-label={`Confirm: turn on ${spec.label}`} className="flex w-full flex-wrap items-center gap-2 rounded-2xl border border-warn/40 bg-warn-soft px-3 py-2.5" data-testid="flag-confirm">
-                      <p className="min-w-0 flex-1 basis-[220px] text-[13px] leading-snug text-ink"><b className="font-semibold">This spends money.</b> {spec.help} It applies at once, to every trip the monitor checks.</p>
+                    <div role="group" aria-label={`Confirm: turn on ${labelOf(spec)}`} className="flex w-full flex-wrap items-center gap-2 rounded-2xl border border-warn/40 bg-warn-soft px-3 py-2.5" data-testid="flag-confirm">
+                      <p className="min-w-0 flex-1 basis-[220px] text-[13px] leading-snug text-ink"><b className="font-semibold">This spends money.</b> {spec.help} {PAID_NOTE[key] ?? "It applies at once, to every trip the monitor checks."}</p>
                       <button
                         type="button" autoFocus disabled={disabled}
                         // Back to the switch it came from, so a keyboard user is not dropped at the top of the page.

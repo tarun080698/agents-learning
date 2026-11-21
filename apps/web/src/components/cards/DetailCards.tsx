@@ -1,7 +1,7 @@
 "use client";
 
-import type { Card, CardPayload, ChecklistItem, DiningPick } from "@trip/protocol";
-import { BellRing, CalendarClock, Check, HeartPulse, IdCard, Landmark, Luggage, Minus, Plus, ShieldCheck, Signal, TrainFront, TriangleAlert, Umbrella, Wallet, type LucideIcon } from "lucide-react";
+import type { Card, CardPayload, ChecklistItem, DiningPick, SignatureDish } from "@trip/protocol";
+import { BellRing, CalendarClock, Check, HeartPulse, IdCard, Landmark, Luggage, Minus, Navigation, Plus, ShieldCheck, Signal, Soup, TrainFront, TriangleAlert, Umbrella, Wallet, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/cn";
 import { dayColor, plural, shortDate } from "@/lib/format";
@@ -15,6 +15,44 @@ import { CardShell, Collapsed } from "./Shell";
 type Of<T extends CardPayload["type"]> = Extract<CardPayload, { type: T }>;
 
 /* ------------------------------------------------------------------ dining */
+
+/** The signature dishes of the option a dining card shows (the card itself carries only the picks). */
+export function dishesOf(options: Record<string, { data: { kind: string; signatureDishes?: SignatureDish[] } }>, optionId: string): SignatureDish[] {
+  const d = options[optionId]?.data;
+  return d && d.kind === "dining" ? d.signatureDishes ?? [] : [];
+}
+
+/**
+ * "Dishes to try": what the place is known for, and where on this trip each one is eaten. A dish no meal could
+ * hold is still named, and says so, so the traveler can look for it themselves.
+ */
+export function DishesToTry({ dishes, picks, className }: { dishes: SignatureDish[]; picks: DiningPick[]; className?: string }) {
+  if (dishes.length === 0) return null;
+  const at = (d: SignatureDish): DiningPick | null => (d.placeId ? picks.find((p) => p.placeId === d.placeId) ?? null : null);
+  return (
+    <section className={cn("rounded-2xl border border-line bg-paper/50 p-3.5", className)} aria-label="Dishes to try" data-testid="dishes-to-try">
+      <h4 className="eyebrow mb-2 flex items-center gap-1.5"><Soup size={12} aria-hidden />Dishes to try</h4>
+      <ul className="grid gap-x-5 gap-y-2.5 desk:grid-cols-2">
+        {dishes.map((d, i) => {
+          const where = at(d);
+          return (
+            <li key={`${d.dish}#${i}`} className="min-w-0" data-dish={d.dish} data-covered={where ? "true" : "false"}>
+              <div className="font-display text-[18px] italic leading-tight text-ink">{d.dish}</div>
+              {where ? (
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-ink-2">
+                  <span className="grid size-[18px] place-items-center rounded-[6px] font-display text-[11px] leading-none text-day-ink" style={{ background: dayColor(where.dayIndex) }}><span className="sr-only">Day </span>{where.dayIndex + 1}</span>
+                  <span>{where.meal} at <b className="font-semibold text-ink">{where.name}</b></span>
+                </div>
+              ) : <div className="mt-0.5 text-[12.5px] text-ink-3">Not on a table yet: look for it yourself</div>}
+              {d.note ? <p className="mt-0.5 text-[12.5px] leading-snug text-ink-3">{d.note}</p> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function DiningList({ picks }: { picks: DiningPick[] }) {
   const byDay = new Map<number, DiningPick[]>();
   for (const p of picks) byDay.set(p.dayIndex, [...(byDay.get(p.dayIndex) ?? []), p]);
@@ -39,7 +77,7 @@ export function DiningList({ picks }: { picks: DiningPick[] }) {
                     <span className="font-mono text-[11px] text-ink-3" aria-label={`Price level ${p.priceLevel.length} of 3`}>{p.priceLevel}</span>
                   </span>
                 </div>
-                <p className="text-[13px] leading-snug text-ink-2">{p.why}</p>
+                {p.dish ? <p className="text-[13px] leading-snug text-ink-2">{p.why}</p> : <PickFacts why={p.why} />}
               </li>
             ))}
           </ul>
@@ -49,8 +87,24 @@ export function DiningList({ picks }: { picks: DiningPick[] }) {
   );
 }
 
+/**
+ * A table matched in code has no dish to lead with: its reason is a line of facts ("Vietnamese · rated 4.6 by 800,
+ * 5 min from where you are. ≈ $12 each"). Those read better as what they are: the kind of place, then the facts.
+ */
+function PickFacts({ why }: { why: string }) {
+  const m = /^([^·.]{2,40})\s·\s(.+)$/.exec(why.trim());
+  if (!m) return <p className="text-[13px] leading-snug text-ink-2">{why}</p>;
+  const facts = (m[2] ?? "").split(/(?<=[^\d])\.\s+|,\s+(?=\d)/).map((x) => x.trim().replace(/\.$/, "")).filter(Boolean);
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] leading-snug text-ink-2" data-testid="pick-facts">
+      <span className="rounded-full bg-sunken px-2 py-[1px] font-semibold text-ink">{(m[1] ?? "").trim()}</span>
+      {facts.map((f, i) => <span key={`${f}#${i}`} className="whitespace-nowrap">{i > 0 ? <span className="mr-1.5 text-ink-3" aria-hidden>·</span> : null}{f.charAt(0).toUpperCase() + f.slice(1)}</span>)}
+    </p>
+  );
+}
+
 export function DiningCard({ card, payload, collapsed }: { card: Card; payload: Of<"dining">; collapsed: boolean }) {
-  const { act, activeCardId } = useStudio();
+  const { act, activeCardId, view } = useStudio();
   const [expanded, setExpanded] = useState(false);
   const accept = () => { if (!payload.accepted) void act({ type: "accept", cardId: card.id }); };
   useCardKeys(activeCardId === card.id && !payload.accepted, { Enter: accept, y: accept });
@@ -62,6 +116,7 @@ export function DiningCard({ card, payload, collapsed }: { card: Card; payload: 
   return (
     <CardShell eyebrow="Dining" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : booking > 0 ? <Pill tone="warn" className="!py-0.5 !text-[11px]">{booking} to book ahead</Pill> : null}>
       <p className="mb-4 font-display text-[22px] leading-tight">{payload.summary}</p>
+      <DishesToTry dishes={dishesOf(view.options, payload.optionId)} picks={payload.picks} className="mb-4" />
       <DiningList picks={payload.picks} />
       {!payload.accepted ? (
         <div className="mt-4 flex items-center gap-3">
@@ -83,8 +138,33 @@ const CHOICE: Record<NonNullable<ChecklistItem["choice"]>, { label: string; done
   done: { label: "Done already", done: "Done", icon: Check },
 };
 
-export function ChecklistRows({ items, onSet }: { items: ChecklistItem[]; onSet?: (itemId: string, choice: NonNullable<ChecklistItem["choice"]>) => void }) {
+/** "Getting around <base>": advice for one base, not something to tick off. */
+export const isGettingAround = (it: Pick<ChecklistItem, "id">): boolean => it.id.startsWith("getting-around-");
+
+/** How to move about once there, one block per base: reading, set apart from the to-dos. */
+export function GettingAround({ items, className }: { items: ChecklistItem[]; className?: string }) {
+  if (items.length === 0) return null;
   return (
+    <section className={cn("rounded-2xl bg-info-soft/60 p-3.5", className)} aria-label="Getting around" data-testid="getting-around">
+      <h4 className="eyebrow mb-2 flex items-center gap-1.5 !text-info"><Navigation size={12} aria-hidden />Getting around · good to know</h4>
+      <ul className="space-y-3">
+        {items.map((it, i) => (
+          <li key={`${it.id}#${i}`} className="min-w-0" data-item={it.id} data-info>
+            <div className="text-[14.5px] font-semibold text-ink">{it.title.replace(/^getting around\s+/i, "")}</div>
+            <p className="mt-0.5 text-[13px] leading-snug text-ink-2">{it.detail}</p>
+            <Sources sources={it.sources} className="mt-1" />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function ChecklistRows({ items: all, onSet }: { items: ChecklistItem[]; onSet?: (itemId: string, choice: NonNullable<ChecklistItem["choice"]>) => void }) {
+  const items = all.filter((it) => !isGettingAround(it));
+  const around = all.filter(isGettingAround);
+  return (
+    <>
     <ul className="divide-y divide-line">
       {items.map((it, i) => {
         const Icon = CATEGORY_ICON[it.category];
@@ -126,6 +206,8 @@ export function ChecklistRows({ items, onSet }: { items: ChecklistItem[]; onSet?
         );
       })}
     </ul>
+    <GettingAround items={around} className={items.length > 0 ? "mt-4" : undefined} />
+    </>
   );
 }
 
@@ -135,9 +217,10 @@ export function ChecklistCard({ card, payload, collapsed }: { card: Card; payloa
   const accept = () => { if (!payload.accepted) void act({ type: "accept", cardId: card.id }); };
   useCardKeys(activeCardId === card.id && !payload.accepted, { Enter: accept, y: accept });
   const withDeadline = payload.items.filter((i) => i.deadline).length;
+  const todo = payload.items.filter((i) => !isGettingAround(i)).length;
 
   if (collapsed && !expanded) {
-    return <Collapsed label="Before you go" value={`${plural(payload.items.length, "item")} sorted`} note={withDeadline > 0 ? `${withDeadline} with a deadline` : undefined} onExpand={() => setExpanded(true)} action={{ label: "Change", onClick: () => void act({ type: "reopen", slotId: payload.slotId }) }} />;
+    return <Collapsed label="Before you go" value={`${plural(todo, "item")} sorted`} note={withDeadline > 0 ? `${withDeadline} with a deadline` : undefined} onExpand={() => setExpanded(true)} action={{ label: "Change", onClick: () => void act({ type: "reopen", slotId: payload.slotId }) }} />;
   }
   return (
     <CardShell eyebrow="Before you go" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : null}>

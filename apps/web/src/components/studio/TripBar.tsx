@@ -1,8 +1,10 @@
 "use client";
 
 import type { TripView } from "@trip/protocol";
-import { FlaskConical, LayoutList, Pencil, Plane } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FlaskConical, LayoutList, MapPin, Pencil, Plane } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { budgetChoices } from "@/lib/brief";
+import { cityOf, groundInPlay } from "@/lib/travel";
 import { cn } from "@/lib/cn";
 import { useEscape } from "@/lib/useEscape";
 import { clock, dateRange, isLockedStatus, money, plural, shortTitle, statusLabel, tripStatus } from "@/lib/format";
@@ -122,7 +124,10 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
   }, [saved, toast, scrollToSlot]);
 
   const origin = view.trip.brief.origin;
-  const from = origin?.airport ?? origin?.city ?? null;
+  // By air the origin is an airport; once a train, a coach or the car is in play it is the city the traveler leaves.
+  const ground = useMemo(() => groundInPlay(view), [view]);
+  const from = ground ? (origin?.city ?? (origin?.airport ? cityOf(origin.airport) : null)) : (origin?.airport ?? origin?.city ?? null);
+  const budgetChips = useMemo(() => budgetChoices(view.feed), [view.feed]);
   const { budget, progress } = view;
   const dates = dateRange(view.trip.brief.dates.start, view.trip.brief.dates.end);
   const ready = isLockedStatus(view.trip.status) && !view.trip.amending;
@@ -156,16 +161,16 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
         </button>
         {from ? (
           <button
-            type="button" onClick={() => toggleDetails("origin")} aria-label={`Flying from ${from}. Change the origin airport`} title="Change where you fly from"
+            type="button" onClick={() => toggleDetails("origin")} aria-label={ground ? `Leaving from ${from}. Change where you leave from` : `Flying from ${from}. Change the origin airport`} title={ground ? "Change where you leave from" : "Change where you fly from"}
             className="group hidden h-8 shrink-0 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-ink hover:text-ink min-[1320px]:inline-flex" data-testid="origin-chip"
           >
-            <Plane size={12} className="text-ink-3" aria-hidden />From <b className={cn("font-semibold text-ink", origin?.airport && "font-mono font-medium tracking-wide")}>{from}</b>
+            {ground ? <MapPin size={12} className="text-ink-3" aria-hidden /> : <Plane size={12} className="text-ink-3" aria-hidden />}From <b className={cn("font-semibold text-ink", !ground && origin?.airport && "font-mono font-medium tracking-wide")}>{from}</b>
             <Pencil size={11} className="text-ink-3 group-hover:text-ink" aria-hidden />
           </button>
         ) : null}
         {view.mock ? <DemoBadge /> : null}
       </div>
-      <TripDetails open={details.open} rate={m.display} brief={view.trip.brief} note={view.mock ? DEMO_NOTE : null} focus={details.focus} onClose={closeDetails} onSave={(p, a) => void saveDetails(p, a)} saving={saving} anchor={anchor} />
+      <TripDetails open={details.open} rate={m.display} brief={view.trip.brief} note={view.mock ? DEMO_NOTE : null} focus={details.focus} onClose={closeDetails} onSave={(p, a) => void saveDetails(p, a)} saving={saving} anchor={anchor} budgetChips={budgetChips} ground={ground} />
 
       <div className="flex shrink-0 items-center gap-2" title={`${progress.decided} of ${progress.required} decisions made`}>
         <ProgressRing value={progress.decided} total={progress.required} size={36}>{progress.decided}/{progress.required}</ProgressRing>

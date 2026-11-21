@@ -209,3 +209,90 @@ export function previewBrief(brief: Brief, patch: Record<string, unknown>): Brie
   if (patch.pace === "relaxed" || patch.pace === "moderate" || patch.pace === "packed") next.pace = patch.pace;
   return next;
 }
+
+/* ------------------------------------------------------------------ the budget question (optional, never a blocker) */
+
+/** The one question a traveler may leave unanswered. */
+export const BUDGET_Q = "budget";
+export const BUDGET_SKIP = "skip";
+
+/** Questions that never hold the trip up: the card can be sent without them. */
+export const isOptionalQuestion = (id: string): boolean => id === BUDGET_Q;
+
+/** The budget prompt without its "(optional, in USD)" tail, and the currency that tail names. */
+export function readBudgetPrompt(prompt: string): { question: string; currency: string | null } {
+  const m = /\s*\(([^)]*)\)\s*$/.exec(prompt);
+  const tail = m?.[1] ?? "";
+  const question = (m ? prompt.slice(0, m.index) : prompt).trim();
+  return { question: question || prompt, currency: /\bin\s+([A-Za-z]{3})\b/.exec(tail)?.[1]?.toUpperCase() ?? null };
+}
+
+/**
+ * The cap a budget choice stands for, in the trip's own currency: "under:1700" and "range:900-1700" are both a
+ * ceiling of 1,700; "skip" is no ceiling (null). Anything else is not a chip (undefined).
+ */
+export function capOfChoice(value: string): number | null | undefined {
+  const v = value.trim().toLowerCase();
+  if (v === BUDGET_SKIP) return null;
+  const under = /^under:(\d+(?:\.\d+)?)$/.exec(v);
+  if (under) return Number(under[1]);
+  const range = /^range:(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(v);
+  return range ? Number(range[2]) : undefined;
+}
+
+const SYMBOLS: [RegExp, string][] = [[/€|\beuros?\b|\beur\b/i, "EUR"], [/£|\bpounds?\b|\bgbp\b/i, "GBP"], [/₹|\brupees?\b|\binr\b/i, "INR"], [/¥|\byen\b|\bjpy\b/i, "JPY"], [/\$|\bdollars?\b|\busd\b/i, "USD"]];
+
+/**
+ * A typed amount ("$2,400", "2.5k", "€1,800") as a cap in the trip's currency, for an edit made outside the question
+ * card. A bare number is in the currency prices are shown in. Undefined when it cannot be read with what the page
+ * knows (no number, or a currency there is no rate for): the caller then says it in words instead.
+ */
+export function readAmount(text: string, base: string, display: { currency: string; rate: number } | null | undefined): number | undefined {
+  const v = text.trim();
+  const m = /(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/i.exec(v);
+  if (!m) return undefined;
+  const n = Number((m[1] ?? "").replace(/,/g, "")) * (m[2] ? 1000 : 1);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const home = base.toUpperCase();
+  const shown = display && display.rate > 0 ? display.currency.toUpperCase() : null;
+  const named = SYMBOLS.find(([re]) => re.test(v))?.[1] ?? null;
+  const inCurrency = named ?? shown ?? home;
+  if (inCurrency === home) return n >= 50 ? Math.round(n) : undefined;
+  if (shown && inCurrency === shown && display) { const cap = Math.round(n / display.rate); return cap >= 50 ? cap : undefined; }
+  return undefined;
+}
+
+/** True when a typed budget has a number in it at all (the engine does the real reading). */
+export const looksLikeAmount = (text: string): boolean => /\d/.test(text) || /^(no limit|not sure|skip)\b/i.test(text.trim());
+
+/**
+ * The `edit_brief` patch for a new whole-trip cap, with the chip that goes with it: the engine drops the old budget
+ * chip when the budget changes, so the new one travels with the change ("Under $2,400", or the assumed level again).
+ */
+export function budgetCapPatch(brief: Brief, cap: number | null): { patch: Record<string, unknown>; label: string } {
+  const currency = brief.budget.currency || "USD";
+  const level = brief.budget.level;
+  const label = cap != null ? `Under ${formatCap(cap, currency)}` : `${level === "low" ? "Low" : level === "high" ? "High" : "Mid"} budget (assumed)`;
+  const assumption: Assumption = { field: BUDGET_Q, label, confidence: cap != null ? 1 : 0.5, source: cap != null ? "stated" : "default" };
+  return { patch: { budget: { cap }, assumptions: [...brief.assumptions.filter((a) => a.field !== BUDGET_Q), assumption] }, label };
+}
+
+function formatCap(n: number, currency: string): string {
+  const sym: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", INR: "₹", JPY: "¥", AUD: "A$", CAD: "C$", SGD: "S$" };
+  const v = Math.round(n).toLocaleString("en-US");
+  const s = sym[currency.toUpperCase()];
+  return s ? `${s}${v}` : `${v} ${currency.toUpperCase()}`;
+}
+
+export interface BudgetChoice { value: string; label: string }
+
+/** The whole-trip ranges the engine worked out for this trip, wherever the feed still carries them (newest first). */
+export function budgetChoices(feed: { payload: { type: string; questions?: { id: string; chips: BudgetChoice[] }[] } }[]): BudgetChoice[] {
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const p = feed[i]?.payload;
+    if (p?.type !== "ask") continue;
+    const q = p.questions?.find((x) => x.id === BUDGET_Q && x.chips.length > 0);
+    if (q) return q.chips;
+  }
+  return [];
+}

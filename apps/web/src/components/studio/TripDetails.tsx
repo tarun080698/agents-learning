@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { airportByCode, searchAirports } from "@/lib/airports";
-import { BUDGET_LABEL, PACE_LABEL, briefChange, draftFromBrief, withNights, withRange, type BriefDraft } from "@/lib/brief";
+import { BUDGET_LABEL, BUDGET_SKIP, PACE_LABEL, briefChange, capOfChoice, draftFromBrief, parseCap, withNights, withRange, type BriefDraft, type BudgetChoice } from "@/lib/brief";
 import { cn } from "@/lib/cn";
 import { useIsDesk } from "@/lib/useIsDesk";
 import { dateRange, plural } from "@/lib/format";
@@ -105,8 +105,8 @@ function ArchiveTrip() {
   );
 }
 
-function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
-  brief: Brief; focus: DetailsFocus; note: string | null; rate: DisplayRate | null; onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; onCancel: () => void; saving: boolean;
+function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate, budgetChips, ground }: {
+  brief: Brief; focus: DetailsFocus; note: string | null; rate: DisplayRate | null; budgetChips: BudgetChoice[]; ground: boolean; onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; onCancel: () => void; saving: boolean;
 }) {
   const [d, setD] = useState<BriefDraft>(() => draftFromBrief(brief));
   const [calendar, setCalendar] = useState(focus === "dates");
@@ -117,6 +117,10 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
   const change = useMemo(() => briefChange(brief, d), [brief, d]);
   const dirty = Object.keys(change.patch).length > 0;
   const base = brief.budget.currency.toUpperCase();
+  const people = d.adults + d.children;
+  const ranges = budgetChips.filter((c) => c.value !== BUDGET_SKIP && capOfChoice(c.value) != null);
+  const parsedCap = parseCap(d.cap);
+  const typedCap = typeof parsedCap === "number" ? parsedCap : null;
 
   useEffect(() => {
     const el = focus === "destination" ? destRef.current : focus === "origin" ? airportRef.current : null;
@@ -144,7 +148,7 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
   return (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }} data-testid="trip-details-form" noValidate>
       {note ? <p className="rounded-xl bg-warn-soft px-3 py-2 text-[12px] leading-snug text-warn min-[1040px]:hidden" data-testid="details-demo-note">{note}</p> : null}
-      <Field label="Flying from" htmlFor={`${id}-airport`} hint="Changing this only re-checks flights">
+      <Field label={ground ? "Leaving from" : "Flying from"} htmlFor={`${id}-airport`} hint={ground ? "Changing this only re-checks how you get there" : "Changing this only re-checks flights"}>
         <div className="flex gap-2">
           <input id={`${id}-city`} value={d.originCity} onChange={(e) => setCity(e.target.value)} placeholder="City" aria-label="Origin city" autoComplete="off" className={cn(INPUT, "flex-1")} data-testid="details-origin-city" />
           <input
@@ -188,7 +192,29 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
         </div>
       </Field>
 
-      <Field label="Budget" htmlFor={`${id}-cap`}>
+      <Field label="Budget" htmlFor={`${id}-cap`} hint={`Whole trip, ${people <= 1 ? "just you" : `all ${people} travelers`}`}>
+        {ranges.length > 0 ? (
+          <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Whole-trip budget range" data-testid="details-budget-ranges">
+            {ranges.map((c) => {
+              const cap = capOfChoice(c.value);
+              const on = cap != null && typedCap === cap;
+              return (
+                <button
+                  key={c.value} type="button" aria-pressed={on} data-budget={c.value} onClick={() => setD((x) => ({ ...x, cap: cap != null ? String(cap) : "" }))}
+                  className={cn("tap inline-flex h-11 items-center whitespace-nowrap rounded-full border px-3.5 text-[13px] font-semibold tnum transition-colors duration-100 desk:h-8", on ? "border-ink bg-ink text-paper" : "border-line-strong text-ink hover:border-ink")}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
+            <button
+              type="button" aria-pressed={typedCap == null} data-budget={BUDGET_SKIP} onClick={() => setD((x) => ({ ...x, cap: "" }))}
+              className={cn("tap inline-flex h-11 items-center whitespace-nowrap rounded-full border border-dashed px-3.5 text-[13px] font-semibold transition-colors duration-100 desk:h-8", typedCap == null ? "border-ink bg-sunken text-ink" : "border-line-strong text-ink-2 hover:border-ink")}
+            >
+              No limit
+            </button>
+          </div>
+        ) : null}
         <div className="grid grid-cols-[minmax(0,1fr)_118px] gap-2">
           <Segmented name="Budget" value={d.level} onChange={(level) => setD((x) => ({ ...x, level }))} options={[{ value: "low", label: "Lean" }, { value: "mid", label: "Mid" }, { value: "high", label: "Treat" }]} />
           <div className="relative">
@@ -199,7 +225,7 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
             />
           </div>
         </div>
-        <p className="mt-1 text-[11.5px] text-ink-3">{BUDGET_LABEL[d.level]}{d.cap ? " · cap for the whole trip" : ""}</p>
+        <p className="mt-1 text-[11.5px] text-ink-3" data-testid="details-budget-note">{BUDGET_LABEL[d.level]}{d.cap ? ` · a ceiling for the whole trip${people > 1 ? `, all ${people} of you` : ""}` : " · no ceiling set"}</p>
       </Field>
 
       <Field label="Show prices in" htmlFor={`${id}-currency`} hint={d.displayCurrency === base ? undefined : `Amounts are kept in ${base}`}>
@@ -239,8 +265,12 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
 }
 
 /** Everything about the brief, editable at any time: a popover under the trip title, a sheet on small screens. */
-export function TripDetails({ open, brief, focus, onClose, onSave, saving, anchor, note = null, rate = null }: {
+export function TripDetails({ open, brief, focus, onClose, onSave, saving, anchor, note = null, rate = null, budgetChips = [], ground = false }: {
   open: boolean; brief: Brief; focus: DetailsFocus; onClose: () => void;
+  /** The whole-trip ranges worked out for this trip, when the engine has offered them. */
+  budgetChips?: BudgetChoice[];
+  /** Getting there is not (only) by air: the origin is where the traveler leaves from, not flies from. */
+  ground?: boolean;
   /** The home-currency rate the trip is showing prices with, if any. */
   rate?: DisplayRate | null;
   /** Shown at the top of the form (the "Demo data" explanation on small screens, where there is no hover). */
@@ -270,7 +300,7 @@ export function TripDetails({ open, brief, focus, onClose, onSave, saving, ancho
     // Portalled: the trip bar's backdrop blur would otherwise become the containing block of the fixed sheet.
     return createPortal(
       <Sheet open={open} onClose={onClose} title="Trip details">
-        {open ? <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} /> : null}
+        {open ? <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} budgetChips={budgetChips} ground={ground} /> : null}
       </Sheet>,
       document.body,
     );
@@ -285,7 +315,7 @@ export function TripDetails({ open, brief, focus, onClose, onSave, saving, ancho
         <h2 className="font-display text-[23px] leading-none">Trip details</h2>
         <button type="button" onClick={onClose} aria-label="Close" className="tap grid size-8 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={16} /></button>
       </div>
-      <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} />
+      <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} budgetChips={budgetChips} ground={ground} />
     </div>
   );
 }

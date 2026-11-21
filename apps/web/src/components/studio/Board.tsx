@@ -5,6 +5,8 @@ import { BedDouble, CalendarRange, Check, ClipboardCheck, FileText, Lock, Minus,
 import { TRAITS, type Trait } from "@trip/protocol";
 import { cn } from "@/lib/cn";
 import { SLOT_STATUS_LABEL, optionSummary } from "@/lib/cards";
+import { journeyMode, journeyOption } from "@/lib/travel";
+import { MODE_ICON } from "../ui/Travel";
 
 const KIND_ICON: Record<Slot["kind"], LucideIcon> = {
   brief: FileText, route: Route, flights: Plane, stay: BedDouble, days: CalendarRange, dining: UtensilsCrossed, logistics: ClipboardCheck, review: ShieldCheck,
@@ -65,7 +67,9 @@ export function Board({ view, onFocus, layout = "grid" }: { view: TripView; onFo
     <nav aria-label="Trip board" data-testid="board">
       <ul className={cn(layout === "grid" ? "grid grid-cols-3 gap-1.5" : "space-y-1.5")}>
         {view.slots.map((s) => {
-          const Icon = KIND_ICON[s.kind];
+          // "Getting there" wears the icon of the way that is picked (or leading), a plane only when it is a flight.
+          const way = s.kind === "flights" ? journeyOption(view) : null;
+          const Icon = way ? MODE_ICON[journeyMode(way)] : KIND_ICON[s.kind];
           const st = STATUS_STYLE[s.status];
           const option = s.decision?.optionId ? view.options[s.decision.optionId] : null;
           const sub = option && (option.data.kind === "route" || option.data.kind === "flights" || option.data.kind === "stay") ? (option.data.kind === "stay" ? option.data.name : optionSummary(option)) : SLOT_STATUS_LABEL[s.status];

@@ -4,7 +4,7 @@ import type { MapFeature } from "@trip/protocol";
 import { APIProvider, Map, useMap } from "@vis.gl/react-google-maps";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { featureSignature, focusPoints, layoutLabels, pathsOf, pinsOf } from "@/lib/map";
+import { featureSignature, focusPoints, groundModeOf, layoutLabels, pathsOf, pinsOf } from "@/lib/map";
 import type { Highlight } from "./context";
 import { MapPinView } from "./MapPin";
 
@@ -171,7 +171,14 @@ function Layers({ features, highlight, dark, place }: { features: MapFeature[]; 
     const hasHot = highlight.dayIndex != null && features.some((f) => f.dayIndex === highlight.dayIndex);
     for (const p of pathsOf(features)) {
       if (p.points.length < 2) continue;
-      if (p.role === "flight") {
+      if (p.role === "flight" && groundModeOf(p.id)) {
+        // By train, coach, car or ferry: a plain line between the two places, not a great-circle arc.
+        const drive = groundModeOf(p.id) === "drive";
+        lines.push(new google.maps.Polyline({ map, path: p.points, geodesic: false, strokeColor: cssVar("--surface"), strokeOpacity: 0.85, strokeWeight: 6, zIndex: 1 }));
+        lines.push(drive
+          ? new google.maps.Polyline({ map, path: p.points, geodesic: false, strokeColor: cssVar("--ink-2"), strokeOpacity: 0.95, strokeWeight: 3, zIndex: 2 })
+          : new google.maps.Polyline({ map, path: p.points, geodesic: false, strokeOpacity: 0, zIndex: 2, icons: [{ icon: { path: "M 0,-1.6 0,1.6", strokeOpacity: 0.95, strokeColor: cssVar("--ink-2"), scale: 2.4 }, offset: "0", repeat: "13px" }] }));
+      } else if (p.role === "flight") {
         lines.push(new google.maps.Polyline({ map, path: p.points, geodesic: true, strokeOpacity: 0, zIndex: 2, icons: [{ icon: { path: google.maps.SymbolPath.CIRCLE, fillOpacity: 1, fillColor: cssVar("--accent"), strokeOpacity: 0, scale: 2 }, offset: "0", repeat: "9px" }] }));
       } else if (p.role === "transfer") {
         lines.push(new google.maps.Polyline({ map, path: p.points, strokeOpacity: 0, zIndex: 1, icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: hasHot ? 0.3 : 0.8, strokeColor: cssVar("--ink-3"), scale: 2 }, offset: "0", repeat: "10px" }] }));

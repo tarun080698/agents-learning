@@ -1,7 +1,7 @@
 "use client";
 
 import type { Action, TripView } from "@trip/protocol";
-import { Archive, CloudOff, RefreshCw } from "lucide-react";
+import { Archive, ChevronDown, CloudOff, Map as MapIcon, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { isLockedStatus, scrollBehavior } from "@/lib/format";
 import type { ActionMeta } from "@/lib/optimistic";
 import { pinsOf } from "@/lib/map";
+import { mapJourney } from "@/lib/travel";
 import { useHydrated } from "@/lib/useHydrated";
 import { useIsDesk } from "@/lib/useIsDesk";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
@@ -32,6 +33,34 @@ function mapTitle(view: TripView): string | null {
   const bases = pinsOf(view.map).filter((p) => p.role === "base").map((p) => p.label);
   if (bases.length > 0) return bases.slice(0, 3).join(" · ");
   return view.trip.brief.destination?.query ?? null;
+}
+
+const STRIP_KEY = "trip:map-strip";
+
+/**
+ * Phones, once the plan is locked: the map comes back as a strip under the trip bar. Before the lock a phone shows
+ * the conversation only; after it the plan is something to look at, and the strip folds away with one tap (the
+ * choice is remembered). The live map is asked for only while the strip is open.
+ */
+function PhoneMapStrip({ view, highlight, onHighlight, mapMode, journey }: { view: TripView; highlight: Highlight; onHighlight: (h: Highlight) => void; mapMode: "auto" | "static"; journey: ReturnType<typeof mapJourney> }) {
+  const [open, setOpen] = useState(true);
+  useEffect(() => { try { if (localStorage.getItem(STRIP_KEY) === "closed") setOpen(false); } catch { /* optional */ } }, []);
+  const toggle = () => setOpen((v) => { try { localStorage.setItem(STRIP_KEY, v ? "closed" : "open"); } catch { /* optional */ } return !v; });
+  const title = mapTitle(view);
+  return (
+    <section className="border-b border-line bg-paper desk:hidden" aria-label="Map of the plan" data-testid="map-strip" data-open={open}>
+      <button type="button" onClick={toggle} aria-expanded={open} aria-controls="map-strip-body" className="flex h-11 w-full items-center gap-2 px-3 text-left text-[12.5px] font-semibold text-ink-2" data-testid="map-toggle">
+        <MapIcon size={14} className="shrink-0 text-ink-3" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{open ? "Map" : "Show the map"}{title ? <span className="font-normal text-ink-3"> · {title}</span> : null}</span>
+        <ChevronDown size={15} className={cn("shrink-0 text-ink-3 transition-transform duration-200", open && "rotate-180")} aria-hidden />
+      </button>
+      {open ? (
+        <div id="map-strip-body" className="px-3 pb-3">
+          <MapPanel features={view.map} highlight={highlight} onHighlight={onHighlight} mode={mapMode} compact journey={journey} place={view.trip.brief.destination?.query ?? null} className="h-[150px] rounded-[16px] border border-line" />
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 /** How long a traveler looks at the current step without touching anything before the Concierge offers a hand. */
@@ -220,6 +249,11 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   }, [active]);
 
   const openBookings = useCallback(() => setBookingsOpen(true), []);
+  // How the way in is drawn on the map: an arc for a flight, a line along the ground to a station otherwise.
+  const way = view ? mapJourney(view) : null;
+  const wayMode = way?.mode ?? null;
+  const wayTo = way?.arrives ?? null;
+  const journey = useMemo(() => (wayMode && wayTo != null ? { mode: wayMode, arrives: wayTo } : null), [wayMode, wayTo]);
   const api = useMemo<StudioApi | null>(() => (view ? {
     view, fixture, pending, act, activeCardId: active, lastAnsweredId: lastAnswered, setHighlight, isLive,
     busyNote: (id) => busy[id]?.note ?? null, markBusy, scrollToSlot, openBookings,
@@ -320,16 +354,19 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
         >
           {active ? "Skip to the current step" : "Skip to the message box"}
         </a>
-        <div className="desk:col-span-2"><TripBar view={view} onOpenBoard={() => setBoardOpen(true)} /></div>
+        <div className="desk:col-span-2">
+          <TripBar view={view} onOpenBoard={() => setBoardOpen(true)} />
+          {desk === false && isLockedStatus(view.trip.status) ? <PhoneMapStrip view={view} highlight={highlight} onHighlight={setHighlight} mapMode={mapMode} journey={journey} /> : null}
+        </div>
 
         {/*
-          Phones (780 px and narrower) get the trip bar, the conversation and the composer, nothing else: the map
-          is a desktop companion here and belongs to the dossier once the plan is locked. It is not rendered on a
-          phone at all, so the map script is never requested there.
+          Phones (780 px and narrower) get the trip bar, the conversation and the composer while the plan is being
+          made: the side map is a desktop companion and is not rendered on a phone at all, so the map script is never
+          requested there before the lock. Once the plan is locked a phone gets its own strip (PhoneMapStrip, above).
         */}
         {desk !== false ? (
         <aside className="relative hidden min-h-0 flex-col gap-3 border-l border-line p-3 desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:flex" aria-label="Map and trip board">
-          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} defer={!mapGo || desk !== true} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
+          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} defer={!mapGo || desk !== true} journey={journey} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
           </MapPanel>
           <div className="hidden shrink-0 rounded-[20px] border border-line bg-surface/70 p-3 desk:block">
             <div className="mb-2 flex items-center justify-between">

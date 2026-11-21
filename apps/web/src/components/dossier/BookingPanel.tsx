@@ -1,7 +1,7 @@
 "use client";
 
 import type { Action, Bookable, BookingRecord } from "@trip/protocol";
-import { BedDouble, Check, FileText, Loader, Paperclip, Plane, Ticket, TriangleAlert, X } from "lucide-react";
+import { BedDouble, Bus, Car, Check, FileText, Loader, Paperclip, Plane, Ship, Ticket, TrainFront, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { bookingFacts, bookingRows, type BookableRow } from "@/lib/dossier";
@@ -35,6 +35,11 @@ export async function uploadConfirmation(url: string, file: File): Promise<{ fil
 }
 
 const KIND_ICON = { flight: Plane, stay: BedDouble, activity: Ticket } as const;
+/** The journey's row is of kind "flight" whatever the way; its label says which ("Train tickets", "The drive"). */
+function rowIcon(b: Pick<Bookable, "kind" | "label">): LucideIcon {
+  if (b.kind !== "flight") return KIND_ICON[b.kind];
+  return /train/i.test(b.label) ? TrainFront : /coach|bus/i.test(b.label) ? Bus : /ferry/i.test(b.label) ? Ship : /drive/i.test(b.label) ? Car : Plane;
+}
 const FIELD = "w-full min-w-0 rounded-xl border border-line-strong bg-surface px-3.5 text-[14.5px] text-ink outline-offset-2 placeholder:text-ink-3 focus:border-ink";
 const rowKey = (b: { slotId: string; itemId?: string | null }): string => `${b.slotId}|${b.itemId ?? ""}`;
 
@@ -117,7 +122,7 @@ function MarkForm({ target, act, onDone, onCancel }: { target: Bookable; act: (a
         </div>
         <div className="min-w-0">
           <label htmlFor={`${id}-provider`} className="text-[13px] font-semibold text-ink">Booked with <span className="font-normal text-ink-3">(optional)</span></label>
-          <input id={`${id}-provider`} type="text" value={provider} onChange={(e) => setProvider(e.target.value)} maxLength={120} autoComplete="off" placeholder="Airline, hotel or booking site" className={cn(FIELD, "mt-1.5 h-11")} data-testid="booking-provider" />
+          <input id={`${id}-provider`} type="text" value={provider} onChange={(e) => setProvider(e.target.value)} maxLength={120} autoComplete="off" placeholder="Airline, rail or coach company, hotel or booking site" className={cn(FIELD, "mt-1.5 h-11")} data-testid="booking-provider" />
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -213,7 +218,7 @@ export function BookingPanel({ bookables, bookings, progress, pending, notices =
 
   const renderRow = ({ bookable: b, attached, review }: BookableRow) => {
     const key = rowKey(b);
-    const Icon = KIND_ICON[b.kind];
+    const Icon = rowIcon(b);
     return (
       <li key={key} className="py-4" data-testid="bookable" data-slot={b.slotId} data-item={b.itemId ?? ""} data-booked={b.booked ? "true" : "false"} data-kind={b.kind}>
         <div className="flex items-start gap-3">
@@ -299,7 +304,7 @@ export function BookingPanel({ bookables, bookings, progress, pending, notices =
       ) : null}
 
       {bookables.length === 0 ? (
-        <p className="mt-4 rounded-2xl border border-dashed border-line-strong p-6 text-center text-[14px] text-ink-3">Flights and stays appear here once they are decided.</p>
+        <p className="mt-4 rounded-2xl border border-dashed border-line-strong p-6 text-center text-[14px] text-ink-3">How you get there and where you stay appear here once they are decided.</p>
       ) : (
         <>
           <ul className="mt-2 divide-y divide-line">{required.map(renderRow)}</ul>

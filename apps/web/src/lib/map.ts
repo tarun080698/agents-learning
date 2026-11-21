@@ -5,6 +5,27 @@ export type PathFeature = Extract<MapFeature, { kind: "path" }>;
 export interface Bounds { minLat: number; maxLat: number; minLng: number; maxLng: number }
 export interface Pt { lat: number; lng: number }
 
+/**
+ * The way in is not always a flight. The engine draws it as one "flight" path and one "airport" pin whatever the
+ * mode; when the traveler goes by train, coach, car or ferry those two are re-read here: the path becomes a line
+ * along the ground (its id says which mode), the pin becomes the station it arrives at, and a drive has no
+ * terminal at all. Ids carry the mode so both map renderers and the pin can tell without a wider contract.
+ */
+const GROUND = /^ground:(train|coach|drive|ferry):/;
+export type GroundMode = "train" | "coach" | "drive" | "ferry";
+export const groundModeOf = (id: string): GroundMode | null => (GROUND.exec(id)?.[1] as GroundMode | undefined) ?? null;
+
+export function withJourney(features: MapFeature[], journey: { mode: GroundMode; arrives: string } | null | undefined): MapFeature[] {
+  if (!journey) return features;
+  const out: MapFeature[] = [];
+  for (const f of features) {
+    if (f.kind === "path" && f.role === "flight") out.push({ ...f, id: `ground:${journey.mode}:${f.id}` });
+    else if (f.kind === "pin" && f.role === "airport") { if (journey.mode !== "drive") out.push({ ...f, id: `ground:${journey.mode}:${f.id}`, label: journey.arrives }); }
+    else out.push(f);
+  }
+  return out;
+}
+
 export const pinsOf = (features: MapFeature[]): PinFeature[] => features.filter((f): f is PinFeature => f.kind === "pin");
 export const pathsOf = (features: MapFeature[]): PathFeature[] => features.filter((f): f is PathFeature => f.kind === "path");
 

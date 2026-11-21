@@ -36,6 +36,21 @@ test.describe("insights and trips (signed in, read-only)", () => {
     expect(new URL(page.url()).searchParams.get("next")).toBe("/admin");
   });
 
+  test("the header carries a way to /admin for a signed-in account, and not for a visitor", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("sign-in-link")).toBeVisible();
+    await expect(page.getByTestId("admin-link")).toHaveCount(0);
+    await signIn(page);
+    await page.goto("/trips");
+    const link = page.getByTestId("admin-link");
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAccessibleName("Admin");
+    await link.click();
+    await page.waitForURL(/\/admin$/);
+    await expect(page.getByTestId("flags")).toBeVisible();
+    await expect(page.getByTestId("admin-link")).toHaveAttribute("aria-current", "page");
+  });
+
   test("insights: funnel, time to lock, cost, agents, engagement and recent trips", async ({ page }) => {
     const errors = watchConsole(page);
     await signIn(page);
@@ -132,7 +147,7 @@ test.describe("insights and trips (signed in, read-only)", () => {
     for (const a of api.agents.filter((x) => x.last7d.runs > 0)) expect(a.last7d.avgUsd, a.agent).toBeCloseTo(a.last7d.usd / a.last7d.runs, 6);
   });
 
-  test("flags: nine flags in three groups, each with its control and its default marked", async ({ page }) => {
+  test("flags: eleven flags in three groups, each with its control and its default marked", async ({ page }) => {
     const errors = watchConsole(page);
     await signIn(page);
     await page.goto("/admin");
@@ -145,11 +160,11 @@ test.describe("insights and trips (signed in, read-only)", () => {
     expect(order.slice(0, 2)).toEqual(["agent-models", "flags"]);
 
     const api = await (await page.request.get("/api/admin/flags")).json() as { specs: { key: string; kind: string; group: string; label: string }[]; defaults: Record<string, unknown>; values: Record<string, unknown>; overridden: string[]; updatedAt: Record<string, string>; journey: string[] };
-    expect(api.specs).toHaveLength(9);
+    expect(api.specs).toHaveLength(11);
     expect(api.defaults).toMatchObject({ "duels.max": 4, "monitor.price_recheck": false });
-    await expect(flags.getByTestId("flag-row")).toHaveCount(9);
+    await expect(flags.getByTestId("flag-row")).toHaveCount(11);
     const groups = await flags.getByTestId("flag-group").evaluateAll((els) => els.map((e) => [e.getAttribute("data-group"), e.querySelectorAll('[data-testid="flag-row"]').length]));
-    expect(groups).toEqual([["Engagement", 5], ["Speed and cost", 2], ["After the plan", 2]]);
+    expect(groups).toEqual([["Engagement", 6], ["Speed and cost", 3], ["After the plan", 2]]);
 
     const row = (key: string) => flags.locator(`[data-testid="flag-row"][data-key="${key}"]`);
     for (const spec of api.specs) {
@@ -175,10 +190,16 @@ test.describe("insights and trips (signed in, read-only)", () => {
     }
     await expect(row("duels.style").getByRole("radio")).toHaveText(["Duels", "Vibe board"]);
 
-    // the one flag that spends money says so. It is looked at, never touched.
+    // the two newer flags are named for what they do: the budget question, and travel times that are billed
+    await expect(row("ask.budget").getByTestId("flag-label")).toHaveText("Ask for the budget (one optional question)");
+    await expect(row("ask.budget")).toContainText("new trips");
+    await expect(row("days.measured_travel").getByTestId("flag-label")).toHaveText("Measured travel times (uses Google Routes, costs money)");
+    await expect(row("days.measured_travel").getByTestId("flag-costs")).toHaveText("Costs money");
+
+    // the flags that spend money say so. They are looked at, never touched.
     const paid = row("monitor.price_recheck");
     await expect(paid.getByTestId("flag-costs")).toHaveText("Costs money");
-    await expect(flags.getByTestId("flag-costs")).toHaveCount(1);
+    await expect(flags.getByTestId("flag-costs")).toHaveCount(2);
     await expect(paid.getByTestId("flag-control")).toHaveAttribute("aria-checked", "false");
     expect(errors()).toEqual([]);
   });
@@ -201,7 +222,7 @@ test.describe("insights and trips (signed in, read-only)", () => {
       await expect(row.getByTestId("flag-default")).toHaveCount(0);
       await expect(row).toContainText("default 4");
       await expect(flags.getByTestId("flags-message")).toHaveText("Duels per trip: 3. Trips created from now on get it.");
-      await expect(flags.getByTestId("flags-note")).toContainText("1 of 9 changed from the default");
+      await expect(flags.getByTestId("flags-note")).toContainText("1 of 11 changed from the default");
 
       await page.reload();
       await expect(row).toHaveAttribute("data-overridden", "true");

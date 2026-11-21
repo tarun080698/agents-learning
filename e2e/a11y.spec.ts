@@ -287,7 +287,7 @@ for (const scheme of ["light", "dark"] as const) {
 
 test.describe("touch targets", () => {
   test.beforeEach(({ isMobile }) => { test.skip(!isMobile, "measured at phone width"); });
-  for (const path of ["/dev/studio?map=static", "/dev/studio?map=static&state=done", "/dev/studio?map=static&scenario=after", "/dev/studio?map=static&scenario=vibe", "/dev/studio?map=static&scenario=mismatch", "/dev/studio?map=static&scenario=archived", "/dev/dossier?map=static", "/dev/dossier?map=static&tab=stays", "/dev/dossier?map=static&tab=booking", "/dev/dossier?map=static&tab=updates", "/dev/share?map=static", "/", "/login"]) {
+  for (const path of ["/dev/studio?map=static", "/dev/studio?map=static&state=done", "/dev/studio?map=static&scenario=after", "/dev/studio?map=static&scenario=vibe", "/dev/studio?map=static&scenario=mismatch", "/dev/studio?map=static&scenario=archived", "/dev/studio?map=static&trip=boston&stage=ask", "/dev/studio?map=static&trip=boston&stage=plan", "/dev/studio?map=static&trip=boston&stage=done", "/dev/studio?map=static&trip=goa", "/dev/dossier?map=static&trip=boston", "/dev/dossier?map=static", "/dev/dossier?map=static&tab=stays", "/dev/dossier?map=static&tab=booking", "/dev/dossier?map=static&tab=updates", "/dev/share?map=static", "/", "/login"]) {
     test(`every control is at least 44 by 44 px: ${path}`, async ({ page }) => {
       await page.goto(path);
       await page.waitForLoadState("networkidle");

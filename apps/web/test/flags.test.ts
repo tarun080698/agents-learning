@@ -6,7 +6,7 @@ import { flagSettings } from "../src/lib/server/flags";
 describe("flag settings for /admin (pure)", () => {
   it("with no rows, everything is at its default and nothing is overridden", () => {
     const s = flagSettings([]);
-    expect(s.specs).toHaveLength(9);
+    expect(s.specs).toHaveLength(11);
     expect(s.specs.map((x) => x.key)).toEqual(FLAG_SPECS.map((x) => x.key));
     expect(s.values).toEqual(FLAG_DEFAULTS);
     expect(s.defaults).toEqual(FLAG_DEFAULTS);
@@ -41,12 +41,17 @@ describe("flag settings for /admin (pure)", () => {
     expect(s.updatedAt).toEqual({});
   });
 
-  it("exactly one flag is marked as costing money, and it is off by default", () => {
+  it("the flags that cost money are marked; the monitor's price re-checks are off by default", () => {
     const costly = FLAG_SPECS.filter((x) => x.kind === "boolean" && x.costs);
-    expect(costly.map((x) => x.key)).toEqual(["monitor.price_recheck"]);
+    expect(costly.map((x) => x.key)).toEqual(["days.measured_travel", "monitor.price_recheck"]);
     expect(FLAG_DEFAULTS["monitor.price_recheck"]).toBe(false);
+    // The budget question and measured travel times are part of the journey by default.
+    expect(FLAG_DEFAULTS["ask.budget"]).toBe(true);
+    expect(s_keys()).toContain("ask.budget");
   });
 });
+
+const s_keys = (): string[] => flagSettings([]).specs.map((x) => x.key);
 
 describe("engine wiring in the web process", () => {
   const tools = () => ({

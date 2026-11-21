@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { dayColor } from "@/lib/format";
-import { pathsOf } from "@/lib/map";
+import { pathsOf, withJourney, type GroundMode } from "@/lib/map";
 import type { Highlight } from "./context";
 import { StaticMap } from "./StaticMap";
 
@@ -28,7 +28,9 @@ class LiveMapBoundary extends Component<{ onError: () => void; children: ReactNo
   override render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function MapPanel({ features, highlight, onHighlight, mode = "auto", title, className, children, defer = false, compact = false, place = null }: {
+export function MapPanel({ features: given, highlight, onHighlight, mode = "auto", title, className, children, defer = false, compact = false, place = null, journey = null }: {
+  /** How the traveler gets there when it is not by air: the way in is then drawn along the ground, to a station. */
+  journey?: { mode: GroundMode; arrives: string } | null;
   features: MapFeature[]; highlight: Highlight; onHighlight?: (h: Highlight) => void; mode?: "auto" | "static";
   title?: string | null; className?: string; children?: ReactNode;
   /** The destination by name: what the live map frames before the trip has any places on it. */
@@ -39,6 +41,7 @@ export function MapPanel({ features, highlight, onHighlight, mode = "auto", titl
   defer?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "loading" | "ready" | "failed">("idle");
+  const features = useMemo(() => withJourney(given, journey), [given, journey]);
   const wantLive = mode === "auto" && !FORCE_STATIC && KEY.length > 0 && state !== "failed" && !defer;
 
   useEffect(() => {
@@ -72,7 +75,7 @@ export function MapPanel({ features, highlight, onHighlight, mode = "auto", titl
   }, [live]);
 
   return (
-    <div className={cn("group/map relative isolate overflow-hidden bg-sunken", className)} data-testid="map" data-map={live ? "live" : "static"}>
+    <div className={cn("group/map relative isolate overflow-hidden bg-sunken", className)} data-testid="map" data-map={live ? "live" : "static"} data-journey={journey?.mode ?? undefined}>
       {schematic ? (
         // Its own stacking context, so nothing inside can rise above the live layer.
         <div className="absolute inset-0 isolate z-0" aria-hidden={live || undefined} inert={live || undefined}><StaticMap features={features} highlight={highlight} /></div>

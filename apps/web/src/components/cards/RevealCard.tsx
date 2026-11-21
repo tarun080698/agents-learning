@@ -1,10 +1,13 @@
 "use client";
 
 import type { Card, CardPayload } from "@trip/protocol";
-import { ArrowRight, Check, Link2, MapPinned, Paperclip, Plane, Ticket } from "lucide-react";
+import { ArrowRight, Check, Link2, MapPinned, Paperclip, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { cn } from "@/lib/cn";
 import { bookingLine, clock, hashString, isLockedStatus, shortTitle, statusLabel } from "@/lib/format";
+import { MODE_LABEL, cityOf, journeyMode } from "@/lib/travel";
+import { MODE_ICON } from "../ui/Travel";
 import { useStudio } from "../studio/context";
 import { useMoney } from "../ui/Money";
 import { useToast } from "../ui/Toast";
@@ -46,13 +49,21 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
 
   const flight = Object.values(view.options).find((o) => o.data.kind === "flights" && o.status === "chosen");
   const route = Object.values(view.options).find((o) => o.data.kind === "route" && o.status === "chosen");
-  const from = flight?.data.kind === "flights" ? flight.data.outbound.from : view.trip.brief.origin?.airport ?? null;
-  const to = flight?.data.kind === "flights" ? flight.data.outbound.to : route?.data.kind === "route" ? route.data.entryAirport : null;
+  // A flight is two airport codes on a boarding pass; a train, a coach, the car or a ferry is two cities on a ticket.
+  const mode = flight?.data.kind === "flights" ? journeyMode(flight.data) : "flight";
+  const air = mode === "flight";
+  const WayIcon = MODE_ICON[mode];
+  const from = flight?.data.kind === "flights" ? (air ? flight.data.outbound.from : cityOf(flight.data.outbound.from)) : view.trip.brief.origin?.airport ?? null;
+  const to = flight?.data.kind === "flights" ? (air ? flight.data.outbound.to : cityOf(flight.data.outbound.to)) : route?.data.kind === "route" ? route.data.entryAirport : null;
   // "Planned in" is the first lock only: a later version's clock would count the days in between.
   const elapsed = card.shownAt && payload.version <= 1 ? (Date.parse(card.shownAt) - Date.parse(view.trip.createdAt)) / 1000 : null;
-  const dossierHref = fixture ? "/dev/dossier" : `/trips/${view.trip.id}/dossier`;
+  // Fixture pages link to the fixture dossier of the same trip.
+  const fixtureTrip = fixture && view.trip.id === "fixture-boston" ? "boston" : null;
+  const dossierBase = fixture ? "/dev/dossier" : `/trips/${view.trip.id}/dossier`;
+  const dossierLink = (tab?: string): string => { const q = [fixtureTrip ? `trip=${fixtureTrip}` : "", tab ? `tab=${tab}` : ""].filter(Boolean).join("&"); return q ? `${dossierBase}?${q}` : dossierBase; };
+  const dossierHref = dossierLink();
   const token = payload.shareToken ?? view.trip.shareToken;
-  const sharePath = token ? (fixture ? "/dev/share" : `/share/${token}`) : null;
+  const sharePath = token ? (fixture ? `/dev/share${fixtureTrip ? `?trip=${fixtureTrip}` : ""}` : `/share/${token}`) : null;
 
   // What comes after the lock belongs to the newest pass only: an older version's card stays a plain record.
   const latest = [...view.feed].reverse().find((c) => c.payload.type === "reveal")?.id === card.id;
@@ -84,16 +95,16 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
         </div>
         <div className="relative grid desk:grid-cols-[1fr_auto]">
           <div className="p-5 desk:p-7">
-            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] opacity-75"><Plane size={12} aria-hidden />Boarding pass · Trip Studio</div>
+            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] opacity-75"><WayIcon size={12} aria-hidden />{air ? "Boarding pass" : mode === "drive" ? "Road trip" : `${MODE_LABEL[mode]} ticket`} · Trip Studio</div>
             <h3 className="mt-3 font-display text-[44px] leading-[0.98] tracking-[-0.015em] desk:text-[58px]">{shortTitle(payload.title, payload.subtitle.split(" · ")[0])}</h3>
             <div className="mt-3 flex items-end justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-[15px] opacity-75">{payload.subtitle}</p>
                 {from && to ? (
-                  <div className="mt-4 flex items-center gap-3 font-mono">
-                    <span className="text-[24px] font-medium tracking-wide">{from}</span>
-                    <span className="relative h-px w-16 bg-paper/35 desk:w-28"><Plane size={14} className="absolute left-1/2 top-1/2 box-content -translate-x-1/2 -translate-y-1/2 rotate-45 bg-ink px-1" aria-hidden /></span>
-                    <span className="text-[24px] font-medium tracking-wide">{to}</span>
+                  <div className={cn("mt-4 flex items-center gap-3", air ? "font-mono" : "font-display")} data-testid="reveal-journey" data-mode={mode}>
+                    <span className={cn("font-medium", air ? "text-[24px] tracking-wide" : "min-w-0 truncate text-[22px]")}>{from}</span>
+                    <span className={cn("relative h-px shrink-0 bg-paper/35", air ? "w-16 desk:w-28" : "w-10 desk:w-20")}><WayIcon size={14} className={cn("absolute left-1/2 top-1/2 box-content -translate-x-1/2 -translate-y-1/2 bg-ink px-1", air && "rotate-45")} aria-hidden /></span>
+                    <span className={cn("font-medium", air ? "text-[24px] tracking-wide" : "min-w-0 truncate text-[22px]")}>{to}</span>
                   </div>
                 ) : null}
               </div>
@@ -124,7 +135,7 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
           Open the dossier <ArrowRight size={16} aria-hidden />
         </Link>
         {/* phones have no map in the Studio: once the plan is locked it lives in the dossier */}
-        <Link href={`${dossierHref}?tab=itinerary`} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96] desk:hidden" data-testid="open-map">
+        <Link href={dossierLink("itinerary")} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96] desk:hidden" data-testid="open-map">
           <MapPinned size={15} aria-hidden />See it on the map
         </Link>
         {sharePath ? (
@@ -134,7 +145,7 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
         ) : null}
         <span className="hidden flex-wrap gap-1.5 desk:flex">
           {[["Itinerary", "itinerary"], ["Calendar", "itinerary"], ["Checklist", "checklist"], ["Taxi sheet", "taxi"], ["Packing", "packing"]].map(([label, tab]) => (
-            <Link key={label} href={`${dossierHref}?tab=${tab}`} className="tap inline-flex h-8 items-center rounded-full bg-sunken px-3 text-[12.5px] font-medium text-ink-2 hover:text-ink">{label}</Link>
+            <Link key={label} href={dossierLink(tab)} className="tap inline-flex h-8 items-center rounded-full bg-sunken px-3 text-[12.5px] font-medium text-ink-2 hover:text-ink">{label}</Link>
           ))}
         </span>
       </div>

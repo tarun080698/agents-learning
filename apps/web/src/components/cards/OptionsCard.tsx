@@ -1,11 +1,12 @@
 "use client";
 
 import type { Card, CardPayload, FlightData, RouteData, StayData, TripOption } from "@trip/protocol";
-import { ArrowRight, BedDouble, Check, Columns3, Footprints, LayoutGrid, MapPin, Moon, Plane, Route as RouteIcon, Sparkles, Star, SunMedium, X } from "lucide-react";
+import { ArrowRight, BedDouble, Check, Columns3, DoorOpen, Footprints, LayoutGrid, MapPin, Moon, Plane, Repeat, Route as RouteIcon, Sparkles, Star, SunMedium, Users, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { ROLE_LABEL, flightHeadline, flightNote, leaveNote, leavesDaysBefore, optionPhoto, optionSummary, optionsFor, slotById, splitStayFacts } from "@/lib/cards";
 import { dayOffset, hours, localTime, plural, shortDate, weekday } from "@/lib/format";
+import { MODE_LABEL, cityOf, doorToDoor, journeyMode, legEnds, modeOf, operatorOf, partySize, priceUnit, roadKm } from "@/lib/travel";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { useEscape } from "@/lib/useEscape";
 import { Freshness, SourcesDisclosure } from "../ui/Bits";
@@ -15,6 +16,7 @@ import { RateRangeLine } from "../ui/RateRange";
 import { SendButton, useSending } from "../ui/SendButton";
 
 import { Photo } from "../ui/Photo";
+import { MODE_ICON, ModeIcon } from "../ui/Travel";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
 
@@ -56,6 +58,33 @@ function FlightVisual({ data }: { data: FlightData }) {
         </span>
         <Plane size={13} className="rotate-[135deg] opacity-80 desk:hidden" aria-hidden />
         <span className="font-mono text-[19px] font-medium tracking-wide desk:text-[26px]">{data.outbound.to}</span>
+      </div>
+    </div>
+  );
+}
+
+/** A train, a coach, the car or a ferry: two places and a line along the ground, never an arc and never airport codes. */
+function GroundVisual({ data, names }: { data: FlightData; /** The two places as the card names them ("New York", "Boston"). */ names: { from: string; to: string } | null }) {
+  const mode = journeyMode(data);
+  // The picture says which two places; the stations are in the text beside it. A code we cannot name falls back to the station.
+  const known = (code: string, station: string): string => { const c = cityOf(code); return c !== code ? c : station; };
+  const st = legEnds(data.outbound);
+  const ends = names ?? { from: known(data.outbound.from, st.from), to: known(data.outbound.to, st.to) };
+  const short = (s: string): string => s.replace(/\s*\(.*\)\s*$/, "");
+  return (
+    <div className="relative size-full" data-mode={mode}>
+      <Photo src={null} alt="" seed={`${mode} ${ends.from} ${ends.to}`} kind="route" bare className="absolute inset-0" />
+      <div className="absolute inset-0 bg-black/30" aria-hidden />
+      <div className="absolute inset-0 flex flex-col items-center justify-start gap-1.5 p-2.5 pt-11 text-center text-white desk:flex-row desk:justify-center desk:gap-2 desk:p-4">
+        <span className="line-clamp-2 min-w-0 font-display text-[15px] leading-[1.05] desk:flex-1 desk:text-right desk:text-[19px]">{short(ends.from)}</span>
+        <span className="relative hidden h-8 w-[30%] shrink-0 desk:block" aria-hidden>
+          <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/80" />
+          <span className="absolute left-0 top-1/2 size-[7px] -translate-y-1/2 rounded-full bg-white" />
+          <span className="absolute right-0 top-1/2 size-[7px] -translate-y-1/2 rounded-full bg-white" />
+          <span className="absolute left-1/2 top-1/2 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white text-black"><ModeIcon mode={mode} size={15} /></span>
+        </span>
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-white text-black desk:hidden" aria-hidden><ModeIcon mode={mode} size={13} /></span>
+        <span className="line-clamp-2 min-w-0 font-display text-[15px] leading-[1.05] desk:flex-1 desk:text-left desk:text-[19px]">{short(ends.to)}</span>
       </div>
     </div>
   );
@@ -109,7 +138,20 @@ function RouteBody({ data }: { data: RouteData }) {
   );
 }
 
-function FlightBody({ data, title, tripStart }: { data: FlightData; title?: string | null; tripStart?: string | null }) {
+/** What lets a train be weighed against a flight: the time door to door, and what the size of the party changes. */
+function TravelFacts({ data }: { data: FlightData }) {
+  const door = doorToDoor(data);
+  const party = data.partyNote?.trim() || null;
+  if (!door && !party) return null;
+  return (
+    <ul className="mt-2 space-y-1 text-[12.5px] leading-snug text-ink-2" data-testid="travel-facts">
+      {door ? <li className="flex items-start gap-1.5" data-testid="door-to-door"><DoorOpen size={13} className="mt-[2px] shrink-0 text-ink-3" aria-hidden /><span><b className="font-semibold text-ink tnum">{door}</b>, each way</span></li> : null}
+      {party ? <li className="flex items-start gap-1.5" data-testid="party-note"><Users size={13} className="mt-[2px] shrink-0 text-ink-3" aria-hidden /><span>{party}</span></li> : null}
+    </ul>
+  );
+}
+
+function FlightBody({ data, title, tripStart, people }: { data: FlightData; title?: string | null; tripStart?: string | null; people: number }) {
   const note = flightNote(data, title);
   return (
     <>
@@ -119,9 +161,85 @@ function FlightBody({ data, title, tripStart }: { data: FlightData; title?: stri
         <LegRow label="Back" leg={data.inbound} />
       </div>
       <p className="mt-2 truncate text-[12px] text-ink-3">{[data.outbound.airline, data.baggageNote].filter(Boolean).join(" · ")}</p>
-      <div className="mt-2.5"><PriceLine amount={data.price.amount} currency={data.price.currency} unit={data.price.basis === "per_person" ? "per person" : "total"} freshness={data.price.freshness} at={data.price.checkedAt} /></div>
+      <TravelFacts data={data} />
+      <div className="mt-2.5"><PriceLine amount={data.price.amount} currency={data.price.currency} unit={priceUnit(data, people)} freshness={data.price.freshness} at={data.price.checkedAt} /></div>
     </>
   );
+}
+
+/** One direction by train, coach or ferry: the clock, the day and how long, then the two stations. Nothing about stops. */
+function GroundLegRow({ label, leg, tripStart }: { label: string; leg: Leg; tripStart?: string | null }) {
+  const dep = localTime(leg.departLocal);
+  const arr = localTime(leg.arriveLocal);
+  const plus = dayOffset(leg.departLocal, leg.arriveLocal);
+  const early = leaveNote(leavesDaysBefore(leg.departLocal, tripStart));
+  const day = leg.departLocal ? [weekday(leg.departLocal), shortDate(leg.departLocal)].filter(Boolean).join(" ") : "";
+  const full = legEnds(leg);
+  // The tile keeps the station short ("New York Penn Station"); the whole name is in the compare view and the dossier.
+  const brief = (s: string): string => s.replace(/\s*\(.*\)\s*$/, "") || s;
+  const ends = { from: brief(full.from), to: brief(full.to) };
+  return (
+    <div className="grid grid-cols-[34px_1fr] items-baseline text-[13px]" data-leg={label.toLowerCase()}>
+      <span className="font-mono text-[10px] uppercase tracking-wider text-ink-3">{label}</span>
+      <span className="tnum font-semibold text-ink">
+        {dep && arr ? <span className="whitespace-nowrap">{dep} <ArrowRight size={11} className="inline -translate-y-px text-ink-3" aria-label="to" /> {arr}{plus > 0 ? <sup className="ml-0.5 font-mono text-[9px] font-normal text-ink-3">+{plus}</sup> : null}</span> : <span>{hours(leg.durationHours) || "Time to confirm"}</span>}
+      </span>
+      {dep && arr ? <span className="col-start-2 text-[12px] text-ink-3">{[day, hours(leg.durationHours)].filter(Boolean).join(" · ")}</span> : null}
+      <span className="col-start-2 text-[12px] leading-snug text-ink-2" data-testid="stations" title={`${full.from} to ${full.to}`}>{ends.from} <ArrowRight size={10} className="inline -translate-y-px text-ink-3" aria-label="to" /> {ends.to}</span>
+      {early ? <span className="col-start-2 mt-1 inline-flex w-fit items-center gap-1 rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info" data-testid="leaves-before"><Moon size={10} aria-hidden />{early}</span> : null}
+    </div>
+  );
+}
+
+function GroundBody({ data, title, tripStart, people }: { data: FlightData; title?: string | null; tripStart?: string | null; people: number }) {
+  const mode = journeyMode(data);
+  const who = operatorOf(data.outbound);
+  const runs = data.outbound.frequencyNote?.trim() || null;
+  const note = flightNote(data, title);
+  return (
+    <div data-testid="ground-body" data-mode={mode}>
+      <p className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink">
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold"><ModeIcon mode={mode} size={14} className="shrink-0 text-ink-2" /><span className="min-w-0" data-testid="operator">{who ?? MODE_LABEL[mode]}</span></span>
+        {data.outbound.overnight || data.inbound.overnight ? <span className="inline-flex items-center gap-1 rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info" data-testid="overnight"><Moon size={10} aria-hidden />Overnight</span> : null}
+      </p>
+      {note ? <p className="mb-2 line-clamp-2 text-[12.5px] leading-snug text-ink-2" title={note} data-testid="flight-note">{note}</p> : null}
+      <div className="space-y-2">
+        <GroundLegRow label="Out" leg={data.outbound} tripStart={tripStart} />
+        <GroundLegRow label="Back" leg={data.inbound} />
+      </div>
+      {runs ? <p className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-snug text-ink-2" data-testid="frequency"><Repeat size={13} className="mt-[2px] shrink-0 text-ink-3" aria-hidden /><span>{runs}</span></p> : null}
+      <TravelFacts data={data} />
+      <div className="mt-2.5"><PriceLine amount={data.price.amount} currency={data.price.currency} unit={priceUnit(data, people)} freshness={data.price.freshness} at={data.price.checkedAt} /></div>
+    </div>
+  );
+}
+
+/** Your own car: how far and how long, and one price for everyone in it. No timetable, no operator. */
+function DriveBody({ data, title, people, km }: { data: FlightData; title?: string | null; people: number; km: number | null }) {
+  const out = hours(data.outbound.durationHours);
+  const back = hours(data.inbound.durationHours);
+  const note = flightNote(data, title);
+  const ends = legEnds(data.outbound);
+  return (
+    <div data-testid="drive-body" data-mode="drive">
+      <p className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink">
+        <span className="font-display text-[24px] leading-none tnum" data-testid="drive-time">{out || "Time to confirm"}</span>
+        <span className="text-[12px] text-ink-3">{back && back !== out ? `out · ${back} back` : "each way"}{km != null ? ` · about ${km.toLocaleString("en-US")} km by road` : ""}</span>
+      </p>
+      <p className="mt-1.5 text-[12px] leading-snug text-ink-2" data-testid="stations">{ends.from} <ArrowRight size={10} className="inline -translate-y-px text-ink-3" aria-label="to" /> {ends.to}, leaving when it suits you</p>
+      {note ? <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-snug text-ink-2" title={note} data-testid="flight-note">{note}</p> : null}
+      <TravelFacts data={data} />
+      <div className="mt-2.5"><PriceLine amount={data.price.amount} currency={data.price.currency} unit={priceUnit(data, people)} freshness={data.price.freshness} at={data.price.checkedAt} /></div>
+    </div>
+  );
+}
+
+/** The right body for however this option travels. */
+function JourneyBody({ data, title, tripStart, people, km }: { data: FlightData; title?: string | null; tripStart?: string | null; people: number; km: number | null }) {
+  const mode = journeyMode(data);
+  if (mode === "flight") return <FlightBody data={data} title={title} tripStart={tripStart} people={people} />;
+  if (mode === "drive") return <DriveBody data={data} title={title} people={people} km={km} />;
+  return <GroundBody data={data} title={title} tripStart={tripStart} people={people} />;
 }
 
 function StayBody({ data }: { data: StayData }) {
@@ -145,7 +263,7 @@ function tileTitle(o: TripOption): string {
 }
 
 /* ------------------------------------------------------------------ compare */
-function compareRows(options: TripOption[]): { label: string; cells: ReactNode[] }[] {
+function compareRows(options: TripOption[], people: number): { label: string; cells: ReactNode[] }[] {
   const first = options[0]?.data.kind;
   const row = (label: string, f: (o: TripOption) => ReactNode) => ({ label, cells: options.map(f) });
   const list = (items: string[]) => <ul className="space-y-0.5">{items.map((i) => <li key={i}>{i}</li>)}</ul>;
@@ -159,14 +277,31 @@ function compareRows(options: TripOption[]): { label: string; cells: ReactNode[]
       row("Against", (o) => (o.data.kind === "route" ? list(o.data.tradeoffs.cons) : "")),
     );
   } else if (first === "flights") {
-    const leg = (l: Leg) => `${localTime(l.departLocal)} → ${localTime(l.arriveLocal)}${dayOffset(l.departLocal, l.arriveLocal) > 0 ? ` +${dayOffset(l.departLocal, l.arriveLocal)}` : ""}`;
+    // The same rows whatever the way of travelling, so a train can be read against a flight and a car line by line.
+    const flights = options.flatMap((o) => (o.data.kind === "flights" ? [o.data] : []));
+    const mixed = flights.some((d) => journeyMode(d) !== "flight");
+    const anyFlight = flights.some((d) => journeyMode(d) === "flight");
+    const leg = (l: Leg): string => {
+      const dur = hours(l.durationHours);
+      if (modeOf(l) === "drive") return dur ? `${dur} at the wheel` : "—";
+      const dep = localTime(l.departLocal); const arr = localTime(l.arriveLocal);
+      const plus = dayOffset(l.departLocal, l.arriveLocal);
+      return [dep && arr ? `${dep} → ${arr}${plus > 0 ? ` +${plus}` : ""}` : "", dur, l.overnight ? "overnight" : ""].filter(Boolean).join(" · ") || "—";
+    };
+    const stations = (d: FlightData): string => { const e = legEnds(d.outbound); return journeyMode(d) === "drive" ? "Door to door" : `${e.from} → ${e.to}`; };
     rows.push(
-      row("Price", (o) => (o.data.kind === "flights" ? <Money amount={o.data.price.amount} currency={o.data.price.currency} className="font-bold tnum" /> : "")),
-      row("Outbound", (o) => (o.data.kind === "flights" ? `${leg(o.data.outbound)} · ${hours(o.data.outbound.durationHours)}` : "")),
-      row("Return", (o) => (o.data.kind === "flights" ? `${leg(o.data.inbound)} · ${hours(o.data.inbound.durationHours)}` : "")),
-      row("Stops", (o) => (o.data.kind === "flights" ? (o.data.outbound.stops === 0 ? "Nonstop" : `${o.data.outbound.stops} via ${o.data.outbound.via.join(", ") || "—"}`) : "")),
-      row("Airline", (o) => (o.data.kind === "flights" ? (o.data.outbound.airline ?? "—") : "")),
-      row("Bags", (o) => (o.data.kind === "flights" ? (o.data.baggageNote ?? "—") : "")),
+      row("Price", (o) => (o.data.kind === "flights" ? <span><Money amount={o.data.price.amount} currency={o.data.price.currency} className="font-bold tnum" />{mixed ? <span className="block text-[11.5px] text-ink-3">{priceUnit(o.data, people)}</span> : null}</span> : "")),
+      ...(mixed ? [row("How", (o) => (o.data.kind === "flights" ? <span className="inline-flex items-center gap-1.5 font-semibold text-ink"><ModeIcon mode={journeyMode(o.data)} size={13} className="shrink-0 text-ink-2" />{MODE_LABEL[journeyMode(o.data)]}</span> : ""))] : []),
+      row("Outbound", (o) => (o.data.kind === "flights" ? leg(o.data.outbound) : "")),
+      row("Return", (o) => (o.data.kind === "flights" ? leg(o.data.inbound) : "")),
+      ...(flights.some((d) => doorToDoor(d)) ? [row("Door to door", (o) => (o.data.kind === "flights" ? (doorToDoor(o.data)?.replace(" door to door", " each way") ?? "—") : ""))] : []),
+      ...(mixed ? [row("From and to", (o) => (o.data.kind === "flights" ? stations(o.data) : ""))] : []),
+      // Stops are a flight's business: a train, a coach or a car has none to count.
+      ...(anyFlight ? [row("Stops", (o) => (o.data.kind === "flights" ? (journeyMode(o.data) !== "flight" ? "—" : o.data.outbound.stops === 0 ? "Nonstop" : `${o.data.outbound.stops} via ${o.data.outbound.via.join(", ") || "—"}`) : ""))] : []),
+      row(mixed ? "Run by" : "Airline", (o) => (o.data.kind === "flights" ? (operatorOf(o.data.outbound) ?? (journeyMode(o.data) === "drive" ? "You drive" : "—")) : "")),
+      ...(flights.some((d) => d.outbound.frequencyNote) ? [row("Runs", (o) => (o.data.kind === "flights" ? (o.data.outbound.frequencyNote ?? "—") : ""))] : []),
+      ...(flights.some((d) => d.partyNote) ? [row("Your party", (o) => (o.data.kind === "flights" ? (o.data.partyNote ?? "—") : ""))] : []),
+      ...(!mixed || flights.some((d) => d.baggageNote) ? [row("Bags", (o) => (o.data.kind === "flights" ? (o.data.baggageNote ?? "—") : ""))] : []),
     );
   } else if (first === "stay") {
     rows.push(
@@ -210,6 +345,12 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
   const live = options.filter((o) => o.status !== "rejected");
   const done = payload.chosenId != null;
 
+  const people = partySize(view.trip.brief);
+  // "Getting there · New York ⇄ Boston": the two places, as the card itself names them.
+  const pair = /·\s*([^·⇄]+?)\s*⇄\s*([^·⇄]+?)\s*$/.exec(label);
+  const places = pair?.[1] && pair[2] ? { from: pair[1], to: pair[2] } : null;
+  const km = payload.slotId === "flights" ? roadKm(view.map) : null;
+
   const choose = (optionId: string) => { if (!done) void act({ type: "choose", slotId: payload.slotId, optionId }); };
   const [refining, sendingRefine] = useSending();
   const [rejectingBusy, sendingReject] = useSending();
@@ -235,7 +376,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
 
   if (collapsed) {
     const photo = chosen ? optionPhoto(chosen) : null;
-    const Icon = chosen?.data.kind === "flights" ? Plane : chosen?.data.kind === "route" ? RouteIcon : BedDouble;
+    const Icon = chosen?.data.kind === "flights" ? MODE_ICON[journeyMode(chosen.data)] : chosen?.data.kind === "route" ? RouteIcon : BedDouble;
     const priceNote = chosen?.data.kind === "flights" ? m.primary(chosen.data.price.amount, chosen.data.price.currency) : chosen?.data.kind === "stay" ? `${m.primary(chosen.data.price.amount, chosen.data.price.currency)} / night` : null;
     return (
       <Collapsed
@@ -280,7 +421,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
               </tr>
             </thead>
             <tbody>
-              {compareRows(options).map((r) => (
+              {compareRows(options, people).map((r) => (
                 <tr key={r.label}>
                   <th scope="row" className="border-t border-line py-2 pr-2 align-top font-mono text-[10px] font-medium uppercase tracking-wider text-ink-3">{r.label}</th>
                   {r.cells.map((c, i) => <td key={i} className={cn("border-t border-line px-3 py-2 align-top leading-snug text-ink-2", options[i]?.id === payload.pickId && "bg-accent-soft/60")}>{c}</td>)}
@@ -306,7 +447,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
             const index = live.indexOf(o);
             return (
               <li
-                key={o.id} data-option={o.id} data-pick={isPick || undefined}
+                key={o.id} data-option={o.id} data-pick={isPick || undefined} data-mode={o.data.kind === "flights" ? journeyMode(o.data) : undefined}
                 onMouseEnter={() => setHighlight({ optionId: o.id })} onMouseLeave={() => setHighlight({})}
                 onFocus={() => setHighlight({ optionId: o.id })} onBlur={() => setHighlight({})}
                 className={cn(
@@ -322,7 +463,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 >
                   {o.data.kind === "stay" ? <Photo src={o.data.photos[0]} alt="" seed={`${o.data.name} ${o.data.area}`} kind="stay" className="absolute inset-0 transition-transform duration-500 ease-out group-hover:scale-[1.04]" />
                     : o.data.kind === "route" ? <RouteVisual data={o.data} />
-                    : o.data.kind === "flights" ? <FlightVisual data={o.data} />
+                    : o.data.kind === "flights" ? (journeyMode(o.data) === "flight" ? <FlightVisual data={o.data} /> : <GroundVisual data={o.data} names={places} />)
                     : <Photo src={null} alt="" seed={o.title} className="absolute inset-0" />}
                   {o.role ? (
                     <span className={cn("absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10.5px] font-bold uppercase tracking-wider", isPick ? "bg-accent text-accent-ink" : "bg-black/60 text-white backdrop-blur-sm")}>
@@ -335,7 +476,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 <div className="flex min-w-0 flex-1 flex-col p-3 desk:p-3.5">
                   <h4 className="mb-1.5 line-clamp-3 break-words font-display text-[21px] leading-[1.12] text-ink" title={tileTitle(o)}>{tileTitle(o)}</h4>
                   <div className="flex-1">
-                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <FlightBody data={o.data} title={o.title} tripStart={view.trip.brief.dates.start} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
+                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <JourneyBody data={o.data} title={o.title} tripStart={view.trip.brief.dates.start} people={people} km={km} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
                   </div>
                   <SourcesDisclosure sources={o.sources} className="mt-2" />
                   {rejected ? (

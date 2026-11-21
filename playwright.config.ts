@@ -21,7 +21,7 @@ export default defineConfig({
   use: { baseURL, trace: "retain-on-failure", colorScheme: "light", actionTimeout: 15_000 },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
-    { name: "mobile", testMatch: /(studio|screenshots|a11y|perf|limits|journey|currency|ux)\.spec\.ts/, use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
+    { name: "mobile", testMatch: /(studio|screenshots|a11y|perf|limits|journey|currency|ux|ground)\.spec\.ts/, use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
   ],
   webServer: {
     command: "pnpm --filter @trip/web dev",

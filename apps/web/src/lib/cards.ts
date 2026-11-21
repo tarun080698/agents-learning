@@ -1,4 +1,5 @@
 import type { Card, CardPayload, FlightData, Slot, SlotStatus, TripOption, TripView } from "@trip/protocol";
+import { MODE_LABEL, cityOf, journeyMode, operatorOf } from "./travel";
 
 /** True when the card no longer needs anything from the traveler. */
 export function isAnswered(card: Card): boolean {
@@ -108,6 +109,9 @@ export function flightHeadline(d: FlightData, title?: string | null): string {
   const fromTitle = short(title, 52);
   if (fromTitle) return fromTitle;
   const leg = d.outbound;
+  // A train, a coach, the car or a ferry has no stops to count: it is named by what it is and who runs it.
+  const mode = journeyMode(d);
+  if (mode !== "flight") return [`${MODE_LABEL[mode]}${leg.overnight ? ", overnight" : ""}`, operatorOf(leg)].filter(Boolean).join(" · ");
   if (leg.stops === 0) return "Nonstop";
   return `${leg.stops} ${leg.stops === 1 ? "stop" : "stops"}${leg.via.length > 0 ? ` via ${leg.via.join(", ")}` : ""}`;
 }
@@ -128,7 +132,8 @@ export function optionSummary(o: TripOption): string {
     case "route":
       return d.bases.map((b) => `${b.name} ${b.nights}N`).join(" + ");
     case "flights":
-      return `${d.outbound.from} ⇄ ${d.outbound.to} · ${flightHeadline(d, o.title)}`;
+      // A flight is known by its airports; any other way by the two cities.
+      return journeyMode(d) === "flight" ? `${d.outbound.from} ⇄ ${d.outbound.to} · ${flightHeadline(d, o.title)}` : `${cityOf(d.outbound.from)} ⇄ ${cityOf(d.outbound.to)} · ${flightHeadline(d, o.title)}`;
     case "stay":
       return `${d.name} · ${d.area}`;
     case "days":
@@ -222,4 +227,26 @@ export function dayPlanReopen(feed: Card[], cardId: string): DayPlanReopen | nul
     else if (p.type === "day_plan") break;
   }
   return { days, cause };
+}
+
+/* ------------------------------------------------------------------ day plans: what a refine could not do */
+
+/** How the engine opens the line that says which parts of a change request it could not carry out. */
+export const REFINE_MISS = /^I could not do all of that:\s*/i;
+
+/**
+ * The engine answers a refine it could only partly do with one Concierge line beside the reworked plan. This finds
+ * that line for the day plan card `cardId` (just above it, or just below), so the card can say it where the
+ * traveler is looking instead of leaving it to be scrolled past.
+ */
+export function refineMiss(feed: Card[], cardId: string): { text: string; /** Where the line sits relative to the card. */ where: "above" | "below" } | null {
+  const at = feed.findIndex((c) => c.id === cardId);
+  if (at < 0) return null;
+  const read = (c: Card | undefined): string | null | undefined => {
+    if (!c || c.payload.type !== "message") return undefined; // not a message: stop looking in this direction
+    return REFINE_MISS.test(c.payload.text.trim()) ? c.payload.text.trim().replace(REFINE_MISS, "") : null;
+  };
+  for (let i = at - 1; i >= Math.max(0, at - 4); i--) { const t = read(feed[i]); if (t === undefined) break; if (t) return { text: t, where: "above" }; }
+  for (let i = at + 1; i <= Math.min(feed.length - 1, at + 3); i++) { const t = read(feed[i]); if (t === undefined) break; if (t) return { text: t, where: "below" }; }
+  return null;
 }

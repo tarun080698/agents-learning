@@ -151,9 +151,11 @@ test.describe("phone layout before lock", () => {
     await expect(page.getByRole("dialog", { name: "Trip board" })).toBeVisible();
   });
 
-  test("once locked, the reveal links to the map in the dossier, where it does show", async ({ page }) => {
+  test("once locked, the map is back as a strip in the Studio, and the reveal still links to it in the dossier", async ({ page }) => {
     await openFixture(page, "state=done");
-    await expect(page.getByTestId("map")).toHaveCount(0);
+    // after the lock the plan is something to look at: a collapsible strip under the trip bar (see ground.spec.ts)
+    await expect(page.getByTestId("map-strip").getByTestId("map")).toBeVisible();
+    await expect(page.getByTestId("map-toggle")).toHaveAttribute("aria-expanded", "true");
     const link = page.getByTestId("open-map");
     await expect(link).toBeVisible();
     await expect(link).toHaveAttribute("href", /\/dev\/dossier\?tab=itinerary$/);

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Action, Dossier, FlightData, StayData } from "@trip/protocol";
-import { Archive, ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ExternalLink, Footprints, Link2, Luggage, MapPin, Plane, Star } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, DoorOpen, ExternalLink, Footprints, Link2, Luggage, MapPin, Moon, Repeat, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -10,8 +10,9 @@ import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
 import { useHydrated } from "@/lib/useHydrated";
 import { bookingLine, dateRange, dayColor, dayOffset, hours, isLockedStatus, localTime, plural, shortDate, shortTitle, statusLabel, tripStatus, weekday } from "@/lib/format";
-import { DayTimeline } from "../cards/DayPlanCard";
-import { ChecklistRows, DiningList } from "../cards/DetailCards";
+import { doorToDoor, journeyMode, legEnds, modeOf, operatorOf, partySize, priceUnit, type TravelMode } from "@/lib/travel";
+import { DayTimeline, mealPhotos } from "../cards/DayPlanCard";
+import { ChecklistRows, DiningList, DishesToTry } from "../cards/DetailCards";
 import { BudgetTable } from "../cards/ReviewCard";
 import type { Highlight } from "../studio/context";
 import { MapPanel } from "../studio/MapPanel";
@@ -20,6 +21,7 @@ import { Logo } from "../ui/Logo";
 import { Money, MoneyProvider, useMoney } from "../ui/Money";
 import { Photo } from "../ui/Photo";
 import { RateRangeLine } from "../ui/RateRange";
+import { ModeIcon } from "../ui/Travel";
 import { useToast } from "../ui/Toast";
 import { BookingPanel, type BookingNotice } from "./BookingPanel";
 import { UpdatesList } from "./Updates";
@@ -29,6 +31,9 @@ function BaseAmount({ amount, currency }: { amount: number; currency: string }) 
   const d = useMoney().dual(amount, currency);
   return d.secondary ? <span className="whitespace-nowrap text-[12.5px] tnum text-ink-3" data-money-base>· {d.secondary}</span> : null;
 }
+
+/** The tab that holds the stays is named for how the traveler gets there. */
+export const staysTabLabel = (mode: TravelMode | null): string => (mode && mode !== "flight" ? "Stays & getting there" : "Stays & flights");
 
 const TABS = [
   ["itinerary", "Itinerary"], ["stays", "Stays & flights"], ["dining", "Dining"], ["checklist", "Checklist"],
@@ -61,35 +66,64 @@ export function BookedMark({ className }: { className?: string }) {
   return <Pill tone="ok" className={cn("!py-[3px] !text-[11.5px]", className)}><Check size={11} strokeWidth={3} aria-hidden />Booked</Pill>;
 }
 
-export function FlightSummary({ flights, tripStart = null, booked = false }: { flights: FlightData; /** The trip's first day: an outbound flight that leaves before it says so. */ tripStart?: string | null; booked?: boolean }) {
-  const early = leaveNote(leavesDaysBefore(flights.outbound.departLocal, tripStart));
+/** "flights", "train", "drive": the word for the way there, in sentences. */
+const JOURNEY_NOUN: Record<TravelMode, string> = { flight: "flight", train: "train", coach: "coach", drive: "drive", ferry: "ferry" };
+
+/**
+ * How the traveler gets there and back, whatever the way: airports and stops for a flight; operator, stations and
+ * times for a train, a coach or a ferry; distance in hours and one price for the car for a drive.
+ */
+export function FlightSummary({ flights, tripStart = null, booked = false, people = 1 }: { flights: FlightData; /** The trip's first day: an outbound journey that leaves before it says so. */ tripStart?: string | null; booked?: boolean; /** Everyone travelling: a car is priced once for all of them. */ people?: number }) {
+  const mode = journeyMode(flights);
+  const early = mode === "drive" ? null : leaveNote(leavesDaysBefore(flights.outbound.departLocal, tripStart));
+  const door = doorToDoor(flights);
+  const runs = mode !== "flight" && mode !== "drive" ? flights.outbound.frequencyNote?.trim() || null : null;
   const leg = (label: string, l: FlightData["outbound"]) => {
     const plus = dayOffset(l.departLocal, l.arriveLocal);
+    const kind = modeOf(l);
+    const ends = legEnds(l);
+    const air = kind === "flight";
+    const facts = kind === "drive"
+      ? [hours(l.durationHours) ? `${hours(l.durationHours)} at the wheel` : null, "leave when it suits you"]
+      : [
+          l.departLocal ? `${shortDate(l.departLocal)} ${localTime(l.departLocal)}` : null, l.arriveLocal ? `arrives ${localTime(l.arriveLocal)}${plus > 0 ? ` (+${plus})` : ""}` : null, hours(l.durationHours),
+          // Stops belong to a flight; a train or a coach is described by who runs it.
+          air ? (l.stops === 0 ? "nonstop" : `${plural(l.stops, "stop")}${l.via.length ? ` via ${l.via.join(", ")}` : ""}`) : null, operatorOf(l),
+        ];
     return (
-      <div className="grid grid-cols-[52px_1fr] items-center gap-3 py-3">
+      <div className="grid grid-cols-[52px_1fr] items-center gap-3 py-3" data-leg={label.toLowerCase()} data-mode={kind}>
         <span className="eyebrow">{label}</span>
         <div className="min-w-0">
-          <div className="flex items-center gap-3 font-mono">
-            <span className="text-[22px] font-medium">{l.from}</span>
-            <span className="relative h-px min-w-8 flex-1 max-w-[160px] bg-line-strong"><Plane size={13} className="absolute left-1/2 top-1/2 box-content -translate-x-1/2 -translate-y-1/2 rotate-45 bg-surface px-1 text-ink-2" aria-hidden /></span>
-            <span className="text-[22px] font-medium">{l.to}</span>
+          <div className={cn("flex items-center gap-3", air ? "font-mono" : "flex-wrap gap-y-1 font-display")}>
+            <span className={cn("font-medium", air ? "text-[22px]" : "text-[21px] leading-tight")}>{ends.from}</span>
+            <span className={cn("relative h-px min-w-8 flex-1 bg-line-strong", air ? "max-w-[160px]" : "max-w-[110px]")}><ModeIcon mode={kind} size={13} className={cn("absolute left-1/2 top-1/2 box-content -translate-x-1/2 -translate-y-1/2 bg-surface px-1 text-ink-2", air && "rotate-45")} /></span>
+            <span className={cn("font-medium", air ? "text-[22px]" : "text-[21px] leading-tight")}>{ends.to}</span>
+            {l.overnight ? <Pill tone="info" className="!py-[3px] font-sans !text-[11px]"><Moon size={10} aria-hidden />Overnight</Pill> : null}
           </div>
-          <div className="mt-0.5 text-[13px] text-ink-2">
-            {[l.departLocal ? `${shortDate(l.departLocal)} ${localTime(l.departLocal)}` : null, l.arriveLocal ? `arrives ${localTime(l.arriveLocal)}${plus > 0 ? ` (+${plus})` : ""}` : null, hours(l.durationHours), l.stops === 0 ? "nonstop" : `${plural(l.stops, "stop")}${l.via.length ? ` via ${l.via.join(", ")}` : ""}`, l.airline].filter(Boolean).join(" · ")}
-          </div>
+          <div className="mt-0.5 text-[13px] text-ink-2">{facts.filter(Boolean).join(" · ")}</div>
         </div>
       </div>
     );
   };
   return (
-    <div className="rounded-[22px] border border-line bg-surface p-5 shadow-card">
+    <div className="rounded-[22px] border border-line bg-surface p-5 shadow-card" data-testid="journey-summary" data-mode={mode}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-display text-[26px] leading-tight">{flightHeadline(flights)}{booked ? <span className="inline-flex font-sans" data-booked-mark="flights"><BookedMark /></span> : null}</h3>
-        <span className="flex items-center gap-2"><Money amount={flights.price.amount} currency={flights.price.currency} secondary="inline" className="font-display text-[26px] tnum" /><Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
+        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-display text-[26px] leading-tight">
+          {mode !== "flight" ? <span className="grid size-8 place-items-center rounded-full bg-sunken text-ink-2" aria-hidden><ModeIcon mode={mode} size={16} /></span> : null}
+          {flightHeadline(flights)}{booked ? <span className="inline-flex font-sans" data-booked-mark="flights"><BookedMark /></span> : null}
+        </h3>
+        <span className="flex flex-wrap items-center gap-2"><Money amount={flights.price.amount} currency={flights.price.currency} secondary="inline" className="font-display text-[26px] tnum" />{mode !== "flight" ? <span className="text-[12.5px] text-ink-3">{priceUnit(flights, people)}</span> : null}<Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
       </div>
       {flightNote(flights) ? <p className="mt-1.5 max-w-[70ch] text-[13.5px] leading-snug text-ink-2">{flightNote(flights)}</p> : null}
-      {early ? <p className="mt-2"><Pill tone="info" className="!text-[11.5px]">{early}: the outbound flight departs {shortDate(flights.outbound.departLocal)}</Pill></p> : null}
+      {early ? <p className="mt-2"><Pill tone="info" className="!text-[11.5px]">{early}: the outbound {JOURNEY_NOUN[mode]} departs {shortDate(flights.outbound.departLocal)}</Pill></p> : null}
       <div className="mt-1 divide-y divide-line">{leg("Out", flights.outbound)}{leg("Back", flights.inbound)}</div>
+      {runs || door || flights.partyNote ? (
+        <ul className="mt-1 space-y-1.5 border-t border-line pt-3 text-[13px] leading-snug text-ink-2">
+          {runs ? <li className="flex items-start gap-1.5"><Repeat size={13} className="mt-[3px] shrink-0 text-ink-3" aria-hidden /><span>{runs}</span></li> : null}
+          {door ? <li className="flex items-start gap-1.5" data-testid="door-to-door"><DoorOpen size={13} className="mt-[3px] shrink-0 text-ink-3" aria-hidden /><span><b className="font-semibold text-ink tnum">{door}</b>, each way</span></li> : null}
+          {flights.partyNote ? <li className="flex items-start gap-1.5"><Users size={13} className="mt-[3px] shrink-0 text-ink-3" aria-hidden /><span>{flights.partyNote}</span></li> : null}
+        </ul>
+      ) : null}
       {flights.baggageNote ? <p className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-3"><Luggage size={13} aria-hidden />{flights.baggageNote}</p> : null}
     </div>
   );
@@ -125,6 +159,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 export function ItineraryDays({ model, onHover }: { model: DossierModel; onHover?: (h: Highlight) => void }) {
+  const photoFor = useMemo(() => mealPhotos(model.dining), [model.dining]);
+  const journey = model.flights ? journeyMode(model.flights) : null;
   if (model.days.length === 0) return <Empty>No day plans in this version.</Empty>;
   return (
     <ol className="space-y-4">
@@ -141,7 +177,7 @@ export function ItineraryDays({ model, onHover }: { model: DossierModel; onHover
             </div>
           </div>
           <p className="mb-4 text-[14px] leading-relaxed text-ink-2">{day.summary}</p>
-          <DayTimeline day={day} />
+          <DayTimeline day={day} journey={journey} photoFor={photoFor} />
         </li>
       ))}
     </ol>
@@ -207,6 +243,8 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
   const b = dossier.brief;
   const people = b.travelers.adults + b.travelers.children;
   const nightsFor = (baseId: string) => model.route?.bases.find((x) => x.id === baseId)?.nights ?? null;
+  const journey = model.flights ? journeyMode(model.flights) : null;
+  const tabLabel = (id: TabId, label: string): string => (id === "stays" ? staysTabLabel(journey) : label);
 
   const status = dossier.status ?? "ready";
   const locked = isLockedStatus(status);
@@ -277,7 +315,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
                 onClick={() => select(id)} onKeyDown={(e) => onTabKey(e, i)}
                 className={cn("relative h-11 whitespace-nowrap px-3.5 text-[14px] font-semibold transition-colors", tab === id ? "text-ink" : "text-ink-3 hover:text-ink")}
               >
-                {label}
+                {tabLabel(id, label)}
                 <span className={cn("absolute inset-x-3 bottom-0 h-[3px] rounded-t-full bg-accent transition-opacity duration-150", tab === id ? "opacity-100" : "opacity-0")} aria-hidden />
               </button>
             ))}
@@ -297,12 +335,12 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
 
         {tab === "stays" ? (
           <div className="space-y-5">
-            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} booked={isBooked("flights")} /> : <Empty>No flights in this plan.</Empty>}
+            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} booked={isBooked("flights")} people={partySize(b)} /> : <Empty>No flights in this plan.</Empty>}
             <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={s} nights={nightsFor(s.baseId)} booked={isBooked(`stay:${s.baseId}`)} />)}</div>
           </div>
         ) : null}
 
-        {tab === "dining" ? (model.dining.length > 0 ? <div className="max-w-[760px] rounded-[22px] border border-line bg-surface p-5 shadow-card"><DiningList picks={model.dining} /></div> : <Empty>No dining picks in this plan.</Empty>) : null}
+        {tab === "dining" ? (model.dining.length > 0 ? <div className="max-w-[760px] rounded-[22px] border border-line bg-surface p-5 shadow-card"><DishesToTry dishes={model.dishes} picks={model.dining} className="mb-5" /><DiningList picks={model.dining} /></div> : <Empty>No dining picks in this plan.</Empty>) : null}
 
         {tab === "checklist" ? (model.logistics.length > 0 ? <div className="max-w-[820px] rounded-[22px] border border-line bg-surface p-5 shadow-card"><ChecklistRows items={model.logistics} /></div> : <Empty>Nothing to prepare.</Empty>) : null}
 

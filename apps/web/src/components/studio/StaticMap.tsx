@@ -3,7 +3,7 @@
 import type { MapFeature } from "@trip/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dayColor } from "@/lib/format";
-import { boundsOf, fitProjection, focusPoints, layoutLabels, niceScaleKm, pathsOf, pinsOf, smoothPath } from "@/lib/map";
+import { boundsOf, fitProjection, focusPoints, groundModeOf, layoutLabels, niceScaleKm, pathsOf, pinsOf, smoothPath } from "@/lib/map";
 import type { Highlight } from "./context";
 import { MapPinView } from "./MapPin";
 
@@ -46,7 +46,10 @@ export function StaticMap({ features, highlight }: { features: MapFeature[]; hig
         const from = { x: end.x + (dx / len) * reach, y: end.y + (dy / len) * reach };
         const mid = { x: (from.x + end.x) / 2 - (dy / len) * reach * 0.22, y: (from.y + end.y) / 2 + (dx / len) * reach * 0.22 };
         pts = [from, end];
-        d = `M${from.x.toFixed(1)} ${from.y.toFixed(1)} Q${mid.x.toFixed(1)} ${mid.y.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+        // A flight sweeps in on an arc; a train, a coach or a car comes in along the ground, in a straight line.
+        d = groundModeOf(p.id)
+          ? `M${from.x.toFixed(1)} ${from.y.toFixed(1)} L${end.x.toFixed(1)} ${end.y.toFixed(1)}`
+          : `M${from.x.toFixed(1)} ${from.y.toFixed(1)} Q${mid.x.toFixed(1)} ${mid.y.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
       } else {
         d = smoothPath(pts);
       }
@@ -77,6 +80,14 @@ export function StaticMap({ features, highlight }: { features: MapFeature[]; hig
             {model.paths.map(({ path, d }) => {
               const dim = hasHighlight && !(highlight.dayIndex != null && path.dayIndex === highlight.dayIndex);
               const hot = highlight.dayIndex != null && path.dayIndex === highlight.dayIndex;
+              if (path.role === "flight" && groundModeOf(path.id)) {
+                return (
+                  <g key={path.id} opacity={dim ? 0.3 : 1} data-path={path.id} data-ground={groundModeOf(path.id) ?? undefined}>
+                    <path d={d} fill="none" stroke="var(--surface)" strokeWidth="5" strokeLinecap="round" opacity="0.85" />
+                    <path d={d} fill="none" stroke="var(--ink-2)" strokeWidth="2.5" strokeLinecap="butt" strokeDasharray={groundModeOf(path.id) === "drive" ? undefined : "9 5"} />
+                  </g>
+                );
+              }
               if (path.role === "flight") return <path key={path.id} d={d} fill="none" stroke="var(--accent)" strokeWidth="2" strokeDasharray="2 7" strokeLinecap="round" opacity={dim ? 0.3 : 0.95} data-path={path.id} />;
               if (path.role === "transfer") return <path key={path.id} d={d} fill="none" stroke="var(--ink-3)" strokeWidth="1.5" strokeDasharray="5 5" opacity={dim ? 0.25 : 0.8} data-path={path.id} />;
               return (
