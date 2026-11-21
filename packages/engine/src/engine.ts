@@ -7,6 +7,7 @@ import { intakeIn } from "./context";
 import { jsonb } from "./db";
 import { getDossier, getSharedDossier, isUuid } from "./dossier";
 import { EngineError } from "./errors";
+import { fxNeeded, lookupFx, refreshFx, storeFx } from "./fx";
 import { deleteMemory, listMemories } from "./memory";
 import { emitCard } from "./ops";
 import { applyAction } from "./reducer";
@@ -47,6 +48,8 @@ async function dispatch(db: Db, args: { tripId: string; userId: string; action: 
       if (s.trip.ownerId !== args.userId) throw new EngineError("not_found", "Trip not found.");
       applyAction(s, parsed.data);
     });
+    // A brief edit may have changed the currency prices are shown in: the rate is fetched now, not at the next task.
+    if (parsed.data.type === "edit_brief" || parsed.data.type === "gate") await refreshFx(db, args.tripId);
     return { ok: true, seq };
   } catch (err) {
     if (err instanceof EngineError) return { ok: false, error: err.message };
@@ -58,6 +61,15 @@ async function getTripView(db: Db, args: { tripId: string; userId: string }): Pr
   if (!isUuid(args.tripId)) return null;
   const s = await snapshot(db, args.tripId);
   if (!s || s.trip.ownerId !== args.userId) return null;
+  // A missing or old rate is looked up as the view is built (briefly, and stored for the next one). No tick runs.
+  const need = fxNeeded(s.trip.brief.budget, s.meta.fx);
+  if (need) {
+    const fx = await lookupFx(need, 1_500);
+    if (fx) {
+      s.meta.fx = fx;
+      await storeFx(db, args.tripId, fx).catch(() => {});
+    }
+  }
   return buildView(s);
 }
 

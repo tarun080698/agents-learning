@@ -29,6 +29,9 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, Math.round(n * 100) / 100
  * A route with several bases and no pack is researched one base at a time, side by side: each answer is small enough
  * to come back well inside the time limit, and one slow base cannot take the others down with it.
  */
+/** The fewest activities a base needs for its nights: about two and a half a day (the solver places two or three), 5 to 12. */
+export const poolTarget = (nights: number): number => Math.min(12, Math.max(5, Math.ceil((nights + 1) * 2.5)));
+
 export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
   const { route } = input;
   const pack = resolvePack(input.pack, input.brief, route);
@@ -55,7 +58,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
   const month = isIsoDate(brief.dates.start) ? monthOf(brief.dates.start) : null;
   const country = brief.destination?.country ?? pack?.country ?? "";
   // Roughly 2.5 things per day in each base, so the solver has something to choose from on every day.
-  const wantedFor = (nights: number): number => Math.min(16, Math.max(5, (nights + 1) * 3));
+  const wantedFor = (nights: number): number => poolTarget(nights);
   let topUpAsked = false;
   ctx.note(`collecting what is worth doing in ${route.bases.map((b) => b.name).join(" and ")}`);
 
@@ -80,7 +83,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
 
   return agentLoop({
     agent: "experience_curator", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 4,
-    tools: [placesSearchTool(registry), placesDetailsTool(registry)], web: { searches: fromPack.length >= 6 ? 2 : 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
+    tools: [placesSearchTool(registry, { maxCalls: 3 }), placesDetailsTool(registry)], web: { searches: fromPack.length >= 6 ? 2 : 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
     content: userContent(
       {
         route: { name: route.name, bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng, why: b.why })) },

@@ -8,6 +8,7 @@
     "test": "vitest run --passWithNoTests",
     "trial": "tsx --env-file=../.env.local src/run.ts",
     "judge": "tsx --env-file=../.env.local src/judge-trip.ts",
+    "ledger": "tsx --env-file=../.env.local src/ledger.ts",
     "inspect": "tsx --env-file=../.env.local src/inspect.ts",
     "agent": "tsx --env-file=../.env.local src/agent.ts"
   },

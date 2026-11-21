@@ -40,9 +40,13 @@ describe("AGENT_META", () => {
     for (const id of AGENT_IDS) expect(AGENT_META[id], id).toBeDefined();
     expect(AGENT_META.intake).toMatchObject({ model: "claude-haiku-5-5", effort: "low", timeoutMs: 15_000 });
     expect(AGENT_META.concierge).toMatchObject({ model: "claude-haiku-5-5", effort: "low", fast: true, timeoutMs: 20_000 });
-    expect(AGENT_META.strategist).toMatchObject({ model: "claude-haiku-5-5", effort: "medium", fast: true, timeoutMs: 60_000 }); // the route card is what the traveler waits for: high effort took 36-51 s on a multi-base trip
-    expect(AGENT_META.composer).toMatchObject({ effort: "medium", fast: true, timeoutMs: 45_000 });
-    expect(AGENT_META.critic).toMatchObject({ model: "claude-haiku-5-5", effort: "high", fast: true, timeoutMs: 60_000 }); // on the critical path twice: before the day plan and before the lock
+    expect(AGENT_META.strategist).toMatchObject({ model: "claude-haiku-5-5", effort: "low", fast: true, timeoutMs: 60_000 }); // the route card is what the traveler waits for: high effort took 36-51 s on a multi-base trip
+    expect(AGENT_META.composer).toMatchObject({ effort: "low", fast: true, timeoutMs: 45_000 });
+    expect(AGENT_META.critic).toMatchObject({ model: "claude-haiku-5-5", effort: "low", fast: true, timeoutMs: 60_000 });
+    // Whatever the traveler waits on runs at low effort on Haiku; only the Flight Scout, off that path, keeps medium.
+    for (const id of ["stay_scout", "experience_curator", "food_scout", "logistics_officer", "discovery_scout"] as const) expect(AGENT_META[id].effort, id).toBe("low");
+    expect(AGENT_META.flight_scout.effort).toBe("medium");
+    for (const id of AGENT_IDS) expect(AGENT_META[id].model, id).toBe("claude-haiku-5-5"); // on the critical path twice: before the day plan and before the lock
     expect(AGENT_META.flight_scout).toMatchObject({ model: "claude-haiku-5-5", maxSearches: 6, timeoutMs: 90_000 });
     expect(AGENT_META.stay_scout.maxSearches).toBe(4);
     expect(AGENT_META.pack_builder.timeoutMs).toBe(240_000);

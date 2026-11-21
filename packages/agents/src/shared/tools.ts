@@ -14,6 +14,10 @@ export class PlaceRegistry {
   get size(): number {
     return this.byId.size;
   }
+  /** Every place seen in this run. */
+  all(): PlaceLite[] {
+    return [...this.byId.values()];
+  }
 }
 
 const obj = (properties: Record<string, unknown>): LocalTool["inputSchema"] => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -55,7 +59,12 @@ function parseNear(value: unknown): { lat: number; lng: number } | undefined {
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat!) <= 90 && Math.abs(lng!) <= 180 ? { lat: lat!, lng: lng! } : undefined;
 }
 
-export function placesSearchTool(registry: PlaceRegistry): LocalTool {
+/**
+ * `maxCalls` is how many searches the model may make in one run (each is a paid Google request; the candidates the
+ * code fetched up front are free to it). Past the budget the tool answers with what to do instead, and no request is made.
+ */
+export function placesSearchTool(registry: PlaceRegistry, opts: { maxCalls?: number } = {}): LocalTool {
+  let calls = 0;
   return {
     name: "places_search",
     description:
@@ -70,6 +79,8 @@ export function placesSearchTool(registry: PlaceRegistry): LocalTool {
     }),
     note: (i) => `searching places: ${String(i.query ?? "").slice(0, 70)}`,
     run: async (i, signal) => {
+      if (opts.maxCalls != null && calls >= opts.maxCalls) return { results: [], note: `No searches left in this run (${opts.maxCalls} allowed). Choose from the places you already have.` };
+      calls += 1;
       const found = await places.searchText({
         query: String(i.query ?? ""), near: parseNear(i.near), radiusM: Number(i.radius_m) > 0 ? Number(i.radius_m) : undefined,
         includedType: typeof i.included_type === "string" && i.included_type.trim() ? i.included_type.trim() : undefined,

@@ -29,6 +29,11 @@ export const FULL_DAY_ENERGY = PACE_ENERGY.packed;
 export const ARRIVAL_DAY_ENERGY_FACTOR = 0.5;
 export const SHORT_HOP_ARRIVAL_FACTOR = 0.85;
 const LONG_FLIGHT_HOURS = 7;
+/** However energetic the traveler, the day they land off a long flight is two stops and four hours of them at most. */
+export const LONG_HAUL_ARRIVAL_CAP = { stops: 2, minutes: 240 } as const;
+export const LIGHTER_ARRIVAL_CAP = { stops: 1, minutes: 180 } as const;
+/** A day the traveler asked to make lighter: three stops and five hours of them at most. */
+export const LIGHT_DAY_CAP = { stops: 3, minutes: 300 } as const;
 
 const hm = (h: number, m = 0): number => h * 60 + m;
 
@@ -55,7 +60,9 @@ export const MEALS: readonly MealSpec[] = [
 /** Getting from the last stop to a table. */
 const MEAL_BUFFER_MIN = 15;
 /** After a morning landing, lunch can run this late on the arrival day. */
-const ARRIVAL_LUNCH_END = hm(16);
+const ARRIVAL_LUNCH_END = hm(17, 15);
+/** After a lunch that started this late, dinner waits (three hours from when lunch began). */
+const LATE_LUNCH_FROM = hm(15);
 /** Hotels usually give rooms from mid-afternoon and want them back before noon. */
 const USUAL_CHECK_IN = hm(14);
 
@@ -105,6 +112,8 @@ interface DayCtx {
   last: boolean;
   meals: MealSpec[];
   energyBudget: number;
+  /** The day of landing after a long flight: the most stops and minutes of sightseeing it may hold (asked-for stops count, and are never refused). */
+  cap: { stops: number; minutes: number } | null;
 }
 
 function item(partial: Pick<DayItem, "id" | "type" | "title" | "start" | "end"> & Partial<DayItem>): DayItem {
@@ -164,11 +173,15 @@ function airportRide(airportCode: string, stay: Point, args: SolveArgs): { cost:
   if (taxi === null) return null;
   const tier = costTier(airport.country);
   const party = Math.max(1, args.partySize ?? 1);
-  if (tier === "low" || party >= 3 || km * 1.3 > 70) return { cost: taxi, how: "priced as a taxi" };
+  if (km * 1.3 > 70) return { cost: taxi, how: "priced on the train or coach, a seat each" };
+  if (tier === "low" || party >= 3) return { cost: taxi, how: "priced as a taxi" };
   const seat = tier === "high" ? 5 + km * 1.3 * 0.2 : 3 + km * 1.3 * 0.1;
   const transit = Math.round(seat * party);
   return transit < taxi ? { cost: transit, how: `priced on the airport train or bus; a taxi is about $${taxi}` } : { cost: taxi, how: "priced as a taxi" };
 }
+/** Dinner is over by 23:00, and may be taken up to 75 minutes before the local habit when an evening show needs the later hour. */
+const LAST_TABLE_ENDS = hm(23);
+const EARLY_DINNER_MIN = 75;
 /** On the day of the flight home, an early dinner must start at least this long after lunch ended to be worth having. */
 const EARLY_DINNER_GAP_MIN = 120;
 /** A stop this far from where the traveler is (as the crow flies) is a ride, not a walk or a short hop. */
@@ -215,7 +228,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
   // Where dinner is late the evening is long: a sunset at 20:00 and a table at 21:30 is an ordinary night in Lisbon.
   const lateTable = dinnerStart >= hm(19);
   const dayEnd = Math.max(SOLVER.dayEnd, dinnerStart + (lateTable ? 180 : 150));
-  const mealSpecs: MealSpec[] = MEALS.map((m) => (m.key === "lunch" ? { ...m, windowStart: lunchStart, windowEnd: lunchStart + 150 } : { ...m, windowStart: dinnerStart, windowEnd: Math.min(dinnerStart + (lateTable ? 180 : 150), dayEnd + (lateTable ? 0 : 30)) }));
+  const mealSpecs: MealSpec[] = MEALS.map((m) => (m.key === "lunch" ? { ...m, windowStart: lunchStart, windowEnd: lunchStart + 150 } : { ...m, windowStart: dinnerStart, windowEnd: Math.min(dinnerStart + (lateTable ? 180 : 150), dayEnd + (lateTable ? 0 : 30), LAST_TABLE_ENDS) }));
 
   for (let i = 0; i < count; i++) {
     const base = baseByDay[i] ?? lastBase;
@@ -308,6 +321,15 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
 
     // Landing around midday still deserves a lunch once the bags are down.
     let specs = i === 0 && before.length > 0 ? mealSpecs.map((m) => (m.key === "lunch" ? { ...m, windowEnd: Math.max(m.windowEnd, ARRIVAL_LUNCH_END) } : m)) : mealSpecs;
+    if (i === 0 && before.length > 0) {
+      const lunch = specs.find((m) => m.key === "lunch");
+      const lunchAt = lunch ? ceilTo(Math.max(leave + MEAL_BUFFER_MIN, lunch.windowStart), SOLVER.stepMin) : 0;
+      if (lunch && lunchAt >= LATE_LUNCH_FROM && lunchAt + lunch.durationMin <= lunch.windowEnd) {
+        specs = specs.map((m) => (m.key === "dinner" ? { ...m, windowStart: Math.max(m.windowStart, lunchAt + 180), windowEnd: Math.max(m.windowEnd, lunchAt + 180 + m.durationMin + 30) } : m));
+      }
+    }
+    // An afternoon flight home: lunch moves earlier (from 11:30) so it is eaten before leaving for the airport, not skipped.
+    if (last && end >= hm(12, 30) && end < lunchStart + 60) specs = specs.map((m) => (m.key === "lunch" ? { ...m, windowStart: Math.max(hm(11, 30), Math.min(m.windowStart, end - 75)) } : m));
     // An evening flight home: dinner moves earlier so it is eaten before leaving for the airport, not skipped.
     if (last && end >= hm(17) && end < dinnerStart + 60) specs = specs.map((m) => (m.key === "dinner" ? { ...m, windowStart: Math.max(hm(16, 30), end - 75) } : m));
     const settle = before.length > 0 ? MEAL_BUFFER_MIN : 0; // bags down after a transfer, exactly as the sequencer allows for
@@ -321,7 +343,18 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       ? (override <= 1 ? FULL_DAY_ENERGY * Math.max(0, override) : override) // 0..1 = share of a fully packed day; above 1 = absolute
       : noStops ? 0 : i === 0 ? paceBudget * (shortHop ? SHORT_HOP_ARRIVAL_FACTOR : ARRIVAL_DAY_ENERGY_FACTOR) : paceBudget;
 
-    out.push({ index: i, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: dayStart, end, last, meals, energyBudget });
+    // A traveler who asked for that day to be fuller has set its load themselves. One who asked for a lighter day gets
+    // a limit too: "lighter" means fewer hours on their feet, which an energy figure alone does not guarantee (a three-hour
+    // beach and a two-hour ride are both "easy").
+    const asked = typeof override === "number" && Number.isFinite(override) ? override : null;
+    const landedLong = i === 0 && flown !== null && flown >= LONG_FLIGHT_HOURS;
+    // Asked to lighten the landing day itself, which is already held to two stops: it goes down to one, three hours at most.
+    const cap = landedLong && asked !== null && asked <= 0.5 ? LIGHTER_ARRIVAL_CAP
+      : landedLong && !(asked !== null && asked >= 0.75) ? LONG_HAUL_ARRIVAL_CAP
+      : asked !== null && asked <= 0.5 ? LIGHT_DAY_CAP : null;
+    // Off an overnight flight the morning is for the bags, a shower and some sleep: the first sight comes after lunch.
+    const firstStop = i === 0 && redEye && before.length > 0 ? Math.max(dayStart, lunchStart + 60) : dayStart;
+    out.push({ index: i, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: firstStop, end, last, meals, energyBudget, cap });
   }
   return out;
 }
@@ -357,7 +390,8 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
   if (node.kind === "meal") {
     const m = node.meal;
     // Straight after a stop the table is nearby; after a stop far out of town it is on the way back, so allow for the ride.
-    const buffer = afterAct ? Math.min(40, Math.max(MEAL_BUFFER_MIN, tm(loc, day.home) - 5)) : 0;
+    // Lunch out of town is eaten out there (40 min at most to find it); dinner waits for the whole ride back to the stay.
+    const buffer = afterAct ? Math.min(m.key === "dinner" ? 75 : 40, Math.max(MEAL_BUFFER_MIN, tm(loc, day.home) - 5)) : 0;
     const start = ceilTo(Math.max(t + buffer, m.windowStart), SOLVER.stepMin);
     return start + m.durationMin <= Math.min(m.windowEnd, day.end) ? { start, end: start + m.durationMin, travel: null } : null;
   }
@@ -374,7 +408,9 @@ function slotFor(day: DayCtx, node: SeqNode, t: number, loc: Point, nothingPlace
   const hours = openWindow(a);
   // A night market or a late show the traveler added by name is not cut off at the usual end of the day: it may run
   // as late as it is open (never past 23:30). Everything the planner chose itself still ends by the day's end.
-  const lastEnd = node.late && !day.last && hours !== null ? Math.max(day.end, Math.min(hours.close, hm(23, 30))) : day.end;
+  // (An evening event with no published hours, a beach party or a silent disco, is treated the same way.)
+  const lateBy = hours !== null ? Math.min(hours.close, hm(23, 30)) : a.bestTime === "evening" ? hm(23, 30) : null;
+  const lastEnd = node.late && !day.last && lateBy !== null ? Math.max(day.end, lateBy) : day.end;
   let latest = lastEnd - a.durationMin;
   if (strictWindow && a.bestTime !== "any") {
     const [ws, we] = BEST_TIME_WINDOWS[a.bestTime];
@@ -490,7 +526,7 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
   // A pre-dawn start does not belong on the day of the flight home (or the day the traveler lands).
   // One pre-dawn start a trip is a memory; a second is a chore.
   let sunrises = 0;
-  const openOn = (a: Activity, d: DayCtx): boolean => (a.openDays === null || a.openDays.includes(d.weekday)) && !(a.bestTime === "sunrise" && (d.last || !d.flexibleMorning || d.earliestStart >= hm(9) || sunrises >= 1));
+  const openOn = (a: Activity, d: DayCtx): boolean => (a.openDays === null || a.openDays.includes(d.weekday)) && !(a.bestTime === "sunrise" && (d.last || !d.flexibleMorning || (!wanted.has(a.id) && (d.earliestStart >= hm(9) || sunrises >= 1))));
   // A stop far from the stay costs the day more than its own effort: the ride out and back is part of it. This keeps a
   // day trip from sharing its day with sights at the other end of town.
   // (Two sights in the same far place share the ride: only the first of them carries it.)
@@ -500,6 +536,9 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
   const FAR_MIN = 45;
   const clashes = (a: Activity, d: DayCtx): boolean => (assigned[d.index] ?? []).some((x) => tm(a, x) >= FAR_MIN && (tm(d.home, a) >= FAR_MIN || tm(d.home, x) >= FAR_MIN));
 
+  // What the traveler asked for by name (accepted finds and pins). A dawn outing is not planned for someone whose days
+  // start at nine, unless they asked for that one themselves.
+  const wanted = new Set<string>([...(args.pin ?? []).map((p) => p.activityId), ...args.anchors.map((p) => p.activityId)]);
   // Fixed days: pins first, anchors override. `drop` wins over both.
   const fixed = new Map<string, { dayIndex: number; type: "anchor" | "activity" }>();
   const validDay = (i: number): boolean => Number.isInteger(i) && i >= 0 && i < days.length;
@@ -519,6 +558,12 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
     const hit = seqCache.get(key);
     if (hit !== undefined) return hit;
     let r = sequenceDay(d, acts, relaxed, tm, askedFor);
+    // An evening show at the hour the country dines: dinner comes first, a little earlier than the habit, rather than
+    // after the show at eleven at night (or the show being left out).
+    if (r === null && acts.some((a) => a.bestTime === "evening" || a.bestTime === "sunset") && d.meals.some((m) => m.key === "dinner")) {
+      const early = { ...d, meals: d.meals.map((m) => (m.key === "dinner" ? { ...m, windowStart: Math.max(hm(17, 30), m.windowStart - EARLY_DINNER_MIN) } : m)) };
+      r = sequenceDay(early, acts, relaxed, tm, askedFor);
+    }
     // A day with nothing on it that still cannot be sequenced has a meal that does not fit: the meal goes, not the day.
     for (let drop = d.meals.length - 1; r === null && acts.length === 0 && drop >= 0; drop--) {
       d.meals = d.meals.filter((_, i) => i !== drop);
@@ -535,6 +580,7 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
     placedIds.add(a.id);
   };
 
+  const overCap = (d: DayCtx, acts: Activity[]): boolean => d.cap !== null && (acts.length > d.cap.stops || acts.reduce((sum, x) => sum + x.durationMin, 0) > d.cap.minutes);
   // 1a. Anchors and pins: the day is fixed and they are never refused for energy. Opening days and hours still hold;
   //     if the preferred time-of-day window cannot be met on that day, it is relaxed for this stop only.
   const fixedOrder = [...fixed.entries()].sort((x, y) => x[1].dayIndex - y[1].dayIndex || (x[1].type === y[1].type ? 0 : x[1].type === "anchor" ? -1 : 1) || cmp(x[0], y[0]));
@@ -568,7 +614,7 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
       for (const d of days) {
         if (d.base.id !== home || !openOn(a, d) || d.energyBudget <= 0 || clashes(a, d)) continue;
         const used = energy[d.index] ?? 0;
-        if (used + load(a, d) > d.energyBudget + EPS) continue;
+        if (used + load(a, d) > d.energyBudget + EPS || overCap(d, [...(assigned[d.index] ?? []), a])) continue;
         const current = assigned[d.index] ?? [];
         const withA = seq(d, [...current, a]);
         if (!withA) continue;
@@ -607,6 +653,7 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
             if (ei > Math.max(di.energyBudget, energy[i] ?? 0) + EPS || ej > Math.max(dj.energyBudget, energy[j] ?? 0) + EPS) continue;
             const nextI = actsI.map((x) => (x.id === a.id ? b : x));
             const nextJ = actsJ.map((x) => (x.id === b.id ? a : x));
+            if (overCap(di, nextI) || overCap(dj, nextJ)) continue;
             const ti = totalTravel(i, nextI);
             const tj = totalTravel(j, nextJ);
             if (ti === null || tj === null || ti + tj > before - 1 + EPS) continue;
@@ -638,7 +685,7 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
     for (const d of days) {
       if (d.base.id !== home || !openOn(a, d) || d.energyBudget <= 0 || clashes(a, d)) continue;
       const used = energy[d.index] ?? 0;
-      if (used + load(a, d) > d.energyBudget + EPS) continue;
+      if (used + load(a, d) > d.energyBudget + EPS || overCap(d, [...(assigned[d.index] ?? []), a])) continue;
       const current = assigned[d.index] ?? [];
       const withA = seq(d, [...current, a]);
       if (!withA) continue;

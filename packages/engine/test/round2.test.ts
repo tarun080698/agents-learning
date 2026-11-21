@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configureEngine, earlyReply, engine, workerApi } from "../src/index";
+import { configureEngine, earlyReply, engine, recoverOrphanedTasks, workerApi } from "../src/index";
 import { intake as intakeFixture } from "./fixtures";
 import { toDates } from "./helpers";
 import { USER, act, db, events, newTrip, openPrimary, primary, runTasks, slotOf, tasks, toStaysDecided, view } from "./helpers";
@@ -104,10 +104,11 @@ describe("home-currency display", () => {
       await act(tripId, { type: "edit_brief", patch: { origin: { city: "Mumbai", airport: "BOM" } }, confirmed: true });
       v = await view(tripId);
       expect(v.trip.brief.budget.displayCurrency).toBe("INR");
-      expect(v.budget.display ?? null).toBeNull(); // no rate yet: nothing is shown rather than a guess
+      // The rate is fetched with the change itself: no task has to finish first.
+      expect(asked).toContain("USD>INR");
+      expect(v.budget.display).toMatchObject({ currency: "INR", rate: 84.5 });
       await runTasks(tripId, { only: ["strategist"] });
       v = await view(tripId);
-      expect(asked).toContain("USD>INR");
       expect(v.budget.currency).toBe("USD");
       expect(v.budget.display).toMatchObject({ currency: "INR", rate: 84.5 });
       expect(Date.parse(v.budget.display?.asOf ?? "")).toBeGreaterThan(0);
@@ -139,6 +140,102 @@ describe("the first reply", () => {
     expect(v.feed.filter((c) => c.payload.type === "message")).toHaveLength(1); // the finished intake does not say it again
     expect(v.feed.some((c) => c.payload.type === "ask")).toBe(true);
   }, T);
+});
+
+describe("the currency prices are shown in", () => {
+  const rates: Record<string, number> = { INR: 84.5, EUR: 0.92, GBP: 0.76 };
+
+  it("is the traveler's to choose: an explicit choice is kept, null means the trip's own currency, and nothing is re-researched", async () => {
+    const asked: string[] = [];
+    configureEngine({ fxRate: async (from, to) => { asked.push(`${from}>${to}`); return rates[to] ?? null; } });
+    try {
+      const tripId = await newTrip();
+      await toDates(tripId);
+      await act(tripId, { type: "edit_brief", patch: { origin: { city: "Mumbai", airport: "BOM" } }, confirmed: true });
+      await runTasks(tripId);
+      let v = await view(tripId);
+      expect(v.trip.brief.budget.displayCurrency).toBe("INR"); // derived from where they fly from
+      const before = { tasks: (await tasks(tripId)).length, statuses: v.slots.map((x) => `${x.slotId}=${x.status}`).join(","), gates: v.feed.filter((c) => c.payload.type === "gate").length };
+
+      // Euros, please.
+      await act(tripId, { type: "edit_brief", patch: { budget: { displayCurrency: "eur" } }, confirmed: false });
+      v = await view(tripId);
+      expect(v.trip.brief.budget.displayCurrency).toBe("EUR");
+      expect(v.budget.display).toMatchObject({ currency: "EUR", rate: 0.92 });
+      expect(asked).toContain("USD>EUR");
+      expect(v.budget.currency).toBe("USD");
+      // It is not an edit of the trip: no gate, no new task, no slot changes state.
+      expect({ tasks: (await tasks(tripId)).length, statuses: v.slots.map((x) => `${x.slotId}=${x.status}`).join(","), gates: v.feed.filter((c) => c.payload.type === "gate").length }).toEqual(before);
+
+      // The choice survives edits that would otherwise derive it again (a new home airport).
+      await act(tripId, { type: "edit_brief", patch: { origin: { city: "London", airport: "LHR" } }, confirmed: true });
+      await runTasks(tripId);
+      v = await view(tripId);
+      expect(v.trip.brief.budget.displayCurrency).toBe("EUR");
+
+      // "Show it in dollars": an explicit null is a choice too, and is not replaced by the home currency.
+      await act(tripId, { type: "edit_brief", patch: { budget: { displayCurrency: null } }, confirmed: false });
+      v = await view(tripId);
+      expect(v.trip.brief.budget.displayCurrency ?? null).toBeNull();
+      expect(v.budget.display ?? null).toBeNull();
+      await act(tripId, { type: "edit_brief", patch: { origin: { city: "Mumbai", airport: "BOM" } }, confirmed: true });
+      v = await view(tripId);
+      expect(v.trip.brief.budget.displayCurrency ?? null).toBeNull();
+
+      // Not a currency: refused, nothing changes.
+      await expect(act(tripId, { type: "edit_brief", patch: { budget: { displayCurrency: "euros" } }, confirmed: false })).rejects.toThrow();
+    } finally {
+      configureEngine({ fxRate: null });
+    }
+  }, T);
+
+  it("changes on a locked trip without an amendment, and the shared dossier follows", async () => {
+    configureEngine({ fxRate: async (_from, to) => rates[to] ?? null });
+    try {
+      const tripId = await newTrip();
+      await toStaysDecided(tripId);
+      await runTasks(tripId);
+      for (let i = 0; i < 4; i++) if (!(await acceptOpen(tripId, []))) break;
+      await act(tripId, { type: "lock" });
+      let v = await view(tripId);
+      expect(v.trip.status).toBe("ready");
+      const version = v.trip.version;
+      const seen = (await events(tripId)).length;
+      const taskCount = (await tasks(tripId)).length;
+
+      await act(tripId, { type: "edit_brief", patch: { budget: { displayCurrency: "GBP" } }, confirmed: false });
+      v = await view(tripId);
+      expect(v.trip.status).toBe("ready");
+      expect(v.trip.amending).toBeFalsy();
+      expect(v.trip.version).toBe(version);
+      expect(v.budget.display).toMatchObject({ currency: "GBP", rate: 0.76 });
+      expect((await tasks(tripId)).length).toBe(taskCount);
+      const since = (await events(tripId)).slice(seen).map((e) => e.type);
+      expect(since).toContain("brief.updated");
+      expect(since.some((t) => t.startsWith("slot.") || t === "trip.amending" || t === "task.created")).toBe(false);
+      // The share page shows the locked plan in the currency chosen today.
+      const shared = await engine.getSharedDossier(db, { shareToken: v.trip.shareToken ?? "" });
+      expect(shared?.budget.display).toMatchObject({ currency: "GBP", rate: 0.76 });
+      expect(shared?.budget.total).toBe(v.budget.total);
+    } finally {
+      configureEngine({ fxRate: null });
+    }
+  }, T);
+
+  it("looks the rate up again when it is more than twelve hours old", async () => {
+    const { fxNeeded, displayOf } = await import("../src/fx");
+    const now = Date.parse("2026-11-21T12:00:00Z");
+    const budget = { currency: "USD", displayCurrency: "EUR" };
+    expect(fxNeeded(budget, null, now)).toEqual({ base: "USD", want: "EUR" });
+    expect(fxNeeded(budget, { currency: "EUR", rate: 0.92, asOf: "2026-11-21T03:00:00Z" }, now)).toBeNull();
+    expect(fxNeeded(budget, { currency: "EUR", rate: 0.92, asOf: "2026-11-20T23:00:00Z" }, now)).toEqual({ base: "USD", want: "EUR" });
+    expect(fxNeeded(budget, { currency: "INR", rate: 84.5, asOf: "2026-11-21T11:00:00Z" }, now)).toEqual({ base: "USD", want: "EUR" });
+    expect(fxNeeded({ currency: "USD", displayCurrency: null }, null, now)).toBeNull();
+    expect(fxNeeded({ currency: "USD", displayCurrency: "USD" }, null, now)).toBeNull();
+    // A rate for another currency is never shown under this one's name.
+    expect(displayOf(budget, { currency: "INR", rate: 84.5, asOf: "2026-11-21T11:00:00Z" })).toBeNull();
+    expect(displayOf(budget, { currency: "EUR", rate: 0.92, asOf: "2026-11-21T11:00:00Z" })).toEqual({ currency: "EUR", rate: 0.92, asOf: "2026-11-21T11:00:00Z" });
+  });
 });
 
 describe("a refine that asks for closer", () => {
@@ -195,5 +292,34 @@ describe("a refine that asks for closer", () => {
       }
     }
     throw new Error("the nearest stay was never reached");
+  }, T);
+});
+
+describe("recovering tasks a dead worker left running", () => {
+  it("takes only the tasks of this worker's own queue", async () => {
+    const tripId = await newTrip();
+    const task = (await tasks(tripId, "pending")).find((t) => t.agent === "intake");
+    expect(task).toBeDefined();
+    const mine = process.env.AGENT_TASKS_QUEUE;
+    const status = async (): Promise<string> => String((await db`select status from tasks where id = ${task!.id}`)[0]?.status);
+    try {
+      // Claimed by a worker on this queue, which then died: no heartbeat for ten minutes.
+      expect(await workerApi.claimTask(db, task!.id)).not.toBeNull();
+      await db`update tasks set heartbeat_at = now() - interval '10 minutes', started_at = now() - interval '10 minutes' where id = ${task!.id}`;
+      expect(String((await db`select queue from tasks where id = ${task!.id}`)[0]?.queue)).toBe(mine || "agent_tasks");
+
+      // A worker on another queue starts up (a mock or end-to-end stack): the task is not its to take.
+      process.env.AGENT_TASKS_QUEUE = "agent_tasks_someone_else";
+      expect(await recoverOrphanedTasks(db)).toBe(0);
+      expect(await status()).toBe("running");
+
+      // A worker on the task's own queue starts up: it goes back to pending without costing an attempt.
+      if (mine === undefined) delete process.env.AGENT_TASKS_QUEUE; else process.env.AGENT_TASKS_QUEUE = mine;
+      expect(await recoverOrphanedTasks(db)).toBeGreaterThanOrEqual(1);
+      expect(await status()).toBe("pending");
+      expect(Number((await db`select attempt from tasks where id = ${task!.id}`)[0]?.attempt)).toBe(0);
+    } finally {
+      if (mine === undefined) delete process.env.AGENT_TASKS_QUEUE; else process.env.AGENT_TASKS_QUEUE = mine;
+    }
   }, T);
 });

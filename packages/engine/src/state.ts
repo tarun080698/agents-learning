@@ -406,9 +406,9 @@ export async function persist(tx: Tx, s: TripState): Promise<number> {
     if (!c) continue;
     if (c === "new") {
       await tx`
-        insert into tasks (id, run_id, trip_id, agent, slot_id, status, attempt, idempotency_key, input, output, error, progress, started_at, finished_at)
+        insert into tasks (id, run_id, trip_id, agent, slot_id, status, attempt, idempotency_key, input, output, error, progress, started_at, finished_at, queue)
         values (${x.id}, ${x.runId}, ${tripId}, ${x.agent}, ${x.slotId}, ${x.status}, ${x.attempt}, ${x.key}, ${jsonb(tx, x.input ?? {})},
-          ${x.output === undefined ? null : jsonb(tx, x.output)}, ${x.error}, ${jsonb(tx, x.progress)}, ${x.startedAt}, ${x.finishedAt})`;
+          ${x.output === undefined ? null : jsonb(tx, x.output)}, ${x.error}, ${jsonb(tx, x.progress)}, ${x.startedAt}, ${x.finishedAt}, ${queueName()})`;
     } else if (x.output !== undefined) {
       await tx`update tasks set status = ${x.status}, attempt = ${x.attempt}, error = ${x.error}, output = ${jsonb(tx, x.output)}, started_at = ${x.startedAt}, finished_at = ${x.finishedAt} where id = ${x.id}`;
     } else {

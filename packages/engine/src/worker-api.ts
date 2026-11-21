@@ -6,6 +6,7 @@ import { jsonb, queueName } from "./db";
 import { EngineError } from "./errors";
 import { isActive, say } from "./ops";
 import { transferKey } from "./days";
+import { fxNeeded, lookupFx } from "./fx";
 import { getFxLookup, getTransferMeasure, isMock } from "./mode";
 import { applyFailure, applyResult } from "./results";
 import { tick } from "./tick";
@@ -38,7 +39,7 @@ async function archiveMessage(db: Db, msgId: number): Promise<void> {
 
 async function claimTask(db: Db, taskId: string): Promise<ClaimedTask | null> {
   const rows = await db`
-    update tasks set status = 'running', attempt = attempt + 1, started_at = now(), heartbeat_at = now(), error = null
+    update tasks set status = 'running', attempt = attempt + 1, started_at = now(), heartbeat_at = now(), error = null, queue = ${queueName()}
     where id = ${taskId}
       and (status = 'pending' or (status = 'running' and (
         (heartbeat_at is not null and heartbeat_at < now() - make_interval(secs => ${staleSeconds()}::double precision))
@@ -99,16 +100,13 @@ async function measureTransfers(out: AgentOutput<"strategist">): Promise<Record<
  * when the trip wants one and has none yet (or has one for another currency). Null = nothing to change.
  */
 async function displayRate(db: Db, tripId: string): Promise<{ currency: string; rate: number; asOf: string } | null> {
-  const lookup = getFxLookup();
-  if (!lookup) return null;
+  if (!getFxLookup()) return null;
   try {
-    const rows = await db`select brief->'budget'->>'displayCurrency' as want, brief->'budget'->>'currency' as base, next_action->'fx'->>'currency' as have from trips where id = ${tripId}`;
-    const want = (rows[0]?.want as string | null) ?? null;
-    const base = (rows[0]?.base as string | null) ?? "USD";
-    if (!want || want === base || rows[0]?.have === want) return null;
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000));
-    const rate = await Promise.race([lookup(base, want).catch(() => null), timeout]);
-    return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? { currency: want, rate, asOf: new Date().toISOString() } : null;
+    const rows = await db`select brief->'budget' as budget, next_action->'fx' as fx from trips where id = ${tripId}`;
+    const budget = (rows[0]?.budget ?? null) as { currency?: string; displayCurrency?: string | null } | null;
+    if (!budget) return null;
+    const need = fxNeeded({ currency: budget.currency ?? "USD", displayCurrency: budget.displayCurrency ?? null }, (rows[0]?.fx ?? null) as { currency: string; rate: number; asOf: string } | null);
+    return need ? await lookupFx(need) : null;
   } catch {
     return null;
   }
@@ -220,12 +218,16 @@ export async function releaseTask(db: Db, taskId: string): Promise<boolean> {
 
 /**
  * On worker start: tasks left `running` by a worker that died (no heartbeat for `staleSeconds`) go back to pending
- * and are queued again, so a restart never costs a trip the queue's visibility timeout. Returns how many were recovered.
+ * and are queued again, so a restart never costs a trip the queue's visibility timeout. Only tasks of this worker's own
+ * queue are taken: a mock or end-to-end worker and the real worker never adopt each other's work. Returns how many
+ * were recovered.
  */
+const DEFAULT_QUEUE = "agent_tasks";
 export async function recoverOrphanedTasks(db: Db): Promise<number> {
   const rows = await db`
     update tasks set status = 'pending', attempt = greatest(attempt - 1, 0), started_at = null, heartbeat_at = null
-    where status = 'running' and coalesce(heartbeat_at, started_at) < now() - make_interval(secs => ${staleSeconds()}::double precision)
+    where status = 'running' and coalesce(queue, ${DEFAULT_QUEUE}) = ${queueName()}
+      and coalesce(heartbeat_at, started_at) < now() - make_interval(secs => ${staleSeconds()}::double precision)
     returning id`;
   for (const r of rows) await db`select pgmq.send(${queueName()}, ${jsonb(db, { taskId: r.id as string })})`;
   return rows.length;

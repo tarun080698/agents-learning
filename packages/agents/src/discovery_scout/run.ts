@@ -45,7 +45,7 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
   });
 
   const out = await agentLoop({
-    agent: "discovery_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 4, tools: [placesSearchTool(registry)], onUrls: (urls) => ledger.addWeb(urls),
+    agent: "discovery_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 4, tools: [placesSearchTool(registry, { maxCalls: 2 })], onUrls: (urls) => ledger.addWeb(urls),
     content: userContent(
       {
         route: { bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng })) }, calendar,

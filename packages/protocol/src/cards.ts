@@ -75,6 +75,8 @@ export const DayPlanCard = z.object({
   days: z.array(DayPlan),
   findings: z.array(Finding).default([]), // Critic notes attached to the plan
   accepted: z.boolean().default(false),
+  /** Set when a plan the traveler had already agreed to is shown again because something upstream changed: the days (1-based) that differ and why. */
+  reopened: z.object({ days: z.array(z.number()), reason: z.string() }).nullable().optional(),
 });
 
 export const DiningCard = z.object({

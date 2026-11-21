@@ -306,7 +306,12 @@ describe("everything stays editable", () => {
     v = await view(tripId);
     const reshaped = primary(v, "day_plan");
     expect(v.feed.some((c) => c.payload.type === "message" && /changed with what you just updated/.test(c.payload.text))).toBe(true);
+    // The card itself says which days differ and why, so nobody has to read it out of the sentence.
+    expect(reshaped.payload.reopened?.reason).toBe("changed_upstream");
+    expect(reshaped.payload.reopened?.days).toContain(1);
     expect(slotOf(v, "days")).toMatchObject({ status: "options_ready", decision: null });
+    // A plan offered for the first time carries no such note.
+    expect(v.feed.filter((c) => c.payload.type === "day_plan" && c.id !== reshaped.id).every((c) => c.payload.type !== "day_plan" || c.payload.reopened == null)).toBe(true);
     await act(tripId, { type: "accept", cardId: reshaped.id });
     await runTasks(tripId);
     await acceptReshaped(tripId, () => runTasks(tripId));

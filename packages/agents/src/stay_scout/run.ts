@@ -20,6 +20,13 @@ const Wire = z.object({
 });
 type Candidate = AgentOutput<"stay_scout">["candidates"][number];
 
+const ROOMY = /\b(family (room|suite|villa)|connecting rooms?|interconnecting|two rooms|2 rooms|suite|villa|apartment|two[- ]bedroom|2[- ]bedroom|sleeps (four|five|six|4|5|6)|quad)\b/i;
+const UNSURE = /\b(confirm|check|ask|verify|whether|unclear|unknown|not (listed|confirmed|stated|shown|sure)|may|might|could|if (they|it|the)|before booking)\b/i;
+/** True when a fact says the place has a room for a family or a group. "Confirm a family room before booking" does not say so. */
+export function sleepsTheParty(facts: string[]): boolean {
+  return facts.some((f) => ROOMY.test(f) && !UNSURE.test(f));
+}
+
 export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise<AgentOutput<"stay_scout">> {
   const { brief, base, budgetPerNight } = input;
   const pack = resolvePack(null, brief);
@@ -94,7 +101,7 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
       // Children, or more than two adults, do not fit a standard double. Unless the pick says it has a room for them,
       // the rate is taken as two rooms or a family room and the card says so, instead of quoting a room they cannot use.
       const bigParty = brief.travelers.children > 0 || brief.travelers.adults > 2;
-      const roomy = /\b(family (room|suite|villa)|connecting rooms?|interconnecting|two rooms|2 rooms|suite|villa|apartment|two[- ]bedroom|2[- ]bedroom|sleeps (four|five|six|4|5|6)|quad)\b/i.test(c.facts.join(" "));
+      const roomy = sleepsTheParty(c.facts);
       let nightly = amount;
       if (bigParty && !roomy) {
         nightly = Math.round(amount * 1.6);
@@ -125,7 +132,7 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
 
   const out = await agentLoop({
     agent: "stay_scout", run: ctx, system: SYSTEM, wire: Wire, toOutput, maxTurns: 4,
-    tools: [placesSearchTool(registry), fxRateTool], web: { searches: 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
+    tools: [placesSearchTool(registry, { maxCalls: 1 }), fxRateTool], web: { searches: 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
     content: userContent({
       base: { id: base.id, name: base.name, nights: base.nights, lat: base.lat, lng: base.lng, why: base.why, country },
       areas: packBase?.areas ?? null, baseCharacter: packBase?.character ?? null,

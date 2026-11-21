@@ -57,14 +57,28 @@ export function normalizeBrief(brief: Brief, prefer: "dates" | "nights" = "dates
     b.assumptions = [...b.assumptions.filter((x) => x.field !== "passportCountry"), { field: "passportCountry", label: `${name} passport`, confidence: 0.6, source: "default" }];
   }
   // Amounts are kept in one currency; the traveler's home currency (from where they fly) is only for showing them.
-  const homeCurrency = currencyOf(home);
-  b.budget.displayCurrency = homeCurrency && homeCurrency !== b.budget.currency ? homeCurrency : null;
+  // The traveler's own choice (including "show it in the trip's currency") is never overwritten.
+  if (displayChosen(b)) {
+    if (b.budget.displayCurrency === b.budget.currency) b.budget.displayCurrency = null;
+  } else {
+    const homeCurrency = currencyOf(home);
+    b.budget.displayCurrency = homeCurrency && homeCurrency !== b.budget.currency ? homeCurrency : null;
+  }
   const d = b.dates;
   if (!d.start) d.end = null;
   else if (d.end && d.end > d.start && (prefer === "dates" || b.nights == null)) b.nights = diffDays(d.start, d.end);
   else if (b.nights != null && b.nights > 0) d.end = addDays(d.start, b.nights);
   else d.end = null;
   return Brief.parse(b);
+}
+
+/** True once the traveler has said which currency to show prices in (kept as a stated entry among the assumptions). */
+export const displayChosen = (b: Brief): boolean => b.assumptions.some((x) => x.field === DISPLAY_FIELD && x.source === "stated");
+const DISPLAY_FIELD = "displayCurrency";
+
+/** The brief without anything that only changes how prices are shown: two briefs equal here plan the same trip. */
+export function withoutDisplay(b: Brief): Brief {
+  return { ...b, budget: { ...b.budget, displayCurrency: null }, assumptions: b.assumptions.filter((x) => x.field !== DISPLAY_FIELD) };
 }
 
 export function mergeBrief(brief: Brief, patch: Record<string, unknown>): Brief {
@@ -76,6 +90,15 @@ export function mergeBrief(brief: Brief, patch: Record<string, unknown>): Brief 
     const named = (k: string): boolean => typeof (patch.origin as Record<string, unknown>)[k] === "string" && String((patch.origin as Record<string, unknown>)[k]).trim() !== "";
     if (named("city") && !named("airport")) merged.data.origin.airport = null;
     else if (named("airport") && !named("city")) merged.data.origin.city = null;
+  }
+  // A display currency in the patch is the traveler's choice: a code, or null for "the trip's own currency, do not guess".
+  if (isObj(patch.budget) && Object.prototype.hasOwnProperty.call(patch.budget, DISPLAY_FIELD)) {
+    const raw = (patch.budget as Record<string, unknown>)[DISPLAY_FIELD];
+    const code = typeof raw === "string" ? raw.trim().toUpperCase() : null;
+    if (raw != null && !(code && /^[A-Z]{3}$/.test(code))) throw new EngineError("invalid_brief", "That is not a currency code.");
+    const base = merged.data.budget.currency || "USD";
+    merged.data.budget.displayCurrency = code && code !== base ? code : null;
+    merged.data.assumptions = [...merged.data.assumptions.filter((x) => x.field !== DISPLAY_FIELD), { field: DISPLAY_FIELD, label: `Prices in ${code ?? base}`, confidence: 1, source: "stated" }];
   }
   // A passport the traveler names is stated, not assumed.
   if (typeof patch.passportCountry === "string" && patch.passportCountry.trim()) merged.data.assumptions = merged.data.assumptions.filter((x) => x.field !== "passportCountry");
@@ -132,6 +155,14 @@ export function updateBlockers(s: TripState): void {
 }
 
 /** "Vietnam · 4 nights" -> "Vietnam · Feb 22–26" once dates are known -> "Central Vietnam · Feb 22–26" once a shape is chosen. */
+/** A title that listed several places keeps only those the chosen route goes to ("Rome and Barcelona" with a Barcelona-only route is "Barcelona"). */
+export function headForRoute(head: string, baseNames: string[]): string {
+  const parts = head.split(/\s*(?:,|&|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  const bases = baseNames.map((b) => b.toLowerCase());
+  const reached = parts.filter((p) => bases.some((b) => b.includes(p.toLowerCase()) || p.toLowerCase().includes(b)));
+  return parts.length > 1 && reached.length > 0 && reached.length < parts.length ? reached.join(" and ") : head;
+}
+
 export function refreshTitle(s: TripState): void {
   let head = s.meta.titleHead;
   if (!head) return;
@@ -140,6 +171,8 @@ export function refreshTitle(s: TripState): void {
   const route = routeSlot && (routeSlot.status === "decided" || routeSlot.status === "locked" || (routeSlot.status === "stale" && routeSlot.decision)) ? s.option(routeSlot.decision?.optionId) : undefined;
   if (route && route.data.kind === "route") {
     // "Central" + "Vietnam" -> "Central Vietnam". Longer or punctuated shape names would make a clumsy title, so they are left out.
+    // Asked for "Rome and Barcelona" and chose a route that goes to Barcelona only: the title says Barcelona.
+    head = headForRoute(head, route.data.bases.map((b) => b.name));
     const name = route.data.name.trim();
     const short = /^[\p{L}]+(?: [\p{L}]+)?$/u.test(name) && name.length <= 16;
     if (short && !head.toLowerCase().includes(name.toLowerCase())) head = name.toLowerCase().includes(head.toLowerCase()) ? name : `${name} ${head}`;

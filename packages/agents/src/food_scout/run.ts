@@ -37,6 +37,51 @@ const countedSummary = (picks: DiningPick[], remark: string): string => {
 /** At most this many days of meals in one call (about eight tables): small enough to answer well inside the time limit. */
 export const DAYS_PER_CALL = 4;
 
+/**
+ * Dinner after a day's last stop out of town (more than 3 km from the stay) is eaten back near the stay when the plan
+ * leaves the minutes for the ride (30 km/h, as everywhere here); otherwise near that stop.
+ */
+export function backToTheStay(rideHomeKm: number | null, minutesSinceLastStop: number | null): boolean {
+  if (rideHomeKm === null || minutesSinceLastStop === null || rideHomeKm <= 3) return false;
+  return rideHomeKm <= Math.max(1.2, ((minutesSinceLastStop + 10 - 6) / 60) * 30);
+}
+/** Words a model leaves in a field it had nothing to say in: never shown to a traveler. */
+export const FILLER = /^(placeholder|n\/?a|tbd|tba|none|null|unknown|todo|-+|\.+)?$/i;
+
+export interface OpenSlot { dayIndex: number; meal: "breakfast" | "lunch" | "dinner"; near: { name: string; lat: number | null; lng: number | null } | null; limits: { from: string; lat: number; lng: number; km: number }[] }
+
+/**
+ * The best table for a meal the model left empty, chosen in code from the restaurants this run already found: a
+ * kitchen that is running, not used for another meal, open then (when Google says), inside the distance the plan's
+ * own times allow, the best rated of those within reach, nearer first. Null when nothing qualifies.
+ */
+export function tableFor<P extends { placeId: string; name: string; lat: number; lng: number; rating: number | null; businessStatus?: string | null; types: string[] }>(
+  slot: OpenSlot, places: P[], taken: ReadonlySet<string>, ok: (p: P) => boolean = () => true,
+): P | null {
+  const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
+  const at = slot.near && slot.near.lat != null && slot.near.lng != null ? { lat: slot.near.lat, lng: slot.near.lng } : null;
+  let best: { p: P; score: number } | null = null;
+  for (const p of places) {
+    if (taken.has(p.placeId) || (p.businessStatus && p.businessStatus !== "OPERATIONAL")) continue;
+    if (!p.types.some((t) => /restaurant|food|cafe|meal|bakery|bar/.test(t)) || !ok(p)) continue;
+    if (slot.limits.some((l) => km(p, l) > l.km)) continue;
+    const away = at ? km(p, at) : 0;
+    if (at && away > 4) continue;
+    const score = (p.rating ?? 4) - 0.5 * away;
+    if (best === null || score > best.score + 1e-9 || (Math.abs(score - best.score) <= 1e-9 && p.placeId < best.p.placeId)) best = { p, score };
+  }
+  return best?.p ?? null;
+}
+
+/**
+ * The meal locations worth a search of their own: those with fewer than four known restaurants within about a
+ * kilometre (the base's own list already covers the rest), four lookups at most per call.
+ */
+export function needsLook<P extends { lat: number; lng: number }>(points: P[], known: { lat: number; lng: number }[], limit = 4): P[] {
+  const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
+  return points.filter((p) => known.filter((k) => km(p, k) <= 1.2).length < 4).slice(0, limit);
+}
+
 /** Days grouped by base, then cut into runs of `DAYS_PER_CALL`: each group is one call. */
 export function mealGroups<D extends { baseId: string }>(days: D[], size = DAYS_PER_CALL): D[][] {
   const byBase = new Map<string, D[]>();
@@ -137,9 +182,12 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
     // with nothing after it (the last evening, a free afternoon), back near the stay.
     const sincePrev = prev ? toMin(i.start) - toMin(prev.end) : null;
     const home = homeOf(d.baseId);
-    const at = prev && sincePrev !== null && sincePrev <= 30 ? prev : next && next.type !== "departure" ? next : (sincePrev !== null && sincePrev > 120 && home) ? home : prev ?? home ?? stops[0] ?? null;
     // How far the table may be: the minutes the plan leaves on each side, at city speed (30 km/h), less a little slack.
     const reach = (minutes: number): number => Math.max(1.2, ((minutes - 6) / 60) * 30);
+    const nothingAfter = !next || next.type === "departure";
+    const rideHome = prev && home && prev.lat != null && prev.lng != null && home.lat != null && home.lng != null ? kmBetween({ lat: prev.lat, lng: prev.lng }, { lat: home.lat, lng: home.lng }) : null;
+    const at = meal === "dinner" && nothingAfter && home && backToTheStay(rideHome, sincePrev) ? home
+      : prev && sincePrev !== null && sincePrev <= 30 ? prev : next && next.type !== "departure" ? next : (sincePrev !== null && sincePrev > 120 && home) ? home : prev ?? home ?? stops[0] ?? null;
     const limits = [
       prev && prev.lat != null && prev.lng != null && sincePrev !== null && sincePrev <= 60 ? { from: prev.title, lat: prev.lat, lng: prev.lng, km: reach(sincePrev) } : null,
       next && next.lat != null && next.lng != null && next.type !== "departure" ? { from: next.title, lat: next.lat, lng: next.lng, km: reach(toMin(next.start) - toMin(i.end)) } : null,
@@ -158,10 +206,12 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
   // First look is one Places search per base the days use; the model searches further only for stops far from the centre.
   const usedBases = [...new Map(days.map((d) => [d.baseId, baseOf(d.baseId)])).values()].slice(0, 6);
   const diet = brief.hard.dietary.join(" ");
+  const known: { lat: number; lng: number }[] = [];
   const found = await withRunTools(ctx, () => Promise.all(usedBases.map(async (base): Promise<[string, Record<string, unknown>[]]> => {
     try {
       const list = await places.searchText({ query: `best ${diet ? `${diet} ` : ""}local restaurants in ${base.name}${country ? `, ${country}` : ""}`, near: { lat: base.lat, lng: base.lng }, radiusM: 6_000, includedType: "restaurant", minRating: 4.2, maxResults: 20 }, { signal: ctx.signal });
       registry.add(list);
+      known.push(...list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY"));
       return [base.id, mine(list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY")).slice(0, 15).map(placeForFood)];
     } catch {
       return [base.id, []];
@@ -178,7 +228,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
     p.slots.push(`day ${m.dayIndex + 1} ${m.meal}`);
     points.set(key, p);
   }
-  const aroundMeals = await withRunTools(ctx, () => Promise.all([...points.values()].slice(0, 8).map(async (p) => {
+  const aroundMeals = await withRunTools(ctx, () => Promise.all(needsLook([...points.values()], known).map(async (p) => {
     try {
       const list = await places.searchText({ query: `${diet ? `${diet} ` : ""}restaurants near ${p.name}`, near: { lat: p.lat, lng: p.lng }, radiusM: 1_200, includedType: "restaurant", minRating: 4.2, maxResults: 12 }, { signal: ctx.signal });
       registry.add(list);
@@ -190,7 +240,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
   if (pack) ledger.allow(pack.sources.map((s) => s.url));
 
   return agentLoop({
-    agent: "food_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 3, tools: [placesSearchTool(registry)], web: { searches: brief.hard.dietary.length > 0 ? 2 : 0, fetches: 0 }, onUrls: (urls) => ledger.addWeb(urls),
+    agent: "food_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 3, tools: [placesSearchTool(registry, { maxCalls: 1 })], web: { searches: brief.hard.dietary.length > 0 ? 2 : 0, fetches: 0 }, onUrls: (urls) => ledger.addWeb(urls),
     content: userContent({
       travelers: brief.travelers, budgetLevel: brief.budget.level, dietary: brief.hard.dietary, avoid: brief.hard.avoid, interests: brief.interests, rawPrompt: brief.rawPrompt,
       taste: Object.fromEntries(Object.entries(taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
@@ -234,14 +284,35 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
         // An honest estimate for the whole party when the model gave none: by price level, per person.
         const perHead = p.priceLevel === "$" ? 12 : p.priceLevel === "$$" ? 30 : 70;
         picks.push({
-          id: `dining-d${dayIndex + 1}-${p.meal}-${slug(place.name)}`.slice(0, 80), dayIndex, meal: p.meal, name: place.name, placeId: place.placeId, lat: place.lat, lng: place.lng, dish: p.dish.trim() || null, why: p.why.trim(),
-          priceLevel: p.priceLevel, estCost: p.estCostUsd >= 0 ? Math.round(p.estCostUsd) : perHead * people, needsBooking: p.needsBooking, rating: place.rating,
+          id: `dining-d${dayIndex + 1}-${p.meal}-${slug(place.name)}`.slice(0, 80), dayIndex, meal: p.meal, name: place.name, placeId: place.placeId, lat: place.lat, lng: place.lng, dish: FILLER.test(p.dish.trim()) ? null : p.dish.trim(), why: FILLER.test(p.why.trim()) ? `${place.rating ? `Rated ${place.rating}, ` : ""}${slot?.near ? `close to ${slot.near.name}` : "close to where you will be"}.`.replace(/^c/, "C") : p.why.trim(),
+          priceLevel: p.priceLevel, estCost: p.estCostUsd > 0 ? Math.round(p.estCostUsd) : perHead * people, needsBooking: p.needsBooking, rating: place.rating,
           photos: place.photoRefs.slice(0, 1).map((ref) => photoUrl(ref)), sources,
         });
       }
       if (picks.length === 0) throw new Error("No usable picks: each needs a placeId that appears in nearbyRestaurants or in a places_search result from this run, and a dayIndex from the input.");
+      // A table that was closed or out of reach goes back to the model once. A meal simply left without one is not
+      // worth another round: it is given the best table within reach from what this run already found.
+      if (problems.length > 0 && !coverageAsked) {
+        coverageAsked = true;
+        throw new Error(`${problems.join("; ")}. Return the complete list again with those fixed, keeping the picks that were fine.`);
+      }
+      for (const m of mealSlots) {
+        if (m.meal === "breakfast" || filled.has(`${m.dayIndex}:${m.meal}`)) continue;
+        const place = tableFor(m, registry.all(), used, (p) => !!p.googleMapsUri && !scheduledNames.has(slug(p.name))
+          && !(isIsoDate(m.date) && isOpenAt(p, weekday(m.date), toMin(m.start), Math.min(toMin(m.start) + 60, 24 * 60 - 1)) === false));
+        if (!place) continue;
+        used.add(place.placeId);
+        filled.add(`${m.dayIndex}:${m.meal}`);
+        const level = place.priceLevel == null ? "$$" as const : place.priceLevel <= 1 ? "$" as const : place.priceLevel === 2 ? "$$" as const : "$$$" as const;
+        picks.push({
+          id: `dining-d${m.dayIndex + 1}-${m.meal}-${slug(place.name)}`.slice(0, 80), dayIndex: m.dayIndex, meal: m.meal, name: place.name, placeId: place.placeId, lat: place.lat, lng: place.lng, dish: null,
+          why: `${place.rating ? `Rated ${place.rating}${place.reviewCount ? ` by ${place.reviewCount.toLocaleString("en-US")} diners` : ""}, and ` : ""}${m.near ? `close to ${m.near.name}` : "close to where you will be"}.`.replace(/^c/, "C"),
+          priceLevel: level, estCost: (level === "$" ? 12 : level === "$$" ? 30 : 70) * people, needsBooking: false, rating: place.rating,
+          photos: place.photoRefs.slice(0, 1).map((ref) => photoUrl(ref)), sources: [{ url: place.googleMapsUri as string, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }],
+        });
+      }
       const missing = mealSlots.filter((m) => m.meal !== "breakfast" && !filled.has(`${m.dayIndex}:${m.meal}`));
-      if ((missing.length > 0 || problems.length > 0) && !coverageAsked) {
+      if (missing.length > 0 && !coverageAsked) {
         coverageAsked = true;
         throw new Error(`${problems.length ? `${problems.join("; ")}. ` : ""}${missing.length ? `These meals on the day plan have no pick: ${missing.map((m) => `day ${m.dayIndex + 1} ${m.meal} at ${m.start}${m.near ? ` near ${m.near.name}` : ""}`).join("; ")}. ` : ""}Return the complete list again with exactly one pick for every lunch and dinner in mealSlots, each a different place from nearbyRestaurants or your places_search results.`);
       }

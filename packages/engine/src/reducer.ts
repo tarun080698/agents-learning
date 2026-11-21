@@ -2,7 +2,7 @@ import { Action } from "@trip/protocol";
 import type { ActionType, Assumption, Brief, ImpactPreview } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
 import { resolveOrigin } from "./airports";
-import { applyBrief, changedFields, mergeBrief } from "./brief";
+import { applyBrief, changedFields, mergeBrief, withoutDisplay } from "./brief";
 import { rebuildSlotCard } from "./cards";
 import { composerIn, conciergeIn } from "./context";
 import { defaultStartForMonth, fmtDay, fmtRange, monthLabel, parseDatesAnswer, todayIso } from "./dates";
@@ -52,6 +52,15 @@ function needCard<T extends CardRec["payload"]["type"]>(s: TripState, cardId: st
 
 /** Applies one action to the in-memory state. Validates before mutating, so a thrown EngineError leaves the state untouched. */
 export function applyAction(s: TripState, action: Action): void {
+  // Showing prices in another currency changes no plan: it applies at once, on a locked trip too, with no amendment,
+  // no gate and nothing reopened. (The rate itself is looked up outside the tick.)
+  if (action.type === "edit_brief") {
+    const next = mergeBrief(s.trip.brief, action.patch);
+    if (changedFields(s.trip.brief, next).length > 0 && changedFields(withoutDisplay(s.trip.brief), withoutDisplay(next)).length === 0) {
+      applyBrief(s, next);
+      return;
+    }
+  }
   if (isLocked(s)) {
     if (AMENDS_WHEN_LOCKED.has(action.type)) {
       if (!checkAmend(s, action)) return;

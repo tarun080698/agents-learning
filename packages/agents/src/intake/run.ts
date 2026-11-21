@@ -45,6 +45,17 @@ const clean = (s: string) => s.trim();
 const list = (items: string[]) => [...new Set(items.map((s) => s.trim().toLowerCase()).filter(Boolean))];
 const dollars = (n: number) => "$" + n.toLocaleString("en-US");
 
+/**
+ * "We like trains", "our honeymoon", "my wife and I": the party is at least two adults even when the model counted
+ * one (a blocker in a live run: a couple's twelve days in Japan were planned and priced for one).
+ */
+export function partyOf(prompt: string, counted: number): number {
+  if (counted >= 2) return counted;
+  const plural = /\b(we|we're|we've|we'd|we'll|us|our|ours|couple|honeymoon|my (wife|husband|partner|girlfriend|boyfriend|fianc[eé]e?|friend|mum|mom|dad|sister|brother) and (i|me)|(wife|husband|partner|girlfriend|boyfriend) and (i|me)|two of us|both of us)\b/i.test(prompt);
+  const alone = /\b(solo|alone|by myself|just me|on my own)\b/i.test(prompt);
+  return plural && !alone ? 2 : counted;
+}
+
 function partyLabel(adults: number, children: number): string {
   if (children === 0) return adults === 1 ? "Solo" : adults === 2 ? "Two travelers" : adults + " adults";
   return adults + (adults === 1 ? " adult, " : " adults, ") + children + (children === 1 ? " child" : " children");
@@ -93,7 +104,8 @@ export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<Age
       if (start || hint) patch.dates = { start, end, hint: start ? null : hint || null };
       if (nights) patch.nights = nights;
 
-      const adults = Math.max(1, Math.round(w.adults) || 1), children = Math.max(0, Math.round(w.children) || 0);
+      const children = Math.max(0, Math.round(w.children) || 0);
+      const adults = partyOf(input.prompt, Math.max(1, Math.round(w.adults) || 1));
       patch.travelers = { adults, children };
       assumptions.push({ field: "travelers", label: partyLabel(adults, children), confidence: w.travelersStated ? 0.9 : 0.55, source: w.travelersStated ? "stated" : "default" });
 

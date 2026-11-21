@@ -138,6 +138,67 @@ export function heuristicHints(text: string, dayIndex: number | null): SolverHin
   return hints;
 }
 
+const LIGHTER = /\b(lighter|light|easier|easy|slower|slow|relaxed|relax|calmer|calm|less|fewer|rest|too (much|many|packed|busy|full)|overpacked|over-packed)\b/i;
+const FULLER = /\b(fuller|busier|more|pack in|add more)\b/i;
+const REMOVES = /\b(remove|removing|drop|dropping|skip|skipping|cut|cutting|delete|deleting|take out|taking out|leave out|leaving out|get rid of|lose|without)\b/i;
+const MOVES = /\b(?:move|moving|shift|shifting|put|push|pushing|swap|swapping)\b.*?\b(?:to|on|onto|into)\s+day\s+(\d+)/i;
+
+/**
+ * What a refine asks for by name, read in code: "remove X" drops X, "move X to day 3" pins X to day 3. The Composer is
+ * asked for the same hints, but a request that names a stop is never left to whether a model returned them.
+ */
+export function requestedHints(text: string, days: DayPlan[], activities: { id: string; name: string }[]): SolverHints {
+  const hints: SolverHints = { energyBudgetByDay: {}, drop: [], pin: [] };
+  const flat = (t: string): string => ` ${words(t).join(" ")} `;
+  const byLength = [...activities].sort((a, b) => b.name.length - a.name.length || a.id.localeCompare(b.id));
+  const named = (clause: string): string[] => {
+    let rest = flat(clause);
+    const ids: string[] = [];
+    for (const a of byLength) {
+      const name = flat(a.name).replace(/^ the /, " ");
+      if (name.trim().length < 4 || !rest.includes(name)) continue;
+      ids.push(a.id);
+      rest = rest.replace(name, " ");
+    }
+    return ids;
+  };
+  for (const clause of text.split(/[;\n]+|(?<=[.!?])\s+/)) {
+    const move = MOVES.exec(clause);
+    if (move) {
+      const day = Number(move[1]) - 1;
+      if (days.some((d) => d.index === day)) for (const id of named(clause)) if (!hints.pin.some((p) => p.activityId === id)) hints.pin.push({ activityId: id, dayIndex: day });
+    } else if (REMOVES.test(clause)) {
+      for (const id of named(clause)) if (!hints.drop.includes(id)) hints.drop.push(id);
+    }
+    // "Make day 1 lighter", "day 3 is too packed": that day's share of a full day goes down (or up, when asked).
+    const day = /\bday\s+(\d+)\b/i.exec(clause);
+    const index = day ? Number(day[1]) - 1 : -1;
+    if (!move && days.some((d) => d.index === index)) {
+      if (LIGHTER.test(clause)) hints.energyBudgetByDay[String(index)] = 0.35;
+      else if (FULLER.test(clause)) hints.energyBudgetByDay[String(index)] = 0.9;
+    }
+  }
+  hints.pin = hints.pin.filter((p) => !hints.drop.includes(p.activityId));
+  return hints;
+}
+
+/** The Composer's hints with what the request names laid over them: a named removal or move always wins. */
+export function withRequested(hints: SolverHints | null, asked: SolverHints): SolverHints | null {
+  if (asked.drop.length === 0 && asked.pin.length === 0 && Object.keys(asked.energyBudgetByDay).length === 0) return hints;
+  const base = hints ?? { energyBudgetByDay: {}, drop: [], pin: [] };
+  const moved = new Set(asked.pin.map((p) => p.activityId));
+  return {
+    // The Composer's own figure for a day stands when it goes the way the request asked (it read the whole request);
+    // one that goes the other way, or is missing, gives way to the plain reading.
+    energyBudgetByDay: { ...base.energyBudgetByDay, ...Object.fromEntries(Object.entries(asked.energyBudgetByDay).map(([day, want]) => {
+      const given = base.energyBudgetByDay[day];
+      return [day, typeof given !== "number" ? want : want < 0.5 ? Math.min(given, 0.5) : Math.max(given, 0.75)];
+    })) },
+    drop: [...new Set([...base.drop.filter((id) => !moved.has(id)), ...asked.drop])],
+    pin: [...base.pin.filter((p) => !asked.drop.includes(p.activityId) && !moved.has(p.activityId)), ...asked.pin],
+  };
+}
+
 const partOfDay = (start: string): string => (start < "12:00" ? "Morning" : start < "17:00" ? "Afternoon" : "Evening");
 
 /** A plain, always-true line for a day, built from its items: used when the written summary no longer matches them. */
@@ -279,7 +340,7 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
   } else if (dm.refine && dm.refine.dayIndex != null && dm.base) {
     // One-day refine: every other day is pinned and copied over untouched.
     const idx = dm.refine.dayIndex;
-    const hints = out.solverHints ?? heuristicHints(dm.refine.text, idx);
+    const hints = withRequested(out.solverHints ?? heuristicHints(dm.refine.text, idx), requestedHints(dm.refine.text, dm.base, allActivities(s))) ?? heuristicHints(dm.refine.text, idx);
     const others = dm.base.filter((d) => d.index !== idx);
     const elsewhere = new Set(others.flatMap((d) => d.items.map((i) => i.activityId).filter((x): x is string => !!x)));
     const pins = others.flatMap((d) => d.items.filter((i) => i.activityId).map((i) => ({ activityId: i.activityId as string, dayIndex: d.index })));
@@ -291,10 +352,13 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
     s.meta.daysHints = mergeHints(s.meta.daysHints, { energyBudgetByDay: energy, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId)) });
   } else {
     let schedule = dm.schedule;
-    const hints = out.solverHints ?? (dm.refine ? heuristicHints(dm.refine.text, null) : null);
+    const written = out.solverHints ?? (dm.refine ? heuristicHints(dm.refine.text, null) : null);
+    const hints = dm.refine ? withRequested(written, requestedHints(dm.refine.text, dm.schedule, allActivities(s))) : written;
     if (hints && (Object.keys(hints.energyBudgetByDay).length > 0 || hints.drop.length > 0 || hints.pin.length > 0)) {
       s.meta.daysHints = mergeHints(s.meta.daysHints, hints);
-      schedule = solve(s, R.data).days;
+      const gone = new Set(hints.drop);
+      // Checked after the solve: nothing the traveler asked to remove is left on any day.
+      schedule = solve(s, R.data).days.map((d) => ({ ...d, items: d.items.filter((i) => !i.activityId || !gone.has(i.activityId)) }));
     }
     days = narrate(schedule, out, null, names);
   }
@@ -371,7 +435,7 @@ export function finishDays(s: TripState, findings: Finding[]): void {
         dm.base = null;
         s.event("slot.reopened", { slotId: "days", reason: "changed_upstream", days: changed });
         const which = changed.length === 0 ? "The day plan" : changed.length <= 3 ? `Day ${changed.join(" and day ")}` : `${changed.length} days`;
-        buildDayPlanCard(s, opt, findings, { pre: `${which} changed with what you just updated. Have a look before it goes back into the plan.` });
+        buildDayPlanCard(s, opt, findings, { pre: `${which} changed with what you just updated. Have a look before it goes back into the plan.` }, "candidate", { days: changed, reason: "changed_upstream" });
         return;
       }
       // Quiet re-check after an upstream change that left the days as they were: refresh in place.

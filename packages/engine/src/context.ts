@@ -155,6 +155,13 @@ export function sameThing(a: string, b: string, ignore: string[] = [], loose = f
   return loose || particular > 0 || (x.size === y.size && shared === x.size);
 }
 
+/** True when two names have a word in common once the town's own name is set aside. */
+export function sharesWord(a: string, b: string, ignore: string[] = []): boolean {
+  const skip = new Set(ignore.flatMap((n) => [...nameTokens(n)]));
+  const y = nameTokens(b);
+  return [...nameTokens(a)].some((t) => !skip.has(t) && y.has(t));
+}
+
 const baseNames = (s: TripState): string[] => s.options.flatMap((o) => (o.data.kind === "route" ? o.data.bases.map((b) => b.name) : []));
 
 /** The pool activity an accepted find duplicates, when the curated pool already holds the same thing. */
@@ -178,7 +185,11 @@ export function declinedActivityIds(s: TripState): string[] {
   const out: string[] = [];
   for (const d of declined) {
     if (accepted.has(d.id)) continue;
-    for (const a of s.meta.activities?.items ?? []) if (a.id === d.id || sameThing(a.name, d.title, baseNames(s))) out.push(a.id);
+    // The same thing under another name ("Evening cruise past lit bridges" / "Han River night cruise") is told by
+    // being in the same spot and sharing a word of its name.
+    const at = s.meta.discovery.pool.find((x) => x.id === d.id)?.location ?? null;
+    const sameSpot = (a: { lat: number; lng: number }): boolean => at !== null && Math.hypot((a.lat - at.lat) * 111, (a.lng - at.lng) * 111 * Math.cos((at.lat * Math.PI) / 180)) <= 0.5;
+    for (const a of s.meta.activities?.items ?? []) if (a.id === d.id || sameThing(a.name, d.title, baseNames(s)) || (sameSpot(a) && sharesWord(a.name, d.title, baseNames(s)))) out.push(a.id);
   }
   return [...new Set(out)];
 }

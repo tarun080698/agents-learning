@@ -1,3 +1,4 @@
+import { displayOf } from "./fx";
 import type { Finding, OptionRole, Source } from "@trip/protocol";
 import { algos } from "./algos";
 import { emitCard, retireSlotCards } from "./ops";
@@ -18,9 +19,8 @@ export const fallbackSource = (s: TripState, title = "Assembled by the trip engi
 export function currentBudget(s: TripState): ReturnType<typeof algos.computeBudget> {
   const budget = algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
   // The home-currency view rides along when a rate is known for it; every amount itself stays as computed.
-  const fx = s.meta.fx;
-  const want = s.trip.brief.budget.displayCurrency ?? null;
-  return fx && want && fx.currency === want && fx.rate > 0 ? { ...budget, display: { currency: fx.currency, rate: fx.rate, asOf: fx.asOf } } : budget;
+  const display = displayOf(s.trip.brief.budget, s.meta.fx);
+  return display ? { ...budget, display } : budget;
 }
 
 /** The (at most three) options a slot offers, in card order: best fit, best value, wildcard. */
@@ -61,13 +61,13 @@ export function buildOptionsCard(s: TripState, slotId: string, meta: CardMeta = 
   );
 }
 
-export function buildDayPlanCard(s: TripState, option: OptionRec, findings: Finding[], meta: CardMeta = {}, state: "candidate" | "answered" = "candidate"): CardRec | null {
+export function buildDayPlanCard(s: TripState, option: OptionRec, findings: Finding[], meta: CardMeta = {}, state: "candidate" | "answered" = "candidate", reopened: { days: number[]; reason: string } | null = null): CardRec | null {
   if (option.data.kind !== "days") return null;
   retireSlotCards(s, "days", state === "answered");
   const n = option.data.days.length;
   return emitCard(
     s,
-    { type: "day_plan", title: `Your ${plural(n, "day")}`, slotId: "days", optionId: option.id, days: option.data.days, findings, accepted: state === "answered" },
+    { type: "day_plan", title: `Your ${plural(n, "day")}`, slotId: "days", optionId: option.id, days: option.data.days, findings, accepted: state === "answered", ...(reopened ? { reopened } : {}) },
     { slotId: "days", state, meta, score: { readiness: 1, leverage: LEVERAGE.days } },
   );
 }
