@@ -127,3 +127,83 @@ export function optionSummary(o: TripOption): string {
 export function optionPhoto(o: TripOption): string | null {
   return o.data.kind === "stay" ? (o.data.photos[0] ?? null) : null;
 }
+
+/* ------------------------------------------------------------------ flights: leaving before the trip starts */
+
+/** How many calendar days before the trip's first day the outbound flight leaves home (0 when it leaves on the day, or is unknown). */
+export function leavesDaysBefore(departLocal: string | null | undefined, tripStart: string | null | undefined): number {
+  const dep = departLocal?.slice(0, 10);
+  const start = tripStart?.slice(0, 10);
+  if (!dep || !start || !/^\d{4}-\d{2}-\d{2}$/.test(dep) || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return 0;
+  const days = Math.round((Date.parse(`${start}T00:00:00Z`) - Date.parse(`${dep}T00:00:00Z`)) / 86_400_000);
+  return Number.isFinite(days) && days > 0 && days <= 3 ? days : 0;
+}
+
+/** "Leaves the day before" / "Leaves 2 days before", or null. */
+export function leaveNote(daysBefore: number): string | null {
+  if (daysBefore <= 0) return null;
+  return daysBefore === 1 ? "Leaves the day before" : `Leaves ${daysBefore} days before`;
+}
+
+/* ------------------------------------------------------------------ stays: the rate estimate among the facts */
+
+export interface RateRange { low: number; high: number; /** What the estimate rests on, as the scout put it. */ basis: string | null }
+
+/**
+ * Stay scouts state how sure a nightly rate is as one of the facts ("Estimated $120-$180 a night, typical for
+ * this kind of place in River North on these dates; check the live rate before booking"). That line is pulled
+ * out so it can sit with the price, as a range, instead of being cut off at the end of the fact list.
+ */
+export function splitStayFacts(facts: string[]): { facts: string[]; range: RateRange | null } {
+  let range: RateRange | null = null;
+  const rest: string[] = [];
+  for (const f of facts) {
+    const m: RegExpExecArray | null = range ? null : /^Estimated\s+\$\s?([\d,]+)\s*[-–]\s*\$\s?([\d,]+)\s+a night\b[,;:]?\s*(.*)$/i.exec(f.trim());
+    const low: number = m ? Number(m[1]?.replace(/,/g, "")) : NaN;
+    const high: number = m ? Number(m[2]?.replace(/,/g, "")) : NaN;
+    if (m && Number.isFinite(low) && Number.isFinite(high) && low > 0 && high >= low) {
+      const basis = (m[3] ?? "").replace(/;?\s*(ask for [^;]*;?\s*and\s+)?check the live rate (before|when) booking\.?$/i, "").replace(/[;,\s]+$/, "").trim();
+      range = { low, high, basis: basis ? basis.charAt(0).toUpperCase() + basis.slice(1) : null };
+    } else rest.push(f);
+  }
+  return { facts: rest, range };
+}
+
+/* ------------------------------------------------------------------ day plans handed back for another look */
+
+export interface DayPlanReopen {
+  /** 1-based day numbers that changed; empty when the plan changed as a whole. */
+  days: number[];
+  /** What the traveler did that caused it, when the feed shows it ("your new dates", "Stay · Hoi An"). */
+  cause: string | null;
+}
+
+/**
+ * The engine never swaps an agreed day plan silently: when an upstream change moved things, it says so in one
+ * line and offers the plan again. This reads that line (and, for the cause, the step answered just before it)
+ * so the card can mark exactly which days to look at.
+ */
+export function dayPlanReopen(feed: Card[], cardId: string): DayPlanReopen | null {
+  const at = feed.findIndex((c) => c.id === cardId);
+  const card = feed[at];
+  if (!card || card.payload.type !== "day_plan" || card.payload.accepted) return null;
+  const before = feed[at - 1];
+  if (!before || before.payload.type !== "message") return null;
+  const m = /^(Day \d+(?: and day \d+)*|The day plan|\d+ days) changed with what you just updated/i.exec(before.payload.text.trim());
+  if (!m?.[1]) return null;
+  const days = /^Day/i.test(m[1]) ? (m[1].match(/\d+/g) ?? []).map(Number) : [];
+  let cause: string | null = null;
+  for (let i = at - 2; i >= Math.max(0, at - 9) && cause == null; i--) {
+    const p = feed[i]?.payload;
+    if (!p) break;
+    if (p.type === "gate" && p.accepted) {
+      const pending = (p.pendingAction ?? {}) as { type?: unknown; patch?: unknown };
+      const patch: Record<string, unknown> = pending.type === "edit_brief" && typeof pending.patch === "object" && pending.patch !== null ? (pending.patch as Record<string, unknown>) : {};
+      cause = "dates" in patch || "nights" in patch ? "your new dates" : "origin" in patch ? "your new departure airport" : "travelers" in patch ? "the change in who is travelling" : "the change to your trip details";
+    }
+    else if (p.type === "options" && (p.chosenId != null || p.delegated)) cause = p.title ? `your choice for ${p.title.split(" · ").slice(0, 2).join(" · ")}` : null;
+    else if (p.type === "discovery" && p.accepted) cause = `adding ${p.title}`;
+    else if (p.type === "day_plan") break;
+  }
+  return { days, cause };
+}

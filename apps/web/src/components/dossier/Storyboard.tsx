@@ -4,12 +4,14 @@ import type { Dossier } from "@trip/protocol";
 import { ArrowRight, UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { dualMoney } from "@/lib/money";
 import { dossierMap, readDossier } from "@/lib/dossier";
-import { dateRange, dayColor, money, plural, shortDate, shortTitle, weekday } from "@/lib/format";
+import { dateRange, dayColor, plural, shortDate, shortTitle, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import type { Highlight } from "../studio/context";
 import { MapPanel } from "../studio/MapPanel";
 import { Mark } from "../ui/Logo";
+import { MoneyProvider } from "../ui/Money";
 import { Photo } from "../ui/Photo";
 import { FlightSummary, StaySummary } from "./DossierView";
 
@@ -24,7 +26,10 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
   const nightsFor = (baseId: string) => model.route?.bases.find((x) => x.id === baseId)?.nights ?? null;
   const stayFor = (baseId: string) => model.stays.find((s) => s.baseId === baseId) ?? null;
 
+  const total = dualMoney(dossier.budget.total, dossier.budget.currency, dossier.budget.display);
+
   return (
+    <MoneyProvider base={dossier.budget.currency} display={dossier.budget.display}>
     <div data-testid="storyboard">
       <header className="relative isolate flex min-h-[min(78dvh,760px)] flex-col justify-between overflow-hidden text-white">
         <Photo src={cover} alt="" seed={dossier.title} kind="trip" bare eager className="absolute inset-0 -z-10" />
@@ -102,7 +107,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
         {model.flights || model.stays.length > 0 ? (
           <section className="space-y-5 border-t border-line py-10 desk:py-14" aria-label="Flights and stays">
             <div className="eyebrow">Getting there and sleeping</div>
-            {model.flights ? <FlightSummary flights={model.flights} /> : null}
+            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} /> : null}
             <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={{ ...s, bookingUrl: null }} nights={nightsFor(s.baseId)} />)}</div>
           </section>
         ) : null}
@@ -110,12 +115,14 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
         <section className="flex flex-col items-start justify-between gap-6 border-t border-line py-10 desk:flex-row desk:items-end desk:py-14">
           <div>
             <div className="eyebrow mb-2">All in</div>
-            <div className="font-display text-[64px] leading-none tnum desk:text-[84px]">{money(dossier.budget.total, dossier.budget.currency)}</div>
+            <div className="font-display text-[64px] leading-none tnum desk:text-[84px]" data-testid="share-total">{total.primary}</div>
+            {total.secondary ? <p className="mt-1 text-[14px] tnum text-ink-2" data-money-base>{total.secondary}</p> : null}
             <p className="mt-2 text-[14px] text-ink-3">{dossier.budget.lines.map((l) => l.label.split(" · ")[0]).filter((v, i, a) => a.indexOf(v) === i).join(" · ")}</p>
           </div>
           <Link href="/" className="inline-flex h-12 items-center gap-2 rounded-full bg-accent px-6 text-[15px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]">Plan your own in five minutes <ArrowRight size={16} aria-hidden /></Link>
         </section>
       </main>
     </div>
+    </MoneyProvider>
   );
 }

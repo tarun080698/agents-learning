@@ -101,7 +101,7 @@ const OPTIONS: OptionIn[] = [
     because: "Lands at 10:40, before noon, so day one isn't lost. Shortest total journey of the three.",
     data: {
       kind: "flights", summary: "1 stop via ICN", price: price(1120, "total", "estimate"), baggageNote: "1 checked bag included",
-      outbound: { from: "JFK", to: "DAD", stops: 1, via: ["ICN"], departLocal: "2027-02-20T13:05", arriveLocal: "2027-02-22T10:40", durationHours: 21.6, airline: "Korean Air" },
+      outbound: { from: "JFK", to: "DAD", stops: 1, via: ["ICN"], departLocal: "2027-02-21T01:05", arriveLocal: "2027-02-22T10:40", durationHours: 21.6, airline: "Korean Air" },
       inbound: { from: "DAD", to: "JFK", stops: 1, via: ["ICN"], departLocal: "2027-02-26T12:10", arriveLocal: "2027-02-26T19:55", durationHours: 19.75, airline: "Korean Air" },
     },
     scores: { fit: 0.9, value: 0.7, logistics: 0.9, quality: 0.85, risk: 0.15, total: 0.86 },
@@ -121,7 +121,7 @@ const OPTIONS: OptionIn[] = [
     id: "fl-stopover", slotId: "flights", role: "wildcard", title: "Seoul stopover", status: "proposed", because: null,
     data: {
       kind: "flights", summary: "23 h stopover in Seoul", price: price(1180, "total", "estimate"), baggageNote: "1 checked bag included",
-      outbound: { from: "JFK", to: "DAD", stops: 1, via: ["ICN"], departLocal: "2027-02-19T13:05", arriveLocal: "2027-02-22T10:40", durationHours: 44.5, airline: "Korean Air" },
+      outbound: { from: "JFK", to: "DAD", stops: 1, via: ["ICN"], departLocal: "2027-02-20T02:10", arriveLocal: "2027-02-22T10:40", durationHours: 44.5, airline: "Korean Air" },
       inbound: { from: "DAD", to: "JFK", stops: 1, via: ["ICN"], departLocal: "2027-02-26T12:10", arriveLocal: "2027-02-26T19:55", durationHours: 19.75, airline: "Korean Air" },
     },
     scores: { fit: 0.66, value: 0.6, logistics: 0.5, quality: 0.85, risk: 0.3, total: 0.64 },
@@ -528,3 +528,56 @@ export const FIXTURE_DAYS = DAYS;
 export const FIXTURE_DINING = DINING;
 export const FIXTURE_CHECKLIST = CHECKLIST;
 export const FIXTURE_BUDGET = BUDGET_FULL;
+
+/* ------------------------------------------------------------------ variants for the fixture Studio */
+
+/** Sample rates for the fixture's "?currency=" switch (units per 1 USD). Real trips get theirs from the engine. */
+export const FIXTURE_RATES: Record<string, number> = { AUD: 1.5, INR: 84.2, EUR: 0.92, GBP: 0.79, JPY: 150, CAD: 1.37 };
+
+/** The same view, shown in a home currency: the brief asks for it and the budget carries the rate. */
+export function withDisplayCurrency(view: TripView, currency: string | null): TripView {
+  const code = currency?.toUpperCase() ?? "";
+  const rate = FIXTURE_RATES[code];
+  if (!rate) return view;
+  const display = { currency: code, rate, asOf: "2026-11-21T09:00:00.000Z" };
+  return {
+    ...view,
+    trip: { ...view.trip, brief: { ...view.trip.brief, budget: { ...view.trip.brief.budget, displayCurrency: code } } },
+    budget: { ...view.budget, display },
+    feed: view.feed.map((c) => (c.payload.type === "review" ? { ...c, payload: { ...c.payload, budget: { ...c.payload.budget, display } } } : c)),
+  };
+}
+
+/**
+ * What the engine does when plans meet reality: an honest caution on a stretched request, a day plan handed
+ * back after an upstream change, a dining search that failed (try again or go without), and a stay whose rate
+ * is an estimate with a range.
+ */
+export function withChanges(view: TripView): TripView {
+  const at = (id: string) => view.feed.findIndex((c) => c.id === id);
+  const feed = [...view.feed];
+  const like = feed[at("c-notice")];
+  if (!like) return view;
+  const notice = (id: string, slotId: string | null, payload: Extract<TripView["feed"][number]["payload"], { type: "notice" }>): TripView["feed"][number] => ({ ...like, id, slotId, state: "shown", payload });
+  // a tight fit, said plainly, just before the route options
+  feed.splice(at("c-msg-route"), 0, notice("c-caution", "route", {
+    type: "notice", severity: "warning", title: "A tight fit, honestly",
+    detail: "Four nights for Hanoi and Saigon means two half-days in the air. I'd keep to one region; the central shape below does that, and the north-and-south one is there if you still want both.",
+    choices: [], choice: null, sources: [],
+  }));
+  // the day plan comes back after the Da Nang stay was chosen
+  const msg = feed.findIndex((c) => c.id === "c-msg-days");
+  const m = feed[msg];
+  if (m && m.payload.type === "message") feed[msg] = { ...m, payload: { ...m.payload, text: "Day 4 and day 5 changed with what you just updated. Have a look before it goes back into the plan." } };
+  // dining could not be found: the traveler decides, and the review waits for that
+  const dining = feed.findIndex((c) => c.id === "c-dining");
+  if (dining >= 0) feed[dining] = notice("c-dining-failed", "dining", {
+    type: "notice", severity: "warning", title: "I couldn't line up places to eat",
+    detail: "The search for restaurants near your days did not come back. I can try again, or you can go without picks and I will leave the meals open in your days.",
+    choices: [{ value: "retry", label: "Try again" }, { value: "skip", label: "Skip for now" }], choice: null, sources: [],
+  });
+  const options = { ...view.options };
+  const stay = options["st-riverside"];
+  if (stay && stay.data.kind === "stay") options["st-riverside"] = { ...stay, data: { ...stay.data, facts: [...stay.data.facts, "Estimated $70-$95 a night, typical for this kind of place in Hoi An on these dates; check the live rate before booking"] } };
+  return { ...view, feed, options };
+}

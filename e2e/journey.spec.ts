@@ -7,8 +7,8 @@ import { actionFrom, watchConsole } from "./helpers";
  * The whole Vietnam journey through the real stack in mock mode: sign in, one sentence, tap through every
  * decision, lock, reveal, dossier, share page.
  *
- * Needs the web app, local Supabase, and the worker: `MOCK_AGENTS=true pnpm --filter @trip/worker dev`.
- * Set E2E_SKIP_JOURNEY=1 to leave it out.
+ * Run it with `pnpm e2e:mock`: that starts a second web server and a mock worker on their own queue, so a real
+ * worker on the usual queue is never involved, and cleans up afterwards. Set E2E_SKIP_JOURNEY=1 to leave it out.
  */
 const EMAIL = process.env.E2E_EMAIL ?? "test@trip.local";
 const PASSWORD = process.env.E2E_PASSWORD ?? "trip-test-1234";
@@ -19,7 +19,7 @@ const INTERACTIVE = '[data-card-state="open"]:not([data-card-type="message"]):no
 
 interface Step { at: number; card: string; did: string }
 
-async function journey({ page, browser, baseURL, label }: { page: Page; browser: Browser; baseURL: string; label: string }): Promise<void> {
+async function journey({ page, browser, baseURL, label, shots = label }: { page: Page; browser: Browser; baseURL: string; label: string; /** file name stem for screenshots and the timing record */ shots?: string }): Promise<void> {
     const errors = watchConsole(page, [/Google Maps JavaScript API/i, /maps\.googleapis\.com/i, /Failed to load resource/i]);
 
     // --- sign in as the seeded test user
@@ -167,7 +167,7 @@ async function journey({ page, browser, baseURL, label }: { page: Page; browser:
     expect(elapsedMs, "sign-in to lock must fit in five minutes").toBeLessThan(BUDGET_MS);
     await reveal.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1600); // let the stamp land
-    await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${label}-reveal.jpg`), type: "jpeg", quality: 84 });
+    await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-reveal.jpg`), type: "jpeg", quality: 84 });
 
     // --- dossier
     await reveal.getByTestId("open-dossier").click();
@@ -180,7 +180,7 @@ async function journey({ page, browser, baseURL, label }: { page: Page; browser:
     }
     await expect(page.locator("[data-testid='dossier'] [data-day]").first()).toBeVisible();
     await page.waitForTimeout(600);
-    await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${label}-dossier.jpg`), type: "jpeg", quality: 84 });
+    await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-dossier.jpg`), type: "jpeg", quality: 84 });
 
     // fetched from inside the page so it travels exactly as the browser's own requests do
     const ics = await page.evaluate(async (url) => {
@@ -200,13 +200,13 @@ async function journey({ page, browser, baseURL, label }: { page: Page; browser:
     const shared = await anon.newPage();
     await shared.goto(`/share/${view.trip.shareToken}`);
     await expect(shared.getByTestId("share-title")).toBeVisible({ timeout: 15_000 });
-    await shared.screenshot({ path: path.join("e2e", "screenshots", `journey-${label}-share.jpg`), type: "jpeg", quality: 84 });
+    await shared.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-share.jpg`), type: "jpeg", quality: 84 });
     await anon.close();
 
     // --- record how long it took
     const summary = { label, prompt: PROMPT, tripId, realtime: await studioRealtime, elapsedSeconds: Math.round(elapsedMs / 100) / 10, taps: steps.length, seen, steps: steps.map((s) => ({ t: `${(s.at / 1000).toFixed(1)}s`, card: s.card, did: s.did })) };
     mkdirSync(path.join("e2e", ".results"), { recursive: true });
-    writeFileSync(path.join("e2e", ".results", `journey-${label}.json`), JSON.stringify(summary, null, 2));
+    writeFileSync(path.join("e2e", ".results", `journey-${shots}.json`), JSON.stringify(summary, null, 2));
     test.info().annotations.push({ type: "elapsed", description: `${summary.elapsedSeconds}s from prompt to locked plan, ${summary.taps} taps` });
     console.log(`journey [${label}]: locked in ${summary.elapsedSeconds}s with ${summary.taps} taps (realtime: ${summary.realtime})`);
     for (const s of summary.steps) console.log(`  ${s.t.padStart(6)}  ${s.card}: ${s.did}`);
@@ -217,16 +217,16 @@ test.describe("journey (real stack, mock agents)", () => {
   test.skip(Boolean(process.env.E2E_SKIP_JOURNEY), "E2E_SKIP_JOURNEY is set");
   test.describe.configure({ mode: "serial" });
 
-  test("Vietnam: prompt to locked plan to dossier", async ({ page, browser, baseURL }) => {
+  test("Vietnam: prompt to locked plan to dossier", async ({ page, browser, baseURL, isMobile }) => {
     test.setTimeout(BUDGET_MS + 90_000);
-    await journey({ page, browser, baseURL: baseURL as string, label: "local" });
+    await journey({ page, browser, baseURL: baseURL as string, label: "local", shots: isMobile ? "local-mobile" : "local" });
   });
 
   /** Realtime is a nicety: with the socket refused, polling alone must carry the whole journey. */
-  test("the journey with realtime unavailable (polling only)", async ({ page, browser, baseURL }) => {
+  test("the journey with realtime unavailable (polling only)", async ({ page, browser, baseURL, isMobile }) => {
     test.setTimeout(BUDGET_MS + 90_000);
     await page.routeWebSocket(/\/realtime\//, (ws) => { void ws.close({ code: 1011, reason: "blocked by test" }); });
-    await journey({ page, browser, baseURL: baseURL as string, label: "polling" });
+    await journey({ page, browser, baseURL: baseURL as string, label: "polling", shots: isMobile ? "polling-mobile" : "polling" });
     expect(await page.getByTestId("dossier").count()).toBe(1);
   });
 
@@ -234,7 +234,8 @@ test.describe("journey (real stack, mock agents)", () => {
    * The same journey as another device would see it through a tunnel: a hostname that is not localhost, so the
    * browser must reach Supabase through the app's own /sb path and may have no realtime socket at all.
    */
-  test("the same journey through a tunnel hostname", async ({ baseURL }) => {
+  test("the same journey through a tunnel hostname", async ({ baseURL, isMobile }) => {
+    test.skip(isMobile, "this run launches its own desktop browser: once is enough");
     test.setTimeout(BUDGET_MS + 90_000);
     const port = new URL(baseURL as string).port || "80";
     const tunnelBase = `http://studio-e2e.trycloudflare.com:${port}`;

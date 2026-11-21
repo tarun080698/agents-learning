@@ -1,17 +1,21 @@
 import { Dossier } from "@trip/protocol";
-import { FIXTURE_BUDGET, FIXTURE_CHECKLIST, FIXTURE_DAYS, FIXTURE_DINING, buildFixture } from "./vietnam";
+import { FIXTURE_BUDGET, FIXTURE_CHECKLIST, FIXTURE_DAYS, FIXTURE_DINING, FIXTURE_RATES, buildFixture } from "./vietnam";
 
 /** A locked-trip dossier for /dev/dossier and /dev/share, assembled from the Studio fixture. */
-export function buildDossierFixture(): Dossier {
+/** `currency` shows the fixture in a home currency (sample rates: see FIXTURE_RATES). */
+export function buildDossierFixture(currency: string | null = null): Dossier {
   const view = buildFixture("done");
   const data = (id: string) => view.options[id]?.data ?? null;
+  const code = currency?.toUpperCase() ?? "";
+  const rate = FIXTURE_RATES[code];
+  const display = rate ? { currency: code, rate, asOf: "2026-11-21T09:00:00.000Z" } : null;
   return Dossier.parse({
     tripId: "fixture", title: "Central Vietnam", version: 1, lockedAt: "2026-11-20T14:05:52.000Z",
-    brief: view.trip.brief,
+    brief: display ? { ...view.trip.brief, budget: { ...view.trip.brief.budget, displayCurrency: display.currency } } : view.trip.brief,
     route: data("route-central"), flights: data("fl-icn"), stays: [data("st-riverside"), data("dn-beachfront")],
     days: FIXTURE_DAYS, dining: FIXTURE_DINING,
     logistics: FIXTURE_CHECKLIST.map((i) => ({ ...i, choice: i.id === "evisa" ? "remind" : i.id === "esim" ? "add" : i.id === "insurance" ? "skip" : null })),
-    budget: FIXTURE_BUDGET,
+    budget: display ? { ...FIXTURE_BUDGET, display } : FIXTURE_BUDGET,
     bookingLinks: [
       { slotId: "flights", label: "Korean Air · JFK ⇄ DAD via ICN", url: "https://www.koreanair.com", deadline: "2026-12-15" },
       { slotId: "stay:hoi-an", label: "Lantern Riverside Boutique · 3 nights", url: "https://example.com/stay/riverside", deadline: null },

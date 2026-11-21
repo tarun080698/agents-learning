@@ -9,7 +9,7 @@ export interface PhotoBytes { bytes: Uint8Array; contentType: string }
  * A short-lived copy of fetched place photos on local disk, so that a second browser (or a cleared cache, or
  * every test run) does not pay the photo provider again for the same picture. Browsers keep photos for a year
  * through cache-control; this covers the gap before the first browser has them.
- * PHOTO_CACHE_TTL_HOURS=0 turns it off; PHOTO_CACHE_DIR moves it.
+ * PHOTO_CACHE_TTL_HOURS=0 turns it off; PHOTO_CACHE_DIR moves it; PHOTO_FETCH=off serves cached photos only.
  */
 const TTL_MS = Math.max(0, Number(process.env.PHOTO_CACHE_TTL_HOURS ?? 24) || 0) * 3_600_000;
 const DIR = process.env.PHOTO_CACHE_DIR || path.join(os.tmpdir(), "trip-studio-photo-cache");
@@ -55,6 +55,9 @@ export async function cachedPhoto(ref: string, w: number, fetcher: () => Promise
   const key = `${ref}|${w}`;
   const hit = await read(key);
   if (hit) return { ...hit, cached: true };
+  // PHOTO_FETCH=off: serve what is already on disk and never call the photo provider (test stacks; a photo that is
+  // not cached answers "unavailable" and the page shows its designed placeholder).
+  if (process.env.PHOTO_FETCH === "off") throw new Error("photo fetching is switched off");
   let flight = flights.get(key);
   if (!flight) {
     flight = fetcher().finally(() => flights.delete(key));

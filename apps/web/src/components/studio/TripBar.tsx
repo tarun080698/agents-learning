@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useEscape } from "@/lib/useEscape";
 import { clock, dateRange, money, plural, shortTitle } from "@/lib/format";
+import { rateNote } from "@/lib/money";
 import { AnimatedNumber } from "../ui/AnimatedNumber";
+import { useMoney } from "../ui/Money";
 import { Logo } from "../ui/Logo";
 import { ProgressRing } from "../ui/ProgressRing";
 import { useToast } from "../ui/Toast";
@@ -74,6 +76,7 @@ function DemoBadge() {
 export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: () => void }) {
   const elapsed = useElapsed(view);
   const { act, scrollToSlot } = useStudio();
+  const m = useMoney();
   const toast = useToast();
   const [details, setDetails] = useState<{ open: boolean; focus: DetailsFocus }>({ open: false, focus: null });
   const [saving, setSaving] = useState(false);
@@ -89,9 +92,16 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
   const gatesRef = useRef(openGates);
   gatesRef.current = openGates;
   const gatesBefore = useRef<string[]>([]);
+  /** The display currency the last save asked for (undefined = it did not touch it). */
+  const wantedCurrency = useRef<string | null | undefined>(undefined);
+  const shownCurrency = view.trip.brief.budget.displayCurrency ?? null;
+  const shownRef = useRef(shownCurrency);
+  shownRef.current = shownCurrency;
   const saveDetails = async (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => {
     setSaving(true);
     gatesBefore.current = gatesRef.current;
+    const b = patch.budget as { displayCurrency?: string | null } | undefined;
+    wantedCurrency.current = b && "displayCurrency" in b ? (b.displayCurrency ?? null) : undefined;
     const mine = session.current;
     const ok = await act({ type: "edit_brief", patch, confirmed: false }, { assumptions });
     setSaving(false);
@@ -104,8 +114,12 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
     if (saved === announced.current) return;
     announced.current = saved;
     const asked = gatesRef.current.some((id) => !gatesBefore.current.includes(id));
+    const wanted = wantedCurrency.current;
+    wantedCurrency.current = undefined;
     if (asked) { toast.ok("One thing to confirm before that change applies"); requestAnimationFrame(() => scrollToSlot("brief")); }
-    else toast.ok("Trip details saved");
+    // Say so plainly when the trip did not take the currency that was picked, rather than leave prices unchanged in silence.
+    else if (wanted !== undefined && (shownRef.current ?? null) !== wanted) toast.error(`Prices stay in ${shownRef.current ?? view.budget.currency} for now: this trip could not switch to ${wanted ?? view.budget.currency}.`);
+    else toast.ok(wanted ? `Trip details saved · prices in ${wanted}` : "Trip details saved");
   }, [saved, toast, scrollToSlot]);
 
   const origin = view.trip.brief.origin;
@@ -152,18 +166,19 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
         ) : null}
         {view.mock ? <DemoBadge /> : null}
       </div>
-      <TripDetails open={details.open} brief={view.trip.brief} note={view.mock ? DEMO_NOTE : null} focus={details.focus} onClose={closeDetails} onSave={(p, a) => void saveDetails(p, a)} saving={saving} anchor={anchor} />
+      <TripDetails open={details.open} rate={m.display} brief={view.trip.brief} note={view.mock ? DEMO_NOTE : null} focus={details.focus} onClose={closeDetails} onSave={(p, a) => void saveDetails(p, a)} saving={saving} anchor={anchor} />
 
       <div className="flex shrink-0 items-center gap-2" title={`${progress.decided} of ${progress.required} decisions made`}>
         <ProgressRing value={progress.decided} total={progress.required} size={36}>{progress.decided}/{progress.required}</ProgressRing>
       </div>
 
-      <div className="hidden w-[168px] shrink-0 desk:block" data-testid="budget-meter">
-        <div className="flex items-baseline justify-between text-[11.5px]">
+      <div className="hidden min-w-[168px] shrink-0 desk:block" data-testid="budget-meter">
+        <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
           <span className="eyebrow !text-[9.5px]">Budget</span>
-          <span className="tnum text-ink-2">
-            <AnimatedNumber value={budget.total} format={(n) => money(n, budget.currency)} className={cn("font-semibold", over ? "text-bad" : "text-ink")} />
-            {budget.cap != null ? <span className="text-ink-3"> / {money(budget.cap, budget.currency)}</span> : null}
+          <span className="whitespace-nowrap tnum text-ink-2" title={m.display ? `${m.dual(budget.total, budget.currency).secondary}${budget.cap != null ? ` of ${money(budget.cap, budget.currency)}` : ""} · ${rateNote(budget.currency, m.display)}` : undefined} data-money={m.display?.currency ?? budget.currency}>
+            <AnimatedNumber value={budget.total} format={(n) => m.primary(n, budget.currency)} className={cn("font-semibold", over ? "text-bad" : "text-ink")} />
+            {budget.cap != null ? <span className="text-ink-3"> / {m.primary(budget.cap, budget.currency)}</span> : null}
+            {m.display ? <span className="sr-only"> ({m.dual(budget.total, budget.currency).secondary?.replace("≈", "about")})</span> : null}
           </span>
         </div>
         <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-sunken" role="meter" aria-label="Budget used" aria-valuemin={0} aria-valuemax={budget.cap ?? budget.total} aria-valuenow={budget.total}>

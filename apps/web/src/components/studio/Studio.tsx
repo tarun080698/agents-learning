@@ -16,6 +16,7 @@ import { useTripView, type TripViewSource } from "@/lib/useTripView";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Sheet } from "../ui/Sheet";
+import { MoneyProvider } from "../ui/Money";
 import { useToast } from "../ui/Toast";
 import { Board, TasteBars } from "./Board";
 import { Composer } from "./Composer";
@@ -237,6 +238,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
 
   return (
     <StudioProvider value={api}>
+      <MoneyProvider base={view.budget.currency} display={view.budget.display}>
       <div
         ref={root}
         className="grid h-[var(--app-h,100dvh)] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
@@ -286,6 +288,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
         <Board view={view} onFocus={onBoardFocus} layout="list" />
         <TasteBars view={view} />
       </Sheet>
+      </MoneyProvider>
     </StudioProvider>
   );
 }

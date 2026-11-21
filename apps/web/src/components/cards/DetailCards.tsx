@@ -4,10 +4,11 @@ import type { Card, CardPayload, ChecklistItem, DiningPick } from "@trip/protoco
 import { BellRing, CalendarClock, Check, HeartPulse, IdCard, Landmark, Luggage, Minus, Plus, ShieldCheck, Signal, TrainFront, TriangleAlert, Umbrella, Wallet, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/cn";
-import { dayColor, money, plural, shortDate } from "@/lib/format";
+import { dayColor, plural, shortDate } from "@/lib/format";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { Pill, Sources } from "../ui/Bits";
 import { Button } from "../ui/Button";
+import { Money } from "../ui/Money";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
 
@@ -95,7 +96,7 @@ export function ChecklistRows({ items, onSet }: { items: ChecklistItem[]; onSet?
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-[14.5px] font-semibold text-ink">{it.title}</span>
                   {it.deadline ? <Pill tone="warn" className="!px-2 !py-0.5 !text-[10.5px]"><TriangleAlert size={10} aria-hidden />by {shortDate(it.deadline)}</Pill> : null}
-                  {it.cost != null ? <span className="font-mono text-[11px] tnum text-ink-3">{money(it.cost)}</span> : null}
+                  {it.cost != null ? <Money amount={it.cost} className="font-mono text-[11px] tnum text-ink-3" /> : null}
                 </div>
                 <p className="text-[13px] leading-snug text-ink-2">{it.detail}</p>
                 <Sources sources={it.sources} className="mt-1" />

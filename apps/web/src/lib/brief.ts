@@ -14,6 +14,8 @@ export interface BriefDraft {
   children: number;
   level: Brief["budget"]["level"];
   cap: string; // as typed; "" = no cap
+  /** The currency prices are shown in. The trip's own currency means "no conversion". */
+  displayCurrency: string;
   pace: NonNullable<Brief["pace"]> | null;
 }
 
@@ -39,6 +41,7 @@ export function draftFromBrief(brief: Brief): BriefDraft {
     children: brief.travelers.children,
     level: brief.budget.level,
     cap: brief.budget.cap != null ? String(brief.budget.cap) : "",
+    displayCurrency: (brief.budget.displayCurrency ?? brief.budget.currency).toUpperCase(),
     pace: brief.pace,
   };
 }
@@ -134,10 +137,19 @@ export function briefChange(brief: Brief, d: BriefDraft): BriefChange {
   if (cap === "invalid") problems.push("The budget cap should be a number.");
   else if (cap !== brief.budget.cap) budget.cap = cap;
   if (Object.keys(budget).length > 0) {
-    patch.budget = budget;
     summary.push(budget.cap !== undefined ? (cap ? `Cap $${(cap as number).toLocaleString("en-US")}` : "No budget cap") : BUDGET_LABEL[d.level]);
     assumptions.push({ field: "budget", label: BUDGET_LABEL[d.level] });
   }
+  // Display only: the amounts themselves stay in the trip's currency, so this never touches a decision.
+  const base = brief.budget.currency.toUpperCase();
+  const shown = (brief.budget.displayCurrency ?? base).toUpperCase();
+  const want = (d.displayCurrency || base).toUpperCase();
+  if (!/^[A-Z]{3}$/.test(want)) problems.push("Pick a currency from the list.");
+  else if (want !== shown) {
+    budget.displayCurrency = want === base ? null : want;
+    summary.push(`Prices in ${want}`);
+  }
+  if (Object.keys(budget).length > 0) patch.budget = budget;
 
   if (d.pace !== brief.pace && d.pace != null) {
     patch.pace = d.pace;
@@ -171,7 +183,7 @@ export function previewBrief(brief: Brief, patch: Record<string, unknown>): Brie
   const t = obj(patch.travelers);
   if (t) next.travelers = { adults: typeof t.adults === "number" ? t.adults : next.travelers.adults, children: typeof t.children === "number" ? t.children : next.travelers.children };
   const b = obj(patch.budget);
-  if (b) next.budget = { ...next.budget, ...(b.level === "low" || b.level === "mid" || b.level === "high" ? { level: b.level } : {}), ...(b.cap === null || typeof b.cap === "number" ? { cap: b.cap } : {}) };
+  if (b) next.budget = { ...next.budget, ...(b.level === "low" || b.level === "mid" || b.level === "high" ? { level: b.level } : {}), ...(b.cap === null || typeof b.cap === "number" ? { cap: b.cap } : {}), ...(b.displayCurrency === null || typeof b.displayCurrency === "string" ? { displayCurrency: b.displayCurrency } : {}) };
   if (patch.pace === "relaxed" || patch.pace === "moderate" || patch.pace === "packed") next.pace = patch.pace;
   return next;
 }

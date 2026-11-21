@@ -2,7 +2,8 @@ import type { TripSummary } from "@trip/protocol";
 import { ArrowRight, BookOpen } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
-import { dateRange, money, relativeTime, shortTitle, titleCase } from "@/lib/format";
+import { dateRange, relativeTime, shortTitle, titleCase } from "@/lib/format";
+import { dualMoney } from "@/lib/money";
 import type { TripExtra } from "@/lib/useTrips";
 import { Photo } from "../ui/Photo";
 
@@ -22,14 +23,15 @@ export function TripCard({ trip, extra, compact }: { trip: TripSummary; extra?: 
         <Photo src={extra?.photo ?? null} alt="" seed={trip.title} kind="trip" bare className="absolute inset-0" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/10" aria-hidden />
         <span className={cn("absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider", STATUS_TONE[trip.status])}>{ready && trip.version > 0 ? `${titleCase(trip.status)} · v${trip.version}` : titleCase(trip.status)}</span>
+        {extra?.mock ? <span className="absolute right-3 top-3 rounded-full bg-warn-soft px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-warn" title="The agents were simulated for this trip: places, prices and times are samples." data-testid="trip-demo">Demo data</span> : null}
         <h3 className="absolute inset-x-0 bottom-0 truncate px-4 pb-2.5 font-display text-[27px] leading-tight text-white" title={trip.title}>{shortTitle(trip.title, dates)}</h3>
       </div>
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-center justify-between gap-2 text-[12.5px] text-ink-3">
           <span className="truncate">{dates || "Dates open"}</span>
           {extra?.total != null && extra.total > 0 ? (
-            <span className="shrink-0 font-semibold text-ink tnum" data-testid="trip-total" title={extra.final ? "Total of the locked plan" : "Total of what is decided so far"}>
-              {money(extra.total, extra.currency ?? "USD")}{extra.final ? "" : <span className="font-normal text-ink-3"> so far</span>}
+            <span className="shrink-0 font-semibold text-ink tnum" data-testid="trip-total" title={`${extra.final ? "Total of the locked plan" : "Total of what is decided so far"}${dualMoney(extra.total, extra.currency ?? "USD", extra.display).secondary ? ` · ${dualMoney(extra.total, extra.currency ?? "USD", extra.display).secondary}` : ""}`}>
+              {dualMoney(extra.total, extra.currency ?? "USD", extra.display).primary}{extra.final ? "" : <span className="font-normal text-ink-3"> so far</span>}
             </span>
           ) : null}
         </div>

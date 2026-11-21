@@ -7,6 +7,21 @@ export interface AgentLatency {
   real: { n: number; p50: number | null; p90: number | null };
   mock: { n: number; p50: number | null; p90: number | null };
   total: number; failed: number; cancelled: number; retried: number;
+  /** From the ledger: retry attempts, tasks brought back for a second use, and failures recorded as events. */
+  retryEvents: number; revived: number; failEvents: number;
+  /** Running right now with no heartbeat for longer than a worker's reporting interval allows. */
+  stalled: number;
+}
+export interface Reliability {
+  /** Slots that ended in "failed", by kind (a failed dining search asks the traveler: retry or skip). */
+  slotFailures: { slot: string; count: number }[];
+  /** Why slots were reopened: the traveler asked, an upstream change moved an agreed plan, or a pick stopped holding. */
+  reopened: { reason: string; count: number }[];
+  notices: { created: number; answered: number };
+  discoveriesUnplaced: number;
+  slotsWaived: number;
+  heartbeatTracked: number;
+  stalledNow: number;
 }
 export interface RecentTrip {
   id: string; title: string; status: string; version: number; mode: Mode; owner: string; usd: number;
@@ -28,6 +43,7 @@ export interface Insights {
     byAgent: AgentCost[];
   };
   agents: AgentLatency[];
+  reliability: Reliability;
   engagement: {
     duels: { shown: number; answered: number; skipped: number };
     decisions: { total: number; delegated: number };
@@ -132,10 +148,46 @@ export async function loadInsights(db: Db, opts: { days?: number | null } = {}):
         percentile_cont(0.9) within group (order by ms) filter (where not is_real) as mock_p90
       from k group by agent order by real_p50 desc nulls last, agent`;
 
+    // Retries, revivals and failures as the ledger recorded them, and anything running without a recent heartbeat.
+    const taskEventRows = await sql`
+      select e.payload->>'agent' as agent,
+        count(*) filter (where e.type = 'task.retry') as retries,
+        count(*) filter (where e.type = 'task.revived') as revived,
+        count(*) filter (where e.type = 'task.failed') as failed
+      from trip_events e join trips t on t.id = e.trip_id
+      where t.created_at >= ${since} and e.type in ('task.retry', 'task.revived', 'task.failed')
+      group by 1`;
+    const stalledRows = await sql`
+      select k.agent, count(*) as stalled
+      from tasks k join trips t on t.id = k.trip_id
+      where t.created_at >= ${since} and k.status = 'running' and coalesce(k.heartbeat_at, k.started_at) < now() - interval '60 seconds'
+      group by 1`;
+    const [hb] = await sql`
+      select count(*) filter (where k.heartbeat_at is not null) as tracked
+      from tasks k join trips t on t.id = k.trip_id where t.created_at >= ${since}`;
+    const slotFailRows = await sql`
+      select split_part(e.payload->>'slotId', ':', 1) as slot, count(*) as count
+      from trip_events e join trips t on t.id = e.trip_id
+      where t.created_at >= ${since} and e.type = 'slot.failed' group by 1 order by count desc`;
+    const reopenRows = await sql`
+      select coalesce(e.payload->>'reason', 'unknown') as reason, count(*) as count
+      from trip_events e join trips t on t.id = e.trip_id
+      where t.created_at >= ${since} and e.type = 'slot.reopened' group by 1 order by count desc`;
+    const [rel] = await sql`
+      select
+        count(*) filter (where e.type = 'notice.created') as notices,
+        count(*) filter (where e.type = 'action.notice_choice') as notice_answers,
+        count(*) filter (where e.type = 'discovery.unplaced') as unplaced,
+        count(*) filter (where e.type = 'slot.waived') as waived
+      from trip_events e join trips t on t.id = e.trip_id
+      where t.created_at >= ${since} and e.type in ('notice.created', 'action.notice_choice', 'discovery.unplaced', 'slot.waived')`;
+    const byAgent = new Map(taskEventRows.map((r) => [String(r.agent), r]));
+    const stalledBy = new Map(stalledRows.map((r) => [String(r.agent), num(r.stalled)]));
+
     const [eng] = await sql`
       with ev as (
         select e.trip_id, e.type, e.payload from trip_events e join trips t on t.id = e.trip_id
-        where t.created_at >= ${since} and (e.type like 'action.%' or e.type in ('decision.made', 'slot.reopened', 'trip.amending', 'discovery.added', 'discovery.declined'))
+        where t.created_at >= ${since} and (e.type like 'action.%' or e.type in ('decision.made', 'slot.reopened', 'trip.amending'))
       )
       select
         count(*) filter (where type = 'action.duel_pick' and payload->>'choice' in ('a', 'b')) as duel_answered,
@@ -197,7 +249,16 @@ export async function loadInsights(db: Db, opts: { days?: number | null } = {}):
         real: { n: num(r.real_n), p50: numOrNull(r.real_p50), p90: numOrNull(r.real_p90) },
         mock: { n: num(r.mock_n), p50: numOrNull(r.mock_p50), p90: numOrNull(r.mock_p90) },
         total: num(r.total), failed: num(r.failed), cancelled: num(r.cancelled), retried: num(r.retried),
+        retryEvents: num(byAgent.get(String(r.agent))?.retries), revived: num(byAgent.get(String(r.agent))?.revived), failEvents: num(byAgent.get(String(r.agent))?.failed),
+        stalled: stalledBy.get(String(r.agent)) ?? 0,
       })),
+      reliability: {
+        slotFailures: slotFailRows.map((r) => ({ slot: String(r.slot ?? "unknown"), count: num(r.count) })),
+        reopened: reopenRows.map((r) => ({ reason: String(r.reason), count: num(r.count) })),
+        notices: { created: num(rel?.notices), answered: num(rel?.notice_answers) },
+        discoveriesUnplaced: num(rel?.unplaced), slotsWaived: num(rel?.waived),
+        heartbeatTracked: num(hb?.tracked), stalledNow: [...stalledBy.values()].reduce((a, b) => a + b, 0),
+      },
       engagement: {
         duels: { shown: num(shown?.duels), answered: num(eng?.duel_answered), skipped: num(eng?.duel_skipped) },
         decisions: { total: num(eng?.decisions), delegated: num(eng?.delegated) },

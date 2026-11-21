@@ -4,7 +4,11 @@ import { TripSummary } from "@trip/protocol";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 
-const Extra = z.object({ photo: z.string().nullable(), total: z.number().nullable(), currency: z.string().nullable(), final: z.boolean() });
+const Extra = z.object({
+  photo: z.string().nullable(), total: z.number().nullable(), currency: z.string().nullable(), final: z.boolean(),
+  display: z.object({ currency: z.string(), rate: z.number(), asOf: z.string() }).nullable().optional(),
+  mock: z.boolean().optional(),
+});
 export type TripExtra = z.infer<typeof Extra>;
 // Extras are decoration: a list with missing or malformed extras still renders.
 const Body = z.object({ trips: z.array(TripSummary), extras: z.record(z.string(), Extra).optional().catch(undefined) });

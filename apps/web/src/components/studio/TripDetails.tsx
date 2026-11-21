@@ -8,6 +8,7 @@ import { airportByCode, searchAirports } from "@/lib/airports";
 import { BUDGET_LABEL, PACE_LABEL, briefChange, draftFromBrief, withNights, withRange, type BriefDraft } from "@/lib/brief";
 import { cn } from "@/lib/cn";
 import { dateRange, plural } from "@/lib/format";
+import { currencyChoices, rateNote, type DisplayRate } from "@/lib/money";
 import { Button } from "../ui/Button";
 import { DateRange } from "../ui/DateRange";
 import { Sheet } from "../ui/Sheet";
@@ -70,8 +71,8 @@ function Segmented<T extends string>({ value, options, onChange, name }: { value
   );
 }
 
-function DetailsForm({ brief, focus, onSave, onCancel, saving, note }: {
-  brief: Brief; focus: DetailsFocus; note: string | null; onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; onCancel: () => void; saving: boolean;
+function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
+  brief: Brief; focus: DetailsFocus; note: string | null; rate: DisplayRate | null; onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; onCancel: () => void; saving: boolean;
 }) {
   const [d, setD] = useState<BriefDraft>(() => draftFromBrief(brief));
   const [calendar, setCalendar] = useState(focus === "dates");
@@ -81,6 +82,7 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note }: {
   const destRef = useRef<HTMLInputElement>(null);
   const change = useMemo(() => briefChange(brief, d), [brief, d]);
   const dirty = Object.keys(change.patch).length > 0;
+  const base = brief.budget.currency.toUpperCase();
 
   useEffect(() => {
     const el = focus === "destination" ? destRef.current : focus === "origin" ? airportRef.current : null;
@@ -166,6 +168,23 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note }: {
         <p className="mt-1 text-[11.5px] text-ink-3">{BUDGET_LABEL[d.level]}{d.cap ? " · cap for the whole trip" : ""}</p>
       </Field>
 
+      <Field label="Show prices in" htmlFor={`${id}-currency`} hint={d.displayCurrency === base ? undefined : `Amounts are kept in ${base}`}>
+        <select
+          id={`${id}-currency`} value={d.displayCurrency} onChange={(e) => setD((x) => ({ ...x, displayCurrency: e.target.value }))}
+          className={cn(INPUT, "w-full appearance-none bg-[length:14px] bg-[right_12px_center] bg-no-repeat pr-9")} data-testid="details-currency"
+          style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8475' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")" }}
+        >
+          {currencyChoices(base, brief.budget.displayCurrency).map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}{c.code === base ? " (as priced)" : ""}</option>)}
+        </select>
+        <p className="mt-1 text-[11.5px] leading-snug text-ink-3" data-testid="details-currency-note">
+          {d.displayCurrency === base
+            ? `Prices show as they are researched, in ${base}.`
+            : rate && rate.currency === d.displayCurrency
+              ? `${rateNote(base, rate)}. Converted amounts are approximate; the ${base} price is shown beside them.`
+              : `Prices switch to ${d.displayCurrency} once a rate is in, with the ${base} amount beside them.`}
+        </p>
+      </Field>
+
       <Field label="Pace">
         <Segmented name="Pace" value={d.pace} onChange={(pace) => setD((x) => ({ ...x, pace }))} options={(["relaxed", "moderate", "packed"] as const).map((p) => ({ value: p, label: PACE_LABEL[p] }))} />
       </Field>
@@ -184,8 +203,10 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note }: {
 }
 
 /** Everything about the brief, editable at any time: a popover under the trip title, a sheet on small screens. */
-export function TripDetails({ open, brief, focus, onClose, onSave, saving, anchor, note = null }: {
+export function TripDetails({ open, brief, focus, onClose, onSave, saving, anchor, note = null, rate = null }: {
   open: boolean; brief: Brief; focus: DetailsFocus; onClose: () => void;
+  /** The home-currency rate the trip is showing prices with, if any. */
+  rate?: DisplayRate | null;
   /** Shown at the top of the form (the "Demo data" explanation on small screens, where there is no hover). */
   note?: string | null;
   onSave: (patch: Record<string, unknown>, assumptions: { field: string; label: string }[]) => void; saving: boolean;
@@ -213,7 +234,7 @@ export function TripDetails({ open, brief, focus, onClose, onSave, saving, ancho
     // Portalled: the trip bar's backdrop blur would otherwise become the containing block of the fixed sheet.
     return createPortal(
       <Sheet open={open} onClose={onClose} title="Trip details">
-        {open ? <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} /> : null}
+        {open ? <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} /> : null}
       </Sheet>,
       document.body,
     );
@@ -228,7 +249,7 @@ export function TripDetails({ open, brief, focus, onClose, onSave, saving, ancho
         <h2 className="font-display text-[23px] leading-none">Trip details</h2>
         <button type="button" onClick={onClose} aria-label="Close" className="tap grid size-8 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={16} /></button>
       </div>
-      <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} />
+      <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} rate={rate} />
     </div>
   );
 }

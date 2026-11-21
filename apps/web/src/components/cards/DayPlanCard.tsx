@@ -1,13 +1,15 @@
 "use client";
 
 import type { Card, CardPayload, DayItem, DayPlan, Finding } from "@trip/protocol";
-import { AlertTriangle, ArrowRight, Car, Check, ChevronDown, Coffee, Info, MapPin, OctagonAlert, PlaneLanding, PlaneTakeoff, Star, UtensilsCrossed, Wand2, type LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, ArrowRight, Car, Check, ChevronDown, Coffee, Info, MapPin, OctagonAlert, PlaneLanding, PlaneTakeoff, RefreshCcw, Star, UtensilsCrossed, Wand2, type LucideIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+import { dayPlanReopen } from "@/lib/cards";
 import { cn } from "@/lib/cn";
-import { dayColor, minutes, money, plural, shortDate, weekday } from "@/lib/format";
+import { dayColor, minutes, plural, shortDate, weekday } from "@/lib/format";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { Sources } from "../ui/Bits";
 import { Button } from "../ui/Button";
+import { Money } from "../ui/Money";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
 
@@ -45,7 +47,7 @@ export function DayTimeline({ day }: { day: Pick<DayPlan, "index" | "items"> }) 
               {it.travelMinFromPrev != null && it.travelMinFromPrev > 0 ? <div className="mb-0.5 flex items-center gap-1 text-[11px] text-ink-3"><ArrowRight size={10} aria-hidden />{minutes(it.travelMinFromPrev)} to get here</div> : null}
               <div className="flex items-baseline gap-2">
                 <span className={cn("text-[14px] leading-snug text-ink", (it.type === "activity" || it.type === "anchor") && "font-semibold")}>{it.title}</span>
-                {it.cost != null && it.cost > 0 ? <span className="ml-auto shrink-0 font-mono text-[11px] tnum text-ink-3">{money(it.cost)}</span> : null}
+                {it.cost != null && it.cost > 0 ? <Money amount={it.cost} className="ml-auto shrink-0 font-mono text-[11px] tnum text-ink-3" /> : null}
               </div>
               {it.note ? <p className="mt-0.5 text-[12.5px] leading-snug text-ink-3">{it.note}</p> : null}
             </div>
@@ -81,9 +83,19 @@ export function FindingRow({ finding, onFix, fixed }: { finding: Finding; onFix?
   );
 }
 
+/** "Day 2", "Days 2 and 4", "Days 2, 3 and 4", or "The plan" when it changed as a whole. */
+function changedLabel(days: number[]): string {
+  if (days.length === 0) return "The plan";
+  if (days.length === 1) return `Day ${days[0]}`;
+  return `Days ${days.slice(0, -1).join(", ")} and ${days[days.length - 1]}`;
+}
+
 export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card; payload: Days; collapsed: boolean; readOnly?: boolean }) {
-  const { act, activeCardId, setHighlight, busyNote, markBusy } = useStudio();
-  const [openDay, setOpenDay] = useState<number | null>(payload.days[0]?.index ?? null);
+  const { act, activeCardId, setHighlight, busyNote, markBusy, view } = useStudio();
+  // A plan that was agreed and then moved by an upstream change comes back for another look: which days, and why.
+  const reopen = useMemo(() => (readOnly ? null : dayPlanReopen(view.feed, card.id)), [view.feed, card.id, readOnly]);
+  const changedDays = useMemo(() => new Set((reopen?.days ?? []).map((n) => n - 1)), [reopen]);
+  const [openDay, setOpenDay] = useState<number | null>(() => payload.days.find((d) => changedDays.has(d.index))?.index ?? payload.days[0]?.index ?? null);
   const [texts, setTexts] = useState<Record<number, string>>({});
   const [fixed, setFixed] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(false);
@@ -126,6 +138,15 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
       eyebrow={title} busy={busyNote(card.id)}
       aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : <span className="text-[12px] text-ink-3">{plural(payload.days.length, "day")}</span>}
     >
+      {reopen && !locked ? (
+        <div role="status" className="mb-3 flex items-start gap-2.5 rounded-2xl border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-snug text-ink" data-testid="days-reopened">
+          <RefreshCcw size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+          <p className="min-w-0">
+            <b className="font-semibold">{changedLabel(reopen.days)} changed</b> after {reopen.cause ?? "your last update"}.{" "}
+            {reopen.days.length > 0 ? "They are marked below; the other days are as you left them. " : ""}Nothing goes back into the plan until you accept it.
+          </p>
+        </div>
+      ) : null}
       <ul className="space-y-1.5">
         {payload.days.map((day) => {
           const open = openDay === day.index;
@@ -142,7 +163,10 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
                   <span className="font-display text-[19px] leading-none">{day.index + 1}</span>
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-display text-[19px] leading-tight text-ink">{day.title}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-display text-[19px] leading-tight text-ink">{day.title}</span>
+                    {!locked && changedDays.has(day.index) ? <span className="shrink-0 rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-warn" data-changed>Changed</span> : null}
+                  </span>
                   <span className="block truncate text-[12.5px] text-ink-3">{open ? day.summary : highlights(day) || day.summary}</span>
                 </span>
                 <span className="hidden shrink-0 font-mono text-[11px] text-ink-3 desk:block">{shortDate(day.date)}</span>
@@ -179,7 +203,7 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
 
       {!locked ? (
         <div className="mt-4 flex items-center gap-3">
-          <Button variant="primary" onClick={accept} icon={<Check size={16} />} kbd="↵" data-accept>Looks good</Button>
+          <Button variant="primary" onClick={accept} icon={<Check size={16} />} kbd="↵" data-accept>{reopen ? "Accept the changes" : "Looks good"}</Button>
           <span className="text-[12.5px] text-ink-3">Or open a day to rework it.</span>
         </div>
       ) : null}

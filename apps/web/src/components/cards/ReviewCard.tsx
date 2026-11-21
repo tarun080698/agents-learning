@@ -4,6 +4,7 @@ import type { BudgetSummary, Card, CardPayload } from "@trip/protocol";
 import { Check, Lock } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { money, plural } from "@/lib/format";
+import { activeDisplay, dualMoney, rateNote } from "@/lib/money";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { AnimatedNumber } from "../ui/AnimatedNumber";
 import { Pill } from "../ui/Bits";
@@ -20,6 +21,9 @@ const FRESH_WORD = { live: "live", recent: "recent", estimate: "estimate" } as c
 export function BudgetTable({ budget }: { budget: BudgetSummary }) {
   const over = budget.cap != null && budget.total > budget.cap;
   const pct = budget.cap ? Math.min(1, budget.total / budget.cap) : 0;
+  const display = activeDisplay(budget.currency, budget.display);
+  const show = (n: number) => dualMoney(n, budget.currency, display).primary;
+  const total = dualMoney(budget.total, budget.currency, display);
   return (
     <div data-testid="budget-table">
       <ul className="space-y-1.5">
@@ -29,15 +33,16 @@ export function BudgetTable({ budget }: { budget: BudgetSummary }) {
             <span className="min-w-0 truncate text-ink-2">{l.label}</span>
             <span className="text-[11px] text-ink-3">{FRESH_WORD[l.freshness]}</span>
             <span className="mx-1 min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-line-strong" aria-hidden />
-            <span className="shrink-0 font-mono text-[13px] tnum text-ink">{money(l.amount, budget.currency)}</span>
+            <span className="shrink-0 font-mono text-[13px] tnum text-ink" title={display ? `≈ ${money(l.amount, budget.currency)}` : undefined}>{show(l.amount)}</span>
           </li>
         ))}
       </ul>
       <div className="mt-3 flex items-end justify-between border-t border-line-strong pt-3">
         <span className="eyebrow">Total</span>
         <span className="text-right">
-          <AnimatedNumber value={budget.total} format={(n) => money(n, budget.currency)} className={cn("font-display text-[34px] leading-none", over && "text-bad")} />
-          {budget.cap != null ? <span className="ml-2 text-[13px] text-ink-3">of {money(budget.cap, budget.currency)}</span> : null}
+          <AnimatedNumber value={budget.total} format={show} className={cn("font-display text-[34px] leading-none", over && "text-bad")} />
+          {budget.cap != null ? <span className="ml-2 text-[13px] text-ink-3">of {show(budget.cap)}</span> : null}
+          {total.secondary && display ? <span className="mt-1 block text-[12px] tnum text-ink-3" data-testid="budget-base" title={rateNote(budget.currency, display)}>{total.secondary} · {rateNote(budget.currency, display)}</span> : null}
         </span>
       </div>
       {budget.cap != null ? (
@@ -65,7 +70,7 @@ export function ReviewCard({ card, payload, collapsed }: { card: Card; payload: 
   const lock = () => { if (canLock) void act({ type: "lock" }); };
   useCardKeys(activeCardId === card.id && canLock, { Enter: lock, y: lock });
 
-  if (collapsed) return <Collapsed label="Final review" value="Locked" note={`${money(payload.budget.total, payload.budget.currency)} · ${plural(warnings, "warning")}`} thumb={<span className="grid size-8 shrink-0 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden><Lock size={14} /></span>} />;
+  if (collapsed) return <Collapsed label="Final review" value="Locked" note={`${dualMoney(payload.budget.total, payload.budget.currency, payload.budget.display).primary} · ${plural(warnings, "warning")}`} thumb={<span className="grid size-8 shrink-0 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden><Lock size={14} /></span>} />;
 
   return (
     <CardShell eyebrow="Final review" tone={blockers > 0 ? "bad" : "default"} busy={busyNote(card.id)}>
@@ -74,7 +79,7 @@ export function ReviewCard({ card, payload, collapsed }: { card: Card; payload: 
         <Pill tone={blockers > 0 ? "bad" : "ok"}>{blockers > 0 ? null : <Check size={12} aria-hidden />}{plural(blockers, "blocker")}</Pill>
         <Pill tone={warnings > 0 ? "warn" : "ok"}>{plural(warnings, "warning")}</Pill>
         <Pill tone={payload.budget.cap != null && payload.budget.total > payload.budget.cap ? "bad" : "ok"}>
-          {money(payload.budget.total, payload.budget.currency)}{payload.budget.cap != null ? ` of ${money(payload.budget.cap, payload.budget.currency)}` : ""}
+          {dualMoney(payload.budget.total, payload.budget.currency, payload.budget.display).primary}{payload.budget.cap != null ? ` of ${dualMoney(payload.budget.cap, payload.budget.currency, payload.budget.display).primary}` : ""}
         </Pill>
       </div>
 

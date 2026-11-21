@@ -1,3 +1,4 @@
+import { formatMoney } from "./money";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
@@ -59,16 +60,7 @@ export function dateRange(start: string | null | undefined, end: string | null |
 }
 
 export function money(amount: number, currency = "USD", opts: { cents?: boolean } = {}): string {
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency,
-      maximumFractionDigits: opts.cents ? 2 : 0,
-      minimumFractionDigits: opts.cents ? 2 : 0,
-    }).format(amount);
-  } catch {
-    return `${currency} ${Math.round(amount).toLocaleString("en-US")}`;
-  }
+  return formatMoney(amount, currency, opts);
 }
 
 /** Seconds -> "3:52" */

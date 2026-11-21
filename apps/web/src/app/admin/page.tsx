@@ -131,6 +131,7 @@ function LockPanel({ t, title }: { t: TimeToLock; title: string }) {
   );
 }
 
+const REOPEN_LABEL: Record<string, string> = { user: "By the traveler", changed_upstream: "Upstream change", no_longer_holds: "Pick stopped holding" };
 const MODE_TONE: Record<string, string> = { real: "bg-info-soft text-info", mock: "bg-warn-soft text-warn", unknown: "bg-sunken text-ink-3" };
 const STATUS_TONE: Record<string, string> = { draft: "bg-sunken text-ink-2", planning: "bg-accent-soft text-accent-deep", ready: "bg-ok-soft text-ok", booked: "bg-ok-soft text-ok" };
 const pill = "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider";
@@ -230,34 +231,45 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
               )}
             </Section>
 
-            <Section id="agents" eyebrow="D · Agents" title="Latency and reliability" note="Task time from started to finished, completed tasks only. Failure is the share of tasks that ended failed; retried is the share that needed more than one attempt.">
+            <Section id="agents" eyebrow="D · Agents" title="Latency and reliability" note="Task time from started to finished, completed tasks only. Failed is the share of tasks that ended failed. Retries counts retry attempts in the ledger, with the share of tasks that needed more than one. Stalled now is a running task with no heartbeat for over a minute.">
               <TableWrap label="Agent latency and failure rates">
                 <table className="w-full min-w-[720px] border-collapse">
                   <thead>
                     <tr className="border-b border-line">
                       <th scope="col" className={th}>Agent</th><th scope="col" className={thR}>Real p50</th><th scope="col" className={thR}>Real p90</th><th scope="col" className={thR}>Runs</th>
                       <th scope="col" className={thR}>Mock p50</th><th scope="col" className={thR}>Mock p90</th><th scope="col" className={thR}>Runs</th>
-                      <th scope="col" className={thR}>Failed</th><th scope="col" className={thR}>Retried</th><th scope="col" className={thR}>Cancelled</th>
+                      <th scope="col" className={thR}>Failed</th><th scope="col" className={thR}>Retries</th><th scope="col" className={thR}>Revived</th><th scope="col" className={thR}>Cancelled</th><th scope="col" className={thR}>Stalled now</th>
                     </tr>
                   </thead>
                   <tbody>
                     {data.agents.map((a) => {
                       const failRate = a.total > 0 ? a.failed / a.total : 0;
-                      const retryRate = a.total > 0 ? a.retried / a.total : 0;
+                      const retryRate = a.total > 0 ? Math.max(a.retried, a.retryEvents) / a.total : 0;
                       return (
                         <tr key={a.agent} className="border-b border-line last:border-0" data-agent={a.agent}>
                           <th scope="row" className={cn(td, "whitespace-nowrap text-left font-semibold")}>{titleCase(a.agent.replace(/_/g, " "))}</th>
                           <td className={cn(tdR, "font-semibold")}>{ms(a.real.p50)}</td><td className={tdR}>{ms(a.real.p90)}</td><td className={cn(tdR, "text-ink-3")}>{a.real.n}</td>
                           <td className={cn(tdR, "text-ink-2")}>{ms(a.mock.p50)}</td><td className={cn(tdR, "text-ink-2")}>{ms(a.mock.p90)}</td><td className={cn(tdR, "text-ink-3")}>{a.mock.n}</td>
                           <td className={cn(tdR, failRate > 0 && "font-semibold text-bad")}>{pct(failRate, 1)}<span className="text-ink-3"> · {a.failed}</span></td>
-                          <td className={cn(tdR, retryRate > 0.1 && "font-semibold text-warn")}>{pct(retryRate, 1)}<span className="text-ink-3"> · {a.retried}</span></td>
+                          <td className={cn(tdR, retryRate > 0.1 && "font-semibold text-warn")} title={`${a.retryEvents} retry attempts recorded; ${a.retried} tasks needed more than one attempt`} data-retries={a.retryEvents}>{a.retryEvents}<span className="text-ink-3"> · {pct(retryRate, 1)}</span></td>
+                          <td className={cn(tdR, "text-ink-2")} title="Tasks brought back into use after being cancelled or finished">{a.revived}</td>
                           <td className={cn(tdR, "text-ink-2")}>{a.cancelled}</td>
+                          <td className={cn(tdR, a.stalled > 0 ? "font-semibold text-bad" : "text-ink-3")}>{a.stalled}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </TableWrap>
+            </Section>
+
+            <Section id="reliability" eyebrow="D2 · When things go wrong" title="Failures, reopens and notices" note="A failed scout fails its slot, not the trip. Reopened slots are split by why: the traveler asked, an upstream change moved an agreed plan (it comes back for another look), or a pick stopped holding.">
+              <div className="grid grid-cols-2 gap-3 desk:grid-cols-4">
+                <Tile label="Slots failed" value={String(data.reliability.slotFailures.reduce((a, r) => a + r.count, 0))} sub={data.reliability.slotFailures.length > 0 ? data.reliability.slotFailures.map((r) => `${titleCase(r.slot)} ${r.count}`).join(" · ") : "None in this range"} tone={data.reliability.slotFailures.length > 0 ? "warn" : "ok"} />
+                <Tile label="Slots reopened" value={String(data.reliability.reopened.reduce((a, r) => a + r.count, 0))} sub={data.reliability.reopened.length > 0 ? data.reliability.reopened.map((r) => `${REOPEN_LABEL[r.reason] ?? titleCase(r.reason)} ${r.count}`).join(" · ") : "None in this range"} />
+                <Tile label="Notices" value={String(data.reliability.notices.created)} sub={`${data.reliability.notices.answered} answered with a choice · ${data.reliability.slotsWaived} slots skipped · ${data.reliability.discoveriesUnplaced} finds that did not fit a day`} />
+                <Tile label="Stalled tasks now" value={String(data.reliability.stalledNow)} sub={`${data.reliability.heartbeatTracked} tasks reported a heartbeat`} tone={data.reliability.stalledNow > 0 ? "warn" : "ok"} />
+              </div>
             </Section>
 
             <Section id="engagement" eyebrow="E · Engagement" title="What travelers do" note={`Counts of actions in the ledger across ${data.engagement.tripsWithActions} trips with at least one action.`}>

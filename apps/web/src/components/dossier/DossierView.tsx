@@ -5,11 +5,11 @@ import { ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, Ex
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { flightHeadline, flightNote } from "@/lib/cards";
+import { flightHeadline, flightNote, leaveNote, leavesDaysBefore, splitStayFacts } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
 import { useHydrated } from "@/lib/useHydrated";
-import { dateRange, dayColor, dayOffset, hours, localTime, money, plural, shortDate, shortTitle, weekday } from "@/lib/format";
+import { dateRange, dayColor, dayOffset, hours, localTime, plural, shortDate, shortTitle, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import { ChecklistRows, DiningList } from "../cards/DetailCards";
 import { BudgetTable } from "../cards/ReviewCard";
@@ -17,8 +17,16 @@ import type { Highlight } from "../studio/context";
 import { MapPanel } from "../studio/MapPanel";
 import { Freshness, Pill } from "../ui/Bits";
 import { Logo } from "../ui/Logo";
+import { Money, MoneyProvider, useMoney } from "../ui/Money";
 import { Photo } from "../ui/Photo";
+import { RateRangeLine } from "../ui/RateRange";
 import { useToast } from "../ui/Toast";
+
+/** "· ≈ $78" after a converted price and its unit; nothing when prices show in the trip's own currency. */
+function BaseAmount({ amount, currency }: { amount: number; currency: string }) {
+  const d = useMoney().dual(amount, currency);
+  return d.secondary ? <span className="whitespace-nowrap text-[12.5px] tnum text-ink-3" data-money-base>· {d.secondary}</span> : null;
+}
 
 const TABS = [
   ["itinerary", "Itinerary"], ["stays", "Stays & flights"], ["dining", "Dining"], ["checklist", "Checklist"],
@@ -26,7 +34,8 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number][0];
 
-export function FlightSummary({ flights }: { flights: FlightData }) {
+export function FlightSummary({ flights, tripStart = null }: { flights: FlightData; /** The trip's first day: an outbound flight that leaves before it says so. */ tripStart?: string | null }) {
+  const early = leaveNote(leavesDaysBefore(flights.outbound.departLocal, tripStart));
   const leg = (label: string, l: FlightData["outbound"]) => {
     const plus = dayOffset(l.departLocal, l.arriveLocal);
     return (
@@ -49,9 +58,10 @@ export function FlightSummary({ flights }: { flights: FlightData }) {
     <div className="rounded-[22px] border border-line bg-surface p-5 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-[26px] leading-tight">{flightHeadline(flights)}</h3>
-        <span className="flex items-center gap-2"><span className="font-display text-[26px] tnum">{money(flights.price.amount, flights.price.currency)}</span><Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
+        <span className="flex items-center gap-2"><Money amount={flights.price.amount} currency={flights.price.currency} secondary="inline" className="font-display text-[26px] tnum" /><Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
       </div>
       {flightNote(flights) ? <p className="mt-1.5 max-w-[70ch] text-[13.5px] leading-snug text-ink-2">{flightNote(flights)}</p> : null}
+      {early ? <p className="mt-2"><Pill tone="info" className="!text-[11.5px]">{early}: the outbound flight departs {shortDate(flights.outbound.departLocal)}</Pill></p> : null}
       <div className="mt-1 divide-y divide-line">{leg("Out", flights.outbound)}{leg("Back", flights.inbound)}</div>
       {flights.baggageNote ? <p className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-3"><Luggage size={13} aria-hidden />{flights.baggageNote}</p> : null}
     </div>
@@ -59,6 +69,7 @@ export function FlightSummary({ flights }: { flights: FlightData }) {
 }
 
 export function StaySummary({ stay, nights }: { stay: StayData; nights: number | null }) {
+  const { facts, range } = splitStayFacts(stay.facts);
   return (
     <article className="overflow-hidden rounded-[22px] border border-line bg-surface shadow-card">
       <Photo src={stay.photos[0]} alt="" seed={`${stay.name} ${stay.area}`} kind="stay" className="aspect-[16/9]" />
@@ -70,9 +81,10 @@ export function StaySummary({ stay, nights }: { stay: StayData; nights: number |
           {stay.rating != null ? <span className="inline-flex items-center gap-1"><Star size={12} className="fill-warn text-warn" aria-hidden />{stay.rating.toFixed(1)}</span> : null}
           {stay.walkMinToCenter != null ? <span className="inline-flex items-center gap-1"><Footprints size={13} aria-hidden />{stay.walkMinToCenter} min walk to the center</span> : null}
         </div>
-        {stay.facts.length > 0 ? <p className="mt-2 text-[13px] text-ink-3">{stay.facts.join(" · ")}</p> : null}
+        {facts.length > 0 ? <p className="mt-2 text-[13px] text-ink-3">{facts.join(" · ")}</p> : null}
+        {range ? <RateRangeLine range={range} currency={stay.price.currency} className="mt-2 !text-[12.5px]" /> : null}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="font-display text-[24px] tnum">{money(stay.price.amount, stay.price.currency)}</span><span className="text-[12.5px] text-ink-3">{stay.price.basis === "per_night" ? "/ night" : "total"}</span>
+          <Money amount={stay.price.amount} currency={stay.price.currency} className="font-display text-[24px] tnum" /><span className="text-[12.5px] text-ink-3">{stay.price.basis === "per_night" ? "/ night" : "total"}</span><BaseAmount amount={stay.price.amount} currency={stay.price.currency} />
           <Freshness freshness={stay.price.freshness} at={stay.price.checkedAt} />
           {stay.bookingUrl ? <a href={stay.bookingUrl} target="_blank" rel="noreferrer noopener" className="tap ml-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper">Book <ExternalLink size={12} aria-hidden /></a> : null}
         </div>
@@ -158,6 +170,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
   const nightsFor = (baseId: string) => model.route?.bases.find((x) => x.id === baseId)?.nights ?? null;
 
   return (
+    <MoneyProvider base={dossier.budget.currency} display={dossier.budget.display}>
     <div className="min-h-dvh" data-testid="dossier" data-hydrated={hydrated}>
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-[1180px] items-center justify-between px-4 py-3 desk:px-8">
@@ -174,7 +187,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
             <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden />{dateRange(b.dates.start, b.dates.end) || "Dates to confirm"}</span>
             <span>{people === 1 ? "Solo" : plural(people, "traveler")}</span>
             {model.route ? <span className="inline-flex items-center gap-1.5"><BedDouble size={15} aria-hidden />{model.route.bases.map((x) => `${x.name} ${x.nights}N`).join(" → ")}</span> : null}
-            <span className="font-semibold text-ink tnum">{money(dossier.budget.total, dossier.budget.currency)}</span>
+            <Money amount={dossier.budget.total} currency={dossier.budget.currency} secondary="inline" className="font-semibold text-ink tnum" />
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             {icsHref ? <a href={icsHref} download className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="download-ics"><CalendarPlus size={16} aria-hidden />Download calendar (.ics)</a> : null}
@@ -209,7 +222,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
 
         {tab === "stays" ? (
           <div className="space-y-5">
-            {model.flights ? <FlightSummary flights={model.flights} /> : <Empty>No flights in this plan.</Empty>}
+            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} /> : <Empty>No flights in this plan.</Empty>}
             <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={s} nights={nightsFor(s.baseId)} />)}</div>
           </div>
         ) : null}
@@ -269,5 +282,6 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
         ) : null}
       </main>
     </div>
+    </MoneyProvider>
   );
 }

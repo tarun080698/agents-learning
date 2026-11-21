@@ -4,8 +4,9 @@ import type { Card, CardPayload } from "@trip/protocol";
 import { ArrowRight, Check, Link2, Plane } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { clock, hashString, money, shortTitle } from "@/lib/format";
+import { clock, hashString, shortTitle } from "@/lib/format";
 import { useStudio } from "../studio/context";
+import { useMoney } from "../ui/Money";
 import { useToast } from "../ui/Toast";
 
 type Reveal = Extract<CardPayload, { type: "reveal" }>;
@@ -37,6 +38,8 @@ function Confetti({ seed }: { seed: string }) {
 /** The one celebratory moment: the plan becomes a boarding pass and gets its stamp. */
 export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
   const { view, fixture, isLive } = useStudio();
+  const m = useMoney();
+  const total = m.dual(payload.total, payload.currency);
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const live = isLive(card.id);
@@ -100,7 +103,7 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
             <div className="relative flex w-full flex-row items-end justify-between gap-4 p-5 desk:flex-col desk:items-start desk:justify-between desk:p-7">
               <dl className="grid grid-cols-2 gap-x-6 gap-y-3 desk:grid-cols-1">
                 <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Status</dt><dd className="font-display text-[24px] leading-tight">Ready · v{payload.version}</dd></div>
-                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Total</dt><dd className="font-display text-[24px] leading-tight tnum">{money(payload.total, payload.currency)}</dd></div>
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Total</dt><dd className="font-display text-[24px] leading-tight tnum" title={m.title(payload.total, payload.currency)} data-testid="reveal-total">{total.primary}{total.secondary ? <span className="block font-sans text-[11.5px] tracking-normal opacity-75">{total.secondary}</span> : null}</dd></div>
                 {elapsed != null && elapsed > 0 && elapsed < 3600 ? <div className="hidden desk:block"><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Planned in</dt><dd className="font-mono text-[15px] tnum">{clock(elapsed)}</dd></div> : null}
               </dl>
               <div className="barcode h-9 w-24 shrink-0 opacity-70 desk:w-full" aria-hidden />

@@ -1,15 +1,17 @@
 "use client";
 
 import type { Card, CardPayload, FlightData, RouteData, StayData, TripOption } from "@trip/protocol";
-import { ArrowRight, BedDouble, Check, Columns3, Footprints, LayoutGrid, MapPin, Plane, Route as RouteIcon, Sparkles, Star, SunMedium, X } from "lucide-react";
+import { ArrowRight, BedDouble, Check, Columns3, Footprints, LayoutGrid, MapPin, Moon, Plane, Route as RouteIcon, Sparkles, Star, SunMedium, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { ROLE_LABEL, flightHeadline, flightNote, optionPhoto, optionSummary, optionsFor, slotById } from "@/lib/cards";
-import { dayOffset, hours, localTime, money, plural } from "@/lib/format";
+import { ROLE_LABEL, flightHeadline, flightNote, leaveNote, leavesDaysBefore, optionPhoto, optionSummary, optionsFor, slotById, splitStayFacts } from "@/lib/cards";
+import { dayOffset, hours, localTime, plural, shortDate, weekday } from "@/lib/format";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { useEscape } from "@/lib/useEscape";
 import { Freshness, SourcesDisclosure } from "../ui/Bits";
 import { Button, Chip } from "../ui/Button";
+import { Money, useMoney } from "../ui/Money";
+import { RateRangeLine } from "../ui/RateRange";
 import { Photo } from "../ui/Photo";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
@@ -58,10 +60,12 @@ function FlightVisual({ data }: { data: FlightData }) {
 }
 
 /* ------------------------------------------------------------------ bodies */
-function LegRow({ label, leg }: { label: string; leg: Leg }) {
+function LegRow({ label, leg, tripStart }: { label: string; leg: Leg; /** Outbound only: the trip's first day, to say when the flight leaves before it. */ tripStart?: string | null }) {
   const dep = localTime(leg.departLocal);
   const arr = localTime(leg.arriveLocal);
   const plus = dayOffset(leg.departLocal, leg.arriveLocal);
+  const early = leaveNote(leavesDaysBefore(leg.departLocal, tripStart));
+  const day = leg.departLocal ? [weekday(leg.departLocal), shortDate(leg.departLocal)].filter(Boolean).join(" ") : "";
   return (
     <div className="grid grid-cols-[34px_1fr] items-baseline text-[13px]">
       <span className="font-mono text-[10px] uppercase tracking-wider text-ink-3">{label}</span>
@@ -69,17 +73,22 @@ function LegRow({ label, leg }: { label: string; leg: Leg }) {
         {dep || leg.from} <ArrowRight size={11} className="inline -translate-y-px text-ink-3" aria-label="to" /> {arr || leg.to}
         {plus > 0 ? <sup className="ml-0.5 font-mono text-[9px] font-normal text-ink-3">+{plus}</sup> : null}
       </span>
-      <span className="col-start-2 text-[12px] text-ink-3">{[hours(leg.durationHours), leg.stops === 0 ? "nonstop" : `${plural(leg.stops, "stop")}${leg.via.length ? ` · ${leg.via.join(", ")}` : ""}`].filter(Boolean).join(" · ")}</span>
+      <span className="col-start-2 text-[12px] text-ink-3">{[dep ? day : "", hours(leg.durationHours), leg.stops === 0 ? "nonstop" : `${plural(leg.stops, "stop")}${leg.via.length ? ` · ${leg.via.join(", ")}` : ""}`].filter(Boolean).join(" · ")}</span>
+      {early ? <span className="col-start-2 mt-1 inline-flex w-fit items-center gap-1 rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info" data-testid="leaves-before"><Moon size={10} aria-hidden />{early}</span> : null}
     </div>
   );
 }
 
 function PriceLine({ amount, currency, unit, freshness, at }: { amount: number; currency: string; unit: string; freshness: "live" | "recent" | "estimate"; at: string }) {
+  const m = useMoney();
+  const d = m.dual(amount, currency);
   return (
     <div>
-      <div className="flex items-baseline gap-1.5">
-        <span className="font-display text-[28px] leading-none tnum">{money(amount, currency)}</span>
+      <div className="flex flex-wrap items-baseline gap-x-1.5" title={m.title(amount, currency)} data-testid="price">
+        <span className="font-display text-[28px] leading-none tnum" data-money={d.currency}>{d.primary}</span>
         <span className="text-[12px] text-ink-3">{unit}</span>
+        {/* home currency leads; what it is in the trip's own currency follows in small text */}
+        {d.secondary ? <span className="whitespace-nowrap text-[12px] tnum text-ink-3" data-money-base>· {d.secondary}</span> : null}
       </div>
       <Freshness freshness={freshness} at={at} className="mt-1.5" />
     </div>
@@ -98,13 +107,13 @@ function RouteBody({ data }: { data: RouteData }) {
   );
 }
 
-function FlightBody({ data, title }: { data: FlightData; title?: string | null }) {
+function FlightBody({ data, title, tripStart }: { data: FlightData; title?: string | null; tripStart?: string | null }) {
   const note = flightNote(data, title);
   return (
     <>
       {note ? <p className="mb-2 line-clamp-3 text-[12.5px] leading-snug text-ink-2" title={note} data-testid="flight-note">{note}</p> : null}
       <div className="space-y-1.5">
-        <LegRow label="Out" leg={data.outbound} />
+        <LegRow label="Out" leg={data.outbound} tripStart={tripStart} />
         <LegRow label="Back" leg={data.inbound} />
       </div>
       <p className="mt-2 truncate text-[12px] text-ink-3">{[data.outbound.airline, data.baggageNote].filter(Boolean).join(" · ")}</p>
@@ -114,6 +123,7 @@ function FlightBody({ data, title }: { data: FlightData; title?: string | null }
 }
 
 function StayBody({ data }: { data: StayData }) {
+  const { facts, range } = splitStayFacts(data.facts);
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
@@ -121,8 +131,9 @@ function StayBody({ data }: { data: StayData }) {
         {data.rating != null ? <span className="inline-flex items-center gap-1" data-rating={data.rating}><Star size={12} className="fill-warn text-warn" aria-hidden /><b className="font-semibold text-ink tnum">{data.rating.toFixed(1)}</b>{data.reviewCount != null ? <span className="text-ink-3 tnum">({data.reviewCount.toLocaleString("en-US")})</span> : null}</span> : null}
         {data.walkMinToCenter != null ? <span className="inline-flex items-center gap-1"><Footprints size={13} aria-hidden />{data.walkMinToCenter} min walk</span> : null}
       </div>
-      {data.facts.length > 0 ? <p className="mt-1.5 text-[12.5px] leading-snug text-ink-3">{data.facts.slice(0, 3).join(" · ")}</p> : null}
+      {facts.length > 0 ? <p className="mt-1.5 text-[12.5px] leading-snug text-ink-3">{facts.slice(0, 3).join(" · ")}</p> : null}
       <div className="mt-2.5"><PriceLine amount={data.price.amount} currency={data.price.currency} unit={data.price.basis === "per_night" ? "/ night" : "total"} freshness={data.price.freshness} at={data.price.checkedAt} /></div>
+      {range ? <RateRangeLine range={range} currency={data.price.currency} className="mt-1.5" /> : null}
     </>
   );
 }
@@ -148,7 +159,7 @@ function compareRows(options: TripOption[]): { label: string; cells: ReactNode[]
   } else if (first === "flights") {
     const leg = (l: Leg) => `${localTime(l.departLocal)} → ${localTime(l.arriveLocal)}${dayOffset(l.departLocal, l.arriveLocal) > 0 ? ` +${dayOffset(l.departLocal, l.arriveLocal)}` : ""}`;
     rows.push(
-      row("Price", (o) => (o.data.kind === "flights" ? <b className="tnum">{money(o.data.price.amount, o.data.price.currency)}</b> : "")),
+      row("Price", (o) => (o.data.kind === "flights" ? <Money amount={o.data.price.amount} currency={o.data.price.currency} className="font-bold tnum" /> : "")),
       row("Outbound", (o) => (o.data.kind === "flights" ? `${leg(o.data.outbound)} · ${hours(o.data.outbound.durationHours)}` : "")),
       row("Return", (o) => (o.data.kind === "flights" ? `${leg(o.data.inbound)} · ${hours(o.data.inbound.durationHours)}` : "")),
       row("Stops", (o) => (o.data.kind === "flights" ? (o.data.outbound.stops === 0 ? "Nonstop" : `${o.data.outbound.stops} via ${o.data.outbound.via.join(", ") || "—"}`) : "")),
@@ -157,7 +168,7 @@ function compareRows(options: TripOption[]): { label: string; cells: ReactNode[]
     );
   } else if (first === "stay") {
     rows.push(
-      row("Nightly", (o) => (o.data.kind === "stay" ? <b className="tnum">{money(o.data.price.amount, o.data.price.currency)}</b> : "")),
+      row("Nightly", (o) => (o.data.kind === "stay" ? <Money amount={o.data.price.amount} currency={o.data.price.currency} className="font-bold tnum" /> : "")),
       row("Area", (o) => (o.data.kind === "stay" ? o.data.area : "")),
       row("Rating", (o) => (o.data.kind === "stay" && o.data.rating != null ? `${o.data.rating.toFixed(1)} (${(o.data.reviewCount ?? 0).toLocaleString("en-US")})` : "—")),
       row("To the center", (o) => (o.data.kind === "stay" ? (o.data.walkMinToCenter != null ? `${o.data.walkMinToCenter} min on foot` : "A taxi ride") : "")),
@@ -184,6 +195,7 @@ function ScoreBar({ value }: { value: number }) {
 /* ------------------------------------------------------------------ card */
 export function OptionsCard({ card, payload, collapsed }: { card: Card; payload: Options; collapsed: boolean }) {
   const { act, view, activeCardId, setHighlight, busyNote, markBusy } = useStudio();
+  const m = useMoney();
   const [compare, setCompare] = useState(false);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -220,7 +232,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
   if (collapsed) {
     const photo = chosen ? optionPhoto(chosen) : null;
     const Icon = chosen?.data.kind === "flights" ? Plane : chosen?.data.kind === "route" ? RouteIcon : BedDouble;
-    const priceNote = chosen?.data.kind === "flights" ? money(chosen.data.price.amount, chosen.data.price.currency) : chosen?.data.kind === "stay" ? `${money(chosen.data.price.amount, chosen.data.price.currency)} / night` : null;
+    const priceNote = chosen?.data.kind === "flights" ? m.primary(chosen.data.price.amount, chosen.data.price.currency) : chosen?.data.kind === "stay" ? `${m.primary(chosen.data.price.amount, chosen.data.price.currency)} / night` : null;
     return (
       <Collapsed
         label={label}
@@ -319,7 +331,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 <div className="flex min-w-0 flex-1 flex-col p-3 desk:p-3.5">
                   <h4 className="mb-1.5 line-clamp-3 break-words font-display text-[21px] leading-[1.12] text-ink" title={tileTitle(o)}>{tileTitle(o)}</h4>
                   <div className="flex-1">
-                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <FlightBody data={o.data} title={o.title} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
+                    {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <FlightBody data={o.data} title={o.title} tripStart={view.trip.brief.dates.start} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
                   </div>
                   <SourcesDisclosure sources={o.sources} className="mt-2" />
                   {rejected ? (
