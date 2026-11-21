@@ -115,3 +115,10 @@ Engine rules that follow from this:
   domestic and short-haul routes (< 3,000 km) allow at most one stop; origin/destination airports must match the brief.
 - **Mocks must never look like real research for a different trip.** Outside the Vietnam fixture story, mock output is derived from
   the actual brief (right cities and airports, plausible distance-based durations) and the Studio shows a visible "Demo data" badge.
+
+## Models and cost (owner decision, 21 Nov 2026)
+Every agent runs on `claude-haiku-5-5` by default. Sonnet 5.5 is the ceiling and is opt-in per agent; Opus is not offered.
+Defaults live in `packages/agents/src/meta.ts`; per-agent overrides (model, effort) live in the `agent_settings` table, are edited
+on `/admin` ("Agent models"), and are re-read by the worker every 5 seconds (`agentConfig(agent)` is the only way to read them).
+The eval judge runs on Haiku unless `JUDGE_MODEL=claude-sonnet-5-5`. Real-API spend must stay small: prefer unit tests, mock
+journeys and single-agent runs; ask before any batch of real trips.

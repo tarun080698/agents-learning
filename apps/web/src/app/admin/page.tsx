@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { AgentModels } from "@/components/admin/AgentModels";
 import { AppHeader } from "@/components/home/AppHeader";
 import { cn } from "@/lib/cn";
 import { relativeTime, titleCase } from "@/lib/format";
 import { STEP_LABEL, compact, duration, ms, pct, usd, type FunnelRow, type TimeToLock } from "@/lib/insights";
 import { adminAllowed } from "@/lib/server/admin";
+import { loadAgentSettings, type AgentSettings } from "@/lib/server/agentSettings";
 import { getEngine } from "@/lib/server/engine";
 import { loadInsights, type Insights } from "@/lib/server/insights";
 import { getSessionUser } from "@/lib/supabase/server";
@@ -149,6 +151,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
     console.error("[admin]", err instanceof Error ? err.message : "insights failed");
   }
 
+  let models: AgentSettings | null = null;
+  try {
+    models = await loadAgentSettings(getEngine().db);
+  } catch (err) {
+    console.error("[admin]", err instanceof Error ? err.message : "agent settings failed");
+  }
+
   return (
     <div className="min-h-dvh">
       <AppHeader signedIn />
@@ -165,6 +174,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
             })}
           </nav>
         </div>
+
+        {models ? <AgentModels initial={models} /> : null}
 
         {!data ? (
           <p className="rounded-[22px] border border-dashed border-line-strong p-10 text-center text-ink-2" role="alert">The numbers could not be loaded. Check that the database is running, then refresh.</p>

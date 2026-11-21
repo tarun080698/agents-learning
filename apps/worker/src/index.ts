@@ -1,4 +1,4 @@
-import { AGENT_META, EARLY_PREFIX, enableEarlyReply, isMock, isRetryable, keepAlive, prewarm, runAgent, usageOfError } from "@trip/agents";
+import { AGENT_META, setAgentOverrides, EARLY_PREFIX, enableEarlyReply, isMock, isRetryable, keepAlive, prewarm, runAgent, usageOfError } from "@trip/agents";
 import { configureEngine, createDb, earlyReply, heartbeatTask, recoverOrphanedTasks, releaseTask, workerApi } from "@trip/engine";
 import { closeToolCache, fx, routes } from "@trip/tools";
 import type postgres from "postgres";
@@ -58,6 +58,20 @@ async function main(): Promise<void> {
   const warmer = setInterval(() => { if (!isMock()) void keepAlive(); }, 45_000);
   warmer.unref();
   controller.signal.addEventListener("abort", () => clearInterval(warmer), { once: true });
+
+  // Per-agent model settings live in `agent_settings` (edited on /admin). Re-read every few seconds so a change
+  // applies to the next task without a restart.
+  const loadAgentSettings = async (): Promise<void> => {
+    try {
+      const rows = await db<{ agent: string; model: string | null; effort: string | null }[]>`select agent, model, effort from public.agent_settings`;
+      setAgentOverrides(Object.fromEntries(rows.map((r) => [r.agent, { model: r.model, effort: r.effort }])));
+    } catch (error) {
+      jsonLog("worker.settings_failed", { error: redact(error instanceof Error ? error.message : String(error)) });
+    }
+  };
+  await loadAgentSettings();
+  const settingsTimer = setInterval(() => void loadAgentSettings(), 5_000);
+  controller.signal.addEventListener("abort", () => clearInterval(settingsTimer), { once: true });
 
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
   // Short visibility timeout, kept alive by the heartbeat: a task whose worker dies is back in the queue within seconds.

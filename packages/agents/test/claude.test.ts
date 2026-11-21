@@ -34,7 +34,8 @@ const INTAKE_OK = {
 };
 const INTAKE_INPUT = { prompt: "Plan a trip for me to Vietnam, 4 nights and 5 days.", today: "2026-11-21", memories: [] };
 
-beforeEach(() => {
+beforeEach(async () => {
+  (await import("../src/meta")).setAgentOverrides({});
   create.mockReset();
   stream.mockReset();
   constructed.length = 0;
@@ -113,20 +114,21 @@ describe("structuredCall", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it("uses fast mode and the server-side fallback on Opus, and classifies API errors", async () => {
-    create.mockResolvedValueOnce(message([text({ reply: "Done.", actions: [{ type: "undo", slotId: "", optionId: "", cardId: "", text: "", dayIndex: -1, choice: "", accept: false, answers: [], briefPatch: { destination: "", startDate: "", endDate: "", nights: -1, adults: -1, children: -1, budgetLevel: "unchanged", budgetCapUsd: -1, pace: "unchanged", originCity: "", originAirport: "", addInterests: [], addAvoid: [], addMustDo: [], addDietary: [] } }] })], { model: "claude-opus-5-5", usage: { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 500, cache_creation_input_tokens: 0, server_tool_use: null, speed: "fast" } }));
+  it("applies a Sonnet override with the server-side fallback and no fast mode, and classifies API errors", async () => {
+    (await import("../src/meta")).setAgentOverrides({ concierge: { model: "claude-sonnet-5-5" } });
+    create.mockResolvedValueOnce(message([text({ reply: "Done.", actions: [{ type: "undo", slotId: "", optionId: "", cardId: "", text: "", dayIndex: -1, choice: "", accept: false, answers: [], briefPatch: { destination: "", startDate: "", endDate: "", nights: -1, adults: -1, children: -1, budgetLevel: "unchanged", budgetCapUsd: -1, pace: "unchanged", originCity: "", originAirport: "", addInterests: [], addAvoid: [], addMustDo: [], addDietary: [] } }] })], { model: "claude-sonnet-5-5", usage: { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 500, cache_creation_input_tokens: 0, server_tool_use: null, speed: "standard" } }));
     const brief = (await import("@trip/protocol")).Brief.parse({});
     const result = await runAgent("concierge", { message: "undo that", brief, slots: [], visibleCards: [], today: "2026-11-21" }, { mock: false });
     const params = create.mock.calls[0]![0];
-    expect(params.model).toBe("claude-opus-5-5");
-    expect(params.speed).toBe("fast");
+    expect(params.model).toBe("claude-sonnet-5-5");
+    expect(params.speed).toBeUndefined(); // fast mode exists on Opus only
     expect(params.thinking).toEqual({ type: "adaptive" });
     expect(params.betas).toEqual(["server-side-fallback-2026-07-01"]);
     expect(params.fallbacks).toBe("default");
     expect(params.output_config.effort).toBe("low");
     expect(result.output).toEqual({ reply: "Done.", actions: [{ type: "undo" }] });
     // fast mode doubles the rate: (1000*4 + 500*0.2 + 100*20) / 1e6 * 2
-    expect(result.usage.usd).toBeCloseTo(0.0122, 5);
+    expect(result.usage.usd).toBeCloseTo(0.00305, 5);
     expect(result.usage.cacheReadTokens).toBe(500);
 
     expect(isRetryable(Object.assign(new Error("rate limited"), { status: 429 }))).toBe(true);
@@ -162,6 +164,7 @@ describe("agentLoop", () => {
   }
 
   it("runs parallel tool calls concurrently, returns all results in one user message, resumes pause_turn and keeps only consulted sources", async () => {
+    (await import("../src/meta")).setAgentOverrides({ flight_scout: { model: "claude-sonnet-5-5" } });
     const search: Block = { type: "server_tool_use", id: "srv_1", name: "web_search", input: { query: "JFK to Da Nang flights February 2027" } };
     const results: Block = { type: "web_search_tool_result", tool_use_id: "srv_1", content: [{ type: "web_search_result", url: "https://www.example-fares.com/jfk-dad", title: "JFK to DAD", encrypted_content: "x" }] };
     const paused = message([search], { stop_reason: "pause_turn", model: "claude-sonnet-5-5", usage: { input_tokens: 5000, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 }, speed: "standard" } });

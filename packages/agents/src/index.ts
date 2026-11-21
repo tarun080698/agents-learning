@@ -1,9 +1,9 @@
 import { AGENT_IO, type AgentId, type AgentRunContext, type AgentRunResult } from "@trip/protocol";
 import { AgentAbortedError, AgentConfigError, AgentError, AgentInputError, AgentTimeoutError, attachUsage, usageOfError } from "./errors";
-import { AGENT_META } from "./meta";
+import { AGENT_META, agentConfig } from "./meta";
 import { runMock } from "./mocks";
 
-export { AGENT_META, type AgentMeta } from "./meta";
+export { AGENT_META, ALLOWED_EFFORTS, ALLOWED_MODELS, MODEL_LABELS, MODEL_PRICES, agentConfig, getAgentOverrides, setAgentOverrides, type AgentMeta, type AgentOverride, type Effort, type ModelId } from "./meta";
 /** The marker on a progress note that carries the first reply (see `enableEarlyReply`). Kept in step with claude.ts. */
 export const EARLY_PREFIX = "\u0001reply:";
 /** Lets the intake show its first sentence while the rest of the brief is still being written. */
@@ -67,7 +67,7 @@ export function isRetryable(error: unknown): boolean {
  */
 export async function runAgent<A extends AgentId>(agent: A, input: unknown, ctx: AgentRunContext): Promise<AgentRunResult> {
   const io = AGENT_IO[agent];
-  const meta = AGENT_META[agent];
+  const meta = agentConfig(agent);
   if (!io || !meta) throw new AgentConfigError(`unknown agent "${String(agent)}"`);
   const parsed = io.in.safeParse(input);
   if (!parsed.success) throw new AgentInputError(agent, parsed.error.message.slice(0, 600));

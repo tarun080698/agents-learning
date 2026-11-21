@@ -4,7 +4,7 @@ import { AGENT_IO, type AgentId, type AgentOutput, type AgentRunResult } from "@
 import { trackToolUsage, createToolUsage, type ToolUsage } from "@trip/tools";
 import type { z } from "zod";
 import { AgentAbortedError, AgentConfigError, AgentOutputError, AgentRefusalError } from "./errors";
-import { AGENT_META, type ModelId } from "./meta";
+import { agentConfig, type ModelId } from "./meta";
 
 type BetaMessage = Anthropic.Beta.BetaMessage;
 type BetaMessageParam = Anthropic.Beta.BetaMessageParam;
@@ -124,7 +124,7 @@ export interface RunCtx {
 export function makeRunCtx(agent: AgentId, signal: AbortSignal, onProgress?: (note: string) => void | Promise<void>): RunCtx {
   let last = "";
   return {
-    agent, signal, meter: createMeter(AGENT_META[agent].model), now: new Date().toISOString(), startedAt: Date.now(),
+    agent, signal, meter: createMeter(agentConfig(agent).model), now: new Date().toISOString(), startedAt: Date.now(),
     note: (text) => {
       const clean = text.replace(/\s+/g, " ").trim().slice(0, 120);
       if (!clean || clean === last || !onProgress) return;
@@ -159,7 +159,7 @@ export function withRunTools<T>(run: RunCtx, fn: () => Promise<T>): Promise<T> {
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 function baseParams(agent: AgentId, system: string, maxTokens: number, format: z.ZodType): Omit<CreateParams, "messages"> {
-  const meta = AGENT_META[agent];
+  const meta = agentConfig(agent);
   const params: Omit<CreateParams, "messages"> = {
     model: meta.model,
     max_tokens: maxTokens,
@@ -250,7 +250,7 @@ export interface StructuredCallOptions<A extends AgentId, W extends z.ZodType> {
 
 export async function structuredCall<A extends AgentId, W extends z.ZodType>(o: StructuredCallOptions<A, W>): Promise<AgentOutput<A>> {
   const claude = getClaudeApi();
-  const meta = AGENT_META[o.agent];
+  const meta = agentConfig(o.agent);
   const base = baseParams(o.agent, o.system, o.maxTokens ?? 16_000, o.wire);
   const messages: BetaMessageParam[] = [{ role: "user", content: o.content }];
 
@@ -296,10 +296,12 @@ export interface AgentLoopOptions<A extends AgentId, W extends z.ZodType> extend
   web?: { searches: number; fetches: number };
 }
 
-function serverTools(searches: number, fetches: number): ToolUnion[] {
+/** Haiku takes the basic web tool versions; Sonnet and Opus take the newer ones with built-in result filtering. */
+function serverTools(model: ModelId, searches: number, fetches: number): ToolUnion[] {
+  const basic = model === "claude-haiku-5-5";
   const tools: ToolUnion[] = [];
-  if (searches > 0) tools.push({ type: "web_search_20260209", name: "web_search", max_uses: searches });
-  if (fetches > 0) tools.push({ type: "web_fetch_20260209", name: "web_fetch", max_uses: fetches, max_content_tokens: 6_000 });
+  if (searches > 0) tools.push({ type: basic ? "web_search_20250305" : "web_search_20260209", name: "web_search", max_uses: searches } as ToolUnion);
+  if (fetches > 0) tools.push({ type: basic ? "web_fetch_20250910" : "web_fetch_20260209", name: "web_fetch", max_uses: fetches, max_content_tokens: 6_000 } as ToolUnion);
   return tools;
 }
 
@@ -334,12 +336,12 @@ function noteForServerTool(block: BetaContentBlock): string | null {
 
 export async function agentLoop<A extends AgentId, W extends z.ZodType>(o: AgentLoopOptions<A, W>): Promise<AgentOutput<A>> {
   const claude = getClaudeApi();
-  const meta = AGENT_META[o.agent];
+  const meta = agentConfig(o.agent);
   const maxTurns = o.maxTurns ?? 6;
   const softDeadline = o.softDeadlineMs ?? meta.timeoutMs * 0.55;
   const byName = new Map(o.tools.map((t) => [t.name, t]));
   const tools: ToolUnion[] = [
-    ...serverTools(o.web?.searches ?? meta.maxSearches, o.web?.fetches ?? meta.maxFetches),
+    ...serverTools(meta.model, o.web?.searches ?? meta.maxSearches, o.web?.fetches ?? meta.maxFetches),
     ...o.tools.map((t): ToolUnion => ({ name: t.name, description: t.description, input_schema: t.inputSchema, strict: true })),
   ];
   const base = { ...baseParams(o.agent, o.system, o.maxTokens ?? 16_000, o.wire), tools, cache_control: { type: "ephemeral" as const } };

@@ -102,7 +102,7 @@ export async function judgeTrip(persona: Persona, result: JourneyResult, checks:
     locked: result.locked,
     journey_error: result.error,
   };
-  const { value, usage } = await plainStructuredCall({ model: "claude-opus-5-5", effort: "high", system: SYSTEM, content: userContent(context), schema: Verdict, maxTokens: 12_000, signal });
+  const { value, usage } = await plainStructuredCall({ model: (process.env.JUDGE_MODEL === "claude-sonnet-5-5" ? "claude-sonnet-5-5" : "claude-haiku-5-5"), effort: "high", system: SYSTEM, content: userContent(context), schema: Verdict, maxTokens: 12_000, signal });
   const clamp = (n: number): number => Math.max(1, Math.min(5, Math.round(n)));
   const scores = Object.fromEntries(Object.entries(value.scores).map(([k, v]) => [k, clamp(v)])) as Verdict["scores"];
   return { verdict: { ...value, scores }, usage };
