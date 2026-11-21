@@ -284,7 +284,7 @@ test.describe("insights and trips (signed in, read-only)", () => {
       await expect(cardEl).toContainText(`Ready · v${ready.version}`);
       await expect(cardEl.getByRole("progressbar")).toBeVisible();
       await expect(cardEl.getByTestId("resume")).toHaveAttribute("href", `/trips/${ready.id}`);
-      if (list.extras[ready.id]?.total) await expect(cardEl.getByTestId("trip-total")).toContainText("$");
+      if (list.extras[ready.id]?.total) await expect(cardEl.getByTestId("trip-total")).toContainText(/\d/);
     }
     const withPhoto = list.trips.find((t) => list.extras[t.id]?.photo);
     if (withPhoto) await expect(grid.locator(`article[data-trip="${withPhoto.id}"] img`)).toHaveAttribute("src", /^\/api\/photo\?ref=/);

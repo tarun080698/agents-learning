@@ -260,6 +260,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
             <span>{people === 1 ? "Solo" : plural(people, "traveler")}</span>
             {model.route ? <span className="inline-flex items-center gap-1.5"><BedDouble size={15} aria-hidden />{model.route.bases.map((x) => `${x.name} ${x.nights}N`).join(" → ")}</span> : null}
             <Money amount={dossier.budget.total} currency={dossier.budget.currency} secondary="inline" className="font-semibold text-ink tnum" />
+            {dossier.budget.unpricedCount ? <span data-testid="dossier-unpriced">plus {dossier.budget.unpricedCount} {dossier.budget.unpricedCount === 1 ? "ticket" : "tickets"} not priced</span> : null}
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             {icsHref ? <a href={icsHref} download className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="download-ics"><CalendarPlus size={16} aria-hidden />Download calendar (.ics)</a> : null}

@@ -43,6 +43,7 @@ export function BudgetTable({ budget }: { budget: BudgetSummary }) {
           <AnimatedNumber value={budget.total} format={show} className={cn("font-display text-[34px] leading-none", over && "text-bad")} />
           {budget.cap != null ? <span className="ml-2 text-[13px] text-ink-3">of {show(budget.cap)}</span> : null}
           {total.secondary && display ? <span className="mt-1 block text-[12px] tnum text-ink-3" data-testid="budget-base" title={rateNote(budget.currency, display)}>{total.secondary} · {rateNote(budget.currency, display)}</span> : null}
+          {budget.unpricedCount ? <span className="mt-1 block text-[12.5px] font-semibold text-ink-2" data-testid="budget-unpriced">plus {budget.unpricedCount} {budget.unpricedCount === 1 ? "ticket" : "tickets"} not priced</span> : null}
         </span>
       </div>
       {budget.cap != null ? (
