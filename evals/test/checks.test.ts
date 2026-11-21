@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Brief } from "@trip/protocol";
 import type { ChecklistItem, DayPlan, DiningPick, FlightData, RouteData, Slot, StayData, TripOption, TripView } from "@trip/protocol";
-import { failures, runChecks, type CheckInput } from "../src/checks";
+import { failures, hopMinutes, runChecks, statedMinute, type CheckInput } from "../src/checks";
 import { personaById } from "../src/personas";
 
 /** The checks are the trial's yardstick, so they are tested on a small hand-built Chicago weekend: sound, then broken. */
@@ -29,7 +29,7 @@ const art = { lat: 41.8796, lng: -87.6237 };
 const days: DayPlan[] = [
   { index: 0, date: "2027-03-12", baseId: "loop", title: "Arrival", summary: "", items: [item("a", "arrival", "Arrive at ORD", "09:35", "10:35"), item("t", "transfer", "Transfer", "10:35", "11:25"), item("l0", "meal", "Lunch", "12:00", "13:00"), item("art", "activity", "Art Institute", "13:30", "16:00", art), item("d0", "meal", "Dinner", "18:30", "19:30")] },
   { index: 1, date: "2027-03-13", baseId: "loop", title: "Full day", summary: "", items: [item("arch", "activity", "Architecture walk", "09:30", "11:30", { lat: 41.888, lng: -87.624 }), item("l1", "meal", "Lunch", "12:00", "13:00"), item("sky", "activity", "Skydeck", "14:00", "15:15", { lat: 41.8789, lng: -87.6359 }), item("d1", "meal", "Dinner", "18:30", "19:30")] },
-  { index: 2, date: "2027-03-14", baseId: "loop", title: "Departure", summary: "", items: [item("cc", "activity", "Cultural Center", "10:00", "11:00", { lat: 41.8838, lng: -87.6249 }), item("l2", "meal", "Lunch", "12:00", "13:00"), item("dep", "departure", "Depart from ORD", "15:15", "18:30")] },
+  { index: 2, date: "2027-03-14", baseId: "loop", title: "Departure", summary: "", items: [item("cc", "activity", "Cultural Center", "10:00", "11:00", { lat: 41.8838, lng: -87.6249 }), item("l2", "meal", "Lunch", "12:00", "13:00"), item("out", "transfer", "Check out and collect your bags", "14:30", "14:45"), item("ride", "transfer", "Transfer to ORD airport", "14:45", "15:30"), item("dep", "departure", "Depart from ORD", "15:30", "18:30")] },
 ];
 const pick = (dayIndex: number, meal: DiningPick["meal"], name: string): DiningPick => ({ id: `dining-d${dayIndex + 1}-${meal}`, dayIndex, meal, name, placeId: `p-${dayIndex}-${meal}`, lat: 41.88, lng: -87.63, dish: null, why: "", priceLevel: "$$", estCost: 35, needsBooking: false, rating: 4.5, photos: [], sources: src });
 const dining = [pick(0, "lunch", "Lou Mitchell's"), pick(0, "dinner", "The Berghoff"), pick(1, "lunch", "Revival Food Hall"), pick(1, "dinner", "Girl & the Goat"), pick(2, "lunch", "Pizano's")];
@@ -62,6 +62,56 @@ const failed = (input: CheckInput): string[] => failures(runChecks(input)).map((
 describe("trial checks", () => {
   it("pass a sound weekend", () => {
     expect(failed(build())).toEqual([]);
+  });
+
+  it("catch the errors that kept coming back across real trips, each as a major", () => {
+    const day = (k: number): DayPlan => days[k]!;
+    const withDay = (k: number, items: DayPlan["items"]): DayPlan[] => days.map((d) => (d.index === k ? { ...d, items } : d));
+    // 1. The day of the flight home without check-out, a ride or a meal; and a ride that leaves too little time.
+    const bare = withDay(2, [item("dep", "departure", "Depart from ORD", "15:15", "18:30")]);
+    expect(runChecks(build({ days: bare, dining: dining.slice(0, 4) })).find((c) => c.id === "days.departure_day")).toMatchObject({ pass: false, severity: "major" });
+    expect(runChecks(build({ days: bare, dining: dining.slice(0, 4) })).find((c) => c.id === "days.departure_day")?.evidence).toContain("no transfer to the airport");
+    const lateRide = withDay(2, [item("l2", "meal", "Lunch", "12:00", "13:00"), item("out", "transfer", "Check out and collect your bags", "16:00", "16:15"), item("ride", "transfer", "Transfer to ORD airport", "16:15", "17:00"), item("dep", "departure", "Depart from ORD", "17:00", "18:30")]);
+    expect(runChecks(build({ days: lateRide })).find((c) => c.id === "days.departure_day")?.evidence).toContain("90 min before");
+    const runsUp = withDay(2, [item("l2", "meal", "Lunch", "13:40", "14:40"), item("out", "transfer", "Check out and collect your bags", "14:30", "14:45"), item("ride", "transfer", "Transfer to ORD airport", "14:45", "15:30"), item("dep", "departure", "Depart from ORD", "15:30", "18:30")]);
+    expect(runChecks(build({ days: runsUp })).find((c) => c.id === "days.departure_day")?.evidence).toContain("runs up against the ride");
+
+    // 2. A hop across town in five minutes; three long visits before two o'clock.
+    const hop = withDay(1, [item("arch", "activity", "Architecture walk", "09:30", "11:30", { lat: 41.888, lng: -87.624 }), item("far", "activity", "Museum of Science and Industry", "11:35", "13:35", { lat: 41.7906, lng: -87.583 }), item("l1", "meal", "Lunch", "13:45", "14:45"), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: hop }))).toContain("days.travel_between");
+    const three = withDay(1, [item("a1", "activity", "Museum A", "08:00", "10:00", art), item("a2", "activity", "Museum B", "10:05", "12:05", art), item("a3", "activity", "Museum C", "12:10", "14:10", art), item("l1", "meal", "Lunch", "14:15", "15:15"), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: three }))).toContain("days.major_sights_morning");
+    // A ride that is a line of its own is the travel: the stop after it is not a missed hop.
+    const rode = withDay(1, [item("arch", "activity", "Architecture walk", "09:30", "11:30", { lat: 41.888, lng: -87.624 }), item("r", "transfer", "Ride to Museum of Science and Industry", "11:30", "12:05"), item("far", "activity", "Museum of Science and Industry", "12:05", "13:35", { lat: 41.7906, lng: -87.583 }), item("l1", "meal", "Lunch", "13:45", "14:45"), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: rode }))).not.toContain("days.travel_between");
+
+    // 3. A full day of two "free" blocks and no stops.
+    const blank = withDay(1, [item("f1", "free", "Free morning", "09:30", "12:00"), item("l1", "meal", "Lunch", "12:00", "13:00"), item("f2", "free", "Free afternoon", "13:30", "18:00"), item("d1", "meal", "Dinner", "18:30", "19:30")]);
+    expect(failed(build({ days: blank }))).toEqual(expect.arrayContaining(["days.full_days_have_stops", "days.one_free_block"]));
+
+    // 5. "Make day 2 lighter" answered with the same two stops.
+    const asked = build();
+    asked.startedAt = AT;
+    asked.steps = [{ atMs: 100_000, kind: "refine", detail: 'days (Critic fix): "Make day 2 lighter"' }];
+    asked.view.feed = [{ id: "c1", tripId: "t", slotId: "days", state: "answered", payload: { type: "day_plan", title: "Your 3 days", slotId: "days", optionId: "days", days, findings: [], accepted: true }, score: {}, shownAt: new Date(Date.parse(AT) + 90_000).toISOString(), createdAt: AT }] as never;
+    expect(failed(asked)).toContain("days.lighter_honoured");
+    const honoured = build({ days: withDay(1, day(1).items.filter((i) => i.id !== "sky")) });
+    honoured.startedAt = asked.startedAt;
+    honoured.steps = asked.steps;
+    honoured.view.feed = asked.view.feed;
+    expect(failed(honoured)).not.toContain("days.lighter_honoured");
+
+    // 6. A fee for a party shown as a bare total; a ride folded into a ticket.
+    const folded = withDay(1, day(1).items.map((i) => (i.id === "sky" ? { ...i, note: "About $24 of the price is the car there and back." } : i)));
+    expect(failed(build({ days: folded }))).toContain("prices.rides_and_party");
+  });
+
+  it("read the hour a find names, and time a hop the way people move", () => {
+    expect(statedMinute("Add the 2:30 pm show on Saturday, April 10 to your Kyoto day?")).toBe(14 * 60 + 30);
+    expect(statedMinute("The market runs from 6 pm to 11 pm.")).toBeNull();
+    expect(hopMinutes(0.6)).toBe(7);
+    expect(hopMinutes(4)).toBe(21);
+    expect(hopMinutes(20)).toBe(44);
   });
 
   it("catch a flight without times, on the wrong day, or priced out of band", () => {

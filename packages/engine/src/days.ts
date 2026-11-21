@@ -24,12 +24,12 @@ export function groupCost(price: Price | null | undefined, travelers: number): n
   return Math.round((price.basis === "per_person" ? price.amount * people : price.amount) * 100) / 100;
 }
 
-/** The sentence the solver writes when a stop's price carries the ride to it: a rewritten note must not lose it. */
-const RIDE_NOTE = /About \$\d+ of the price is the (?:car|train or bus) [a-z ]+\./;
-export function keepRide(written: string | null | undefined, solved: string | null): string | null {
+/** Facts the solver states about a stop that a rewritten note must not lose. */
+const KEPT = ["Ticket price not confirmed.", "Opening days not confirmed: check before you go.", "Book ahead."];
+export function keepFacts(written: string | null | undefined, solved: string | null): string | null {
   if (written == null) return solved;
-  const ride = RIDE_NOTE.exec(solved ?? "")?.[0];
-  return ride && !written.includes(ride) ? `${written.trim()} ${ride}`.trim() : written;
+  const missing = KEPT.filter((f) => (solved ?? "").includes(f) && !written.includes(f));
+  return missing.length ? `${written.trim()} ${missing.join(" ")}`.trim() : written;
 }
 
 /**
@@ -40,10 +40,7 @@ export function withGroupCosts(days: DayPlan[], activities: Activity[], traveler
   const byId = new Map(activities.map((a) => [a.id, a] as const));
   return days.map((d) => ({ ...d, items: d.items.map((it) => {
     const a = it.activityId ? byId.get(it.activityId) : undefined;
-    if (!a) return it;
-    const ride = Math.max(0, (it.cost ?? 0) - (a.price?.amount ?? 0));
-    const ticket = groupCost(a.price, travelers);
-    return { ...it, cost: ticket === null && ride === 0 ? null : Math.round(((ticket ?? 0) + ride) * 100) / 100 };
+    return a ? { ...it, cost: groupCost(a.price, travelers) } : it;
   }) }));
 }
 
@@ -88,7 +85,19 @@ export function dayRhythm(s: TripState, route: RouteData): { dayStartMin: number
 export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints> = {}): { days: DayPlan[]; unusedActivityIds: string[] } {
   const brief = s.trip.brief;
   const sticky = s.meta.daysHints;
-  const activities = allActivities(s);
+  // An accepted find that names its hour ("the 2:30 pm show") happens at that hour, not somewhere in its opening window.
+  const fixedAt = new Map<string, string>();
+  for (const d of s.meta.discovery.accepted) {
+    const at = statedStart(`${d.title}. ${d.detail}`);
+    if (at) fixedAt.set(poolTwin(s, d)?.id ?? d.id, at);
+  }
+  const activities = allActivities(s).map((a) => {
+    const at = fixedAt.get(a.id);
+    if (!at) return a;
+    const [h, m] = at.split(":").map(Number) as [number, number];
+    const close = Math.min(24 * 60 - 1, h * 60 + m + a.durationMin);
+    return { ...a, bestTime: "any" as const, openHours: { open: at, close: `${String(Math.floor(close / 60)).padStart(2, "0")}:${String(close % 60).padStart(2, "0")}` } };
+  });
   const known = new Set(activities.map((a) => a.id));
   // An accepted find is an anchor on its suggested day; when the pool already holds the same thing, that entry is the anchor.
   const anchors = s.meta.discovery.accepted.map((d) => ({ activityId: poolTwin(s, d)?.id ?? d.id, dayIndex: d.suggestedDayIndex })).filter((x) => known.has(x.activityId));
@@ -105,6 +114,7 @@ export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints
     anchors,
     pace: brief.pace ?? "moderate",
     energyBudgetByDay: numericKeys({ ...sticky.energyBudgetByDay, ...(extra.energyBudgetByDay ?? {}) }),
+    ...({ maxStopsByDay: numericKeys({ ...(sticky.maxStops ?? {}), ...(extra.maxStops ?? {}) }) } as object),
     drop: [...new Set([...sticky.drop, ...(extra.drop ?? []), ...declined])],
     pin,
     airportTransferMin: measuredTransfers(s, route, flights),
@@ -136,6 +146,21 @@ export function heuristicHints(text: string, dayIndex: number | null): SolverHin
   if (/\b(slow|slower|relax|relaxed|easy|easier|light|lighter|less|chill|calm|rest)\b/.test(t)) hints.energyBudgetByDay[String(dayIndex)] = 0.35;
   else if (/\b(more|pack|packed|busy|busier|fuller|add)\b/.test(t)) hints.energyBudgetByDay[String(dayIndex)] = 0.9;
   return hints;
+}
+
+/**
+ * The one clock time a find's own words give for it ("the 2:30 pm show", "starts at 19:00"), as "HH:MM"; null when
+ * it names none or more than one (a range of opening hours is not a start time).
+ */
+export function statedStart(text: string): string | null {
+  const found = new Set<string>();
+  for (const m of text.matchAll(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/gi)) {
+    let h = Number(m[1]) % 12;
+    if (/^p/i.test(m[3] ?? "")) h += 12;
+    found.add(`${String(h).padStart(2, "0")}:${m[2] ?? "00"}`);
+  }
+  for (const m of text.matchAll(/\b(?:at|from|starts? at|begins? at)\s+([01]?\d|2[0-3]):([0-5]\d)\b/gi)) found.add(`${String(Number(m[1])).padStart(2, "0")}:${m[2]}`);
+  return found.size === 1 ? [...found][0] ?? null : null;
 }
 
 const LIGHTER = /\b(lighter|light|easier|easy|slower|slow|relaxed|relax|calmer|calm|less|fewer|rest|too (much|many|packed|busy|full)|overpacked|over-packed)\b/i;
@@ -174,7 +199,12 @@ export function requestedHints(text: string, days: DayPlan[], activities: { id: 
     const day = /\bday\s+(\d+)\b/i.exec(clause);
     const index = day ? Number(day[1]) - 1 : -1;
     if (!move && days.some((d) => d.index === index)) {
-      if (LIGHTER.test(clause)) hints.energyBudgetByDay[String(index)] = 0.35;
+      if (LIGHTER.test(clause)) {
+        hints.energyBudgetByDay[String(index)] = 0.35;
+        // Measurably lighter: at least one stop fewer than the day has now.
+        const now = days.find((d) => d.index === index)?.items.filter((i) => i.type === "activity" || i.type === "anchor").length ?? 0;
+        (hints.maxStops ??= {})[String(index)] = Math.max(1, now - 1);
+      }
       else if (FULLER.test(clause)) hints.energyBudgetByDay[String(index)] = 0.9;
     }
   }
@@ -184,18 +214,21 @@ export function requestedHints(text: string, days: DayPlan[], activities: { id: 
 
 /** The Composer's hints with what the request names laid over them: a named removal or move always wins. */
 export function withRequested(hints: SolverHints | null, asked: SolverHints): SolverHints | null {
-  if (asked.drop.length === 0 && asked.pin.length === 0 && Object.keys(asked.energyBudgetByDay).length === 0) return hints;
+  if (asked.drop.length === 0 && asked.pin.length === 0 && Object.keys(asked.energyBudgetByDay).length === 0 && Object.keys(asked.maxStops ?? {}).length === 0) return hints;
   const base = hints ?? { energyBudgetByDay: {}, drop: [], pin: [] };
   const moved = new Set(asked.pin.map((p) => p.activityId));
   return {
     // The Composer's own figure for a day stands when it goes the way the request asked (it read the whole request);
     // one that goes the other way, or is missing, gives way to the plain reading.
-    energyBudgetByDay: { ...base.energyBudgetByDay, ...Object.fromEntries(Object.entries(asked.energyBudgetByDay).map(([day, want]) => {
+    // When the request names the days it means, only those days change load: a figure the Composer returned for some
+    // other day (a live run lightened day 2 when asked about day 1) is not the traveler's and is dropped.
+    energyBudgetByDay: { ...(Object.keys(asked.energyBudgetByDay).length > 0 ? {} : base.energyBudgetByDay), ...Object.fromEntries(Object.entries(asked.energyBudgetByDay).map(([day, want]) => {
       const given = base.energyBudgetByDay[day];
       return [day, typeof given !== "number" ? want : want < 0.5 ? Math.min(given, 0.5) : Math.max(given, 0.75)];
     })) },
     drop: [...new Set([...base.drop.filter((id) => !moved.has(id)), ...asked.drop])],
     pin: [...base.pin.filter((p) => !asked.drop.includes(p.activityId) && !moved.has(p.activityId)), ...asked.pin],
+    maxStops: { ...(base.maxStops ?? {}), ...(asked.maxStops ?? {}) },
   };
 }
 
@@ -276,7 +309,7 @@ function narrate(days: DayPlan[], out: ComposerOut, only: number | null, allName
       ...d,
       title: holds ? n.title.trim() || fallbackTitle : fallbackTitle,
       summary: holds ? written : describeDay(d),
-      items: d.items.map((it) => ({ ...it, note: keepRide(n.itemNotes[it.id], it.note) })),
+      items: d.items.map((it) => ({ ...it, note: keepFacts(n.itemNotes[it.id], it.note) })),
     };
   });
 }
@@ -314,7 +347,7 @@ function daysSources(s: TripState, days: DayPlan[]): Source[] {
 const mergeHints = (a: SolverHints, b: SolverHints | null | undefined): SolverHints => {
   if (!b) return a;
   const pinned = new Map([...a.pin, ...b.pin].map((p) => [p.activityId, p] as const));
-  return { energyBudgetByDay: { ...a.energyBudgetByDay, ...b.energyBudgetByDay }, drop: [...new Set([...a.drop, ...b.drop])], pin: [...pinned.values()] };
+  return { energyBudgetByDay: { ...a.energyBudgetByDay, ...b.energyBudgetByDay }, drop: [...new Set([...a.drop, ...b.drop])], pin: [...pinned.values()], maxStops: { ...(a.maxStops ?? {}), ...(b.maxStops ?? {}) } };
 };
 
 /** Composer result: apply solver hints by re-solving, merge the narrative, store the plan, send it to the Critic. */
@@ -345,16 +378,17 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
     const elsewhere = new Set(others.flatMap((d) => d.items.map((i) => i.activityId).filter((x): x is string => !!x)));
     const pins = others.flatMap((d) => d.items.filter((i) => i.activityId).map((i) => ({ activityId: i.activityId as string, dayIndex: d.index })));
     const energy = Object.fromEntries(Object.entries(hints.energyBudgetByDay).filter(([k]) => Number(k) === idx));
-    const solved = solve(s, R.data, { energyBudgetByDay: energy, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: [...pins, ...hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId))] });
+    const most = Object.fromEntries(Object.entries(hints.maxStops ?? {}).filter(([k]) => Number(k) === idx));
+    const solved = solve(s, R.data, { energyBudgetByDay: energy, maxStops: most, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: [...pins, ...hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId))] });
     const fresh = solved.days.find((d) => d.index === idx);
     const cleaned = fresh ? { ...fresh, items: fresh.items.filter((i) => !i.activityId || !elsewhere.has(i.activityId)) } : null;
     days = dm.base.map((d) => (d.index === idx && cleaned ? narrate([cleaned], out, idx, names)[0] ?? cleaned : d));
-    s.meta.daysHints = mergeHints(s.meta.daysHints, { energyBudgetByDay: energy, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId)) });
+    s.meta.daysHints = mergeHints(s.meta.daysHints, { energyBudgetByDay: energy, maxStops: most, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId)) });
   } else {
     let schedule = dm.schedule;
     const written = out.solverHints ?? (dm.refine ? heuristicHints(dm.refine.text, null) : null);
-    const hints = dm.refine ? withRequested(written, requestedHints(dm.refine.text, dm.schedule, allActivities(s))) : written;
-    if (hints && (Object.keys(hints.energyBudgetByDay).length > 0 || hints.drop.length > 0 || hints.pin.length > 0)) {
+    const hints: SolverHints | null = dm.refine ? withRequested(written, requestedHints(dm.refine.text, dm.schedule, allActivities(s))) : written;
+    if (hints && (Object.keys(hints.energyBudgetByDay).length > 0 || hints.drop.length > 0 || hints.pin.length > 0 || Object.keys(hints.maxStops ?? {}).length > 0)) {
       s.meta.daysHints = mergeHints(s.meta.daysHints, hints);
       const gone = new Set(hints.drop);
       // Checked after the solve: nothing the traveler asked to remove is left on any day.

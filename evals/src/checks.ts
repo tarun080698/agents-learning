@@ -23,6 +23,23 @@ export interface CheckInput {
   /** HTTP status of the public share page, when it was fetched. */
   shareStatus: number | null;
   failedTasks: { agent: string; error: string | null }[];
+  /** What the traveler did and when (ms from the start of the trip), so a refine can be held against the plan before and after it. */
+  steps?: { atMs: number; kind: string; detail: string }[];
+  startedAt?: string;
+}
+
+/** Door-to-door minutes by the way people move: a walk under 1.2 km, otherwise 22 km/h in town or 35 km/h beyond, plus 10. */
+export function hopMinutes(distanceKm: number): number {
+  if (distanceKm < 1.2) return Math.max(3, Math.round((distanceKm / 5) * 60));
+  return Math.round((distanceKm / (distanceKm <= 8 ? 22 : 35)) * 60 + 10);
+}
+
+/** The one clock time a find's own words give for it ("the 2:30 pm show"), as minutes; null when none or several. */
+export function statedMinute(text: string): number | null {
+  const found = new Set<number>();
+  for (const m of text.matchAll(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/gi)) found.add(((Number(m[1]) % 12) + (/^p/i.test(m[3] ?? "") ? 12 : 0)) * 60 + Number(m[2] ?? 0));
+  for (const m of text.matchAll(/\b(?:at|from|starts? at|begins? at)\s+([01]?\d|2[0-3]):([0-5]\d)\b/gi)) found.add(Number(m[1]) * 60 + Number(m[2]));
+  return found.size === 1 ? [...found][0] ?? null : null;
 }
 
 const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => {
@@ -165,7 +182,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
       add("flights.return_dates", "blocker", dep === end || (dep === addDays(end, 1) && toMin(i.departLocal.slice(11, 16)) <= 180), `return departs ${i.departLocal}; checkout day is ${end}`);
       const lastDay = days[days.length - 1];
       if (lastDay && dep === lastDay.date) {
-        const before = lastDay.items.filter((it) => it.type !== "departure" && it.type !== "transfer");
+        const before = lastDay.items.filter((it) => it.type !== "departure" && it.type !== "transfer" && !/at the airport/i.test(it.title));
         const lastEnd = Math.max(0, ...before.map((it) => toMin(it.end)).filter(Number.isFinite));
         const depMin = toMin(i.departLocal.slice(11, 16));
         add("flights.return_buffer", "major", before.length === 0 || depMin - lastEnd >= 150, before.length === 0 ? "nothing scheduled before the flight home" : `last item ends ${Math.floor(lastEnd / 60)}:${String(lastEnd % 60).padStart(2, "0")}, flight departs ${i.departLocal.slice(11, 16)} (${depMin - lastEnd} min)`);
@@ -269,7 +286,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
           if (s < pe - 1) overlap.push(`day ${d.index + 1} "${prev.title}" (ends ${prev.end}) overlaps "${it.title}" (starts ${it.start})`);
           else if (located(prev) && located(it) && prev.type !== "arrival" && it.type !== "departure" && prev.type !== "transfer" && it.type !== "transfer") {
             const dist = km(prev, it);
-            const need = (dist / 30) * 60 + (dist > 0.5 ? 10 : 0);
+            const need = hopMinutes(dist);
             if (s - pe + 5 < need) unreachable.push(`day ${d.index + 1} "${prev.title}" -> "${it.title}": ${dist.toFixed(1)} km needs ~${Math.round(need)} min, the plan allows ${s - pe}`);
           }
         }
@@ -311,6 +328,111 @@ export function runChecks(input: CheckInput): CheckResult[] {
       const late = last.items.filter((it) => (it.type === "activity" || it.type === "meal" || it.type === "anchor") && toMin(it.end) > dep - 120);
       add("days.nothing_after_departure", "blocker", late.length === 0, late.length ? `scheduled too close to (or after) the ${flights.inbound.departLocal.slice(11, 16)} flight home: ${short(late.map((it) => `${it.start}-${it.end} ${it.title}`))}` : "the last day ends in time for the flight home");
     }
+    /* ---- rules no planner breaks, each found broken on more than one real trip ---- */
+    const isStop = (it: DayPlan["items"][number]): boolean => it.type === "activity" || it.type === "anchor";
+    const stopCount = (d: DayPlan | undefined): number => (d ? d.items.filter(isStop).length : 0);
+    const lightened = new Map<number, { atMs: number; text: string }>();
+    for (const st of input.steps ?? []) {
+      if (st.kind !== "refine" || !/^days\b/.test(st.detail)) continue;
+      for (const clause of st.detail.split(/[;\n]+/)) {
+        const day = /\bday\s+(\d+)\b/i.exec(clause);
+        if (day && /\b(lighter|light|easier|slower|relaxed|calmer|fewer|less|too (much|many|packed|busy|full)|overpacked)\b/i.test(clause) && !/\bmove\b/i.test(clause)) lightened.set(Number(day[1]) - 1, { atMs: st.atMs, text: clause.trim() });
+      }
+    }
+
+    // 1. The day of the flight home: a meal, check-out, a ride with a real duration, the airport in good time, nothing run up against the ride.
+    if (last && flights?.inbound.departLocal) {
+      const depDay = flights.inbound.departLocal.slice(0, 10);
+      const depMin = toMin(flights.inbound.departLocal.slice(11, 16)) + (depDay > last.date ? 24 * 60 : 0);
+      const ride = last.items.find((it) => it.type === "transfer" && /airport/i.test(it.title));
+      const problems: string[] = [];
+      if (!last.items.some((it) => it.type === "transfer" && /check out/i.test(it.title))) problems.push("no item for checking out and collecting bags");
+      if (!ride) problems.push("no transfer to the airport on the plan");
+      else {
+        if (toMin(ride.end) - toMin(ride.start) <= 0 && toMin(ride.end) < 23 * 60 + 55) problems.push("the airport transfer has no duration");
+        const need = (flights.inbound.durationHours ?? 0) >= 7 ? 180 : 120;
+        const ahead = depMin - toMin(ride.end);
+        if (ahead < need - 5) problems.push(`at the airport ${ahead} min before the ${flights.inbound.departLocal.slice(11, 16)} flight (needs ${need})`);
+        const tight = last.items.filter((it) => (isStop(it) || it.type === "meal") && toMin(it.start) < toMin(ride.start) && toMin(it.end) > toMin(ride.start) - 15);
+        if (tight.length) problems.push(`runs up against the ride to the airport (${ride.start}): ${short(tight.map((it) => `${it.title} until ${it.end}`))}`);
+      }
+      if (!last.items.some((it) => it.type === "meal")) problems.push("no meal on the day");
+      add("days.departure_day", "major", problems.length === 0, problems.length ? `day ${last.index + 1}: ${problems.join("; ")}` : "the last day has a meal, check-out, a timed ride and the airport in good time");
+    }
+
+    // 2. Every hop leaves the minutes its distance needs; no more than two big sights begin before 14:00.
+    const hops: string[] = [];
+    const bigMornings: string[] = [];
+    for (const d of days) {
+      let prev: DayPlan["items"][number] | null = null;
+      for (const it of d.items) {
+        if (it.type === "transfer" && !located(it)) { prev = null; continue; } // a ride line is the travel itself
+        if (!located(it)) continue;
+        if (prev && located(prev) && it.type !== "transfer" && it.type !== "arrival" && it.type !== "departure" && prev.type !== "arrival") {
+          const dist = km(prev, it);
+          const need = hopMinutes(dist);
+          const gap = toMin(it.start) - toMin(prev.end);
+          if (gap + 5 < need) hops.push(`day ${d.index + 1} "${prev.title}" -> "${it.title}": ${dist.toFixed(1)} km needs about ${need} min, the plan leaves ${gap}`);
+        }
+        prev = it;
+      }
+      const big = d.items.filter((it) => isStop(it) && toMin(it.end) - toMin(it.start) >= 120 && toMin(it.start) < 14 * 60);
+      if (big.length > 2) bigMornings.push(`day ${d.index + 1} starts ${big.length} long visits before 14:00: ${big.map((it) => it.title).join(", ")}`);
+    }
+    add("days.travel_between", "major", hops.length === 0, hops.length ? short(hops) : "every hop between places leaves the minutes its distance needs");
+    add("days.major_sights_morning", "major", bigMornings.length === 0, bigMornings.length ? short(bigMornings) : "no morning holds more than two long visits");
+
+    // 3. No full day is empty: two real stops at least (unless the traveler asked for rest), one "free" block at most.
+    const restAsked = /\b(rest day|day off|do nothing|free days?|lazy days?|days? by the pool)\b/i.test(brief.rawPrompt);
+    const thinDays = days.filter((d, idx) => idx > 0 && idx < days.length - 1 && !d.items.some((it) => it.type === "transfer" && located(it)) && stopCount(d) < 2 && !lightened.has(d.index) && !d.items.some((it) => isStop(it) && toMin(it.end) - toMin(it.start) >= 240));
+    add("days.full_days_have_stops", "major", restAsked || thinDays.length === 0, thinDays.length ? `full days with fewer than two real stops: ${short(thinDays.map((d) => `day ${d.index + 1} (${stopCount(d)})`))}` : "every full day has at least two real stops");
+    const manyFree = days.filter((d) => d.items.filter((it) => it.type === "free").length > 1);
+    add("days.one_free_block", "major", manyFree.length === 0, manyFree.length ? `more than one "free" block: ${manyFree.map((d) => `day ${d.index + 1}`).join(", ")}` : "no day has more than one free block");
+
+    // 4. A find the traveler accepted keeps the hour its own words give.
+    const moved: string[] = [];
+    for (const c of view.feed) {
+      const pl = c.payload;
+      if (pl.type !== "discovery" || pl.accepted !== true) continue;
+      const at = statedMinute(`${pl.title}. ${pl.detail}`);
+      if (at === null) continue;
+      const on = days.flatMap((d) => d.items).find((it) => it.title.toLowerCase() === pl.title.toLowerCase() || it.activityId === pl.discoveryId);
+      const told = view.feed.some((n) => n.payload.type === "notice" && n.payload.title.includes(pl.title));
+      if (!on) { if (!told) moved.push(`"${pl.title}" was accepted and is neither on the plan nor explained`); }
+      else if (toMin(on.start) !== at) moved.push(`"${pl.title}" is at ${on.start}; the find said ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`);
+    }
+    add("discovery.time_kept", "major", moved.length === 0, moved.length ? short(moved) : "accepted finds keep the hour they named");
+
+    // 5. "Make day N lighter" is honoured measurably: a stop fewer than before, two rides at most, nothing of the planner's after 21:00.
+    const notLighter: string[] = [];
+    for (const [dayIndex, ask] of lightened) {
+      const t0 = input.startedAt ? Date.parse(input.startedAt) : NaN;
+      const plansBefore = view.feed.filter((c) => c.payload.type === "day_plan" && c.shownAt && Number.isFinite(t0) && Date.parse(c.shownAt) - t0 <= ask.atMs + 500);
+      const beforeCard = plansBefore[plansBefore.length - 1];
+      const before = beforeCard && beforeCard.payload.type === "day_plan" ? beforeCard.payload.days.find((d) => d.index === dayIndex) : undefined;
+      const after = days.find((d) => d.index === dayIndex);
+      if (!after) continue;
+      if (before && stopCount(before) >= 2 && stopCount(after) > stopCount(before) - 1) notLighter.push(`day ${dayIndex + 1} had ${stopCount(before)} stops before "${ask.text}" and has ${stopCount(after)} after`);
+      const rides = after.items.filter((it) => it.type === "transfer" && !located(it)).length;
+      if (rides > 2) notLighter.push(`day ${dayIndex + 1} still has ${rides} rides`);
+      const lateOnes = after.items.filter((it) => it.type === "activity" && toMin(it.end) > 21 * 60);
+      if (lateOnes.length) notLighter.push(`day ${dayIndex + 1} still runs past 21:00: ${lateOnes.map((it) => `${it.title} until ${it.end}`).join(", ")}`);
+    }
+    add("days.lighter_honoured", "major", notLighter.length === 0, notLighter.length ? short(notLighter) : lightened.size ? "the lightened day has fewer stops and ends by 21:00" : "no day was asked to be lighter");
+
+    // 6. Prices: a ride is its own line (never folded into a ticket), and a fee for the party shows its arithmetic.
+    const folded = days.flatMap((d) => d.items).filter((it) => isStop(it) && /of the price is the (car|train)/i.test(it.note ?? ""));
+    const bare = people > 1 ? logistics.filter((i) => i.category === "entry" && (i.cost ?? 0) > 0 && Number.isInteger(Math.round(((i.cost ?? 0) / people) * 100)) && !/\d\s*[x×]\s*\$?\d/i.test(`${i.title} ${i.detail}`)) : [];
+    add("prices.rides_and_party", "major", folded.length === 0 && bare.length === 0, [folded.length ? `a ride is folded into a ticket price: ${short(folded.map((it) => it.title))}` : "", bare.length ? `a fee for ${people} travelers shows only its total: ${short(bare.map((i) => `${i.title} ($${i.cost})`))}` : ""].filter(Boolean).join("; ") || "rides are their own lines and party fees show their arithmetic");
+
+    // 8. A last base hours from the airport home is said on the route, not discovered on the last morning.
+    if (last) {
+      const ride = last.items.find((it) => it.type === "transfer" && /airport/i.test(it.title));
+      const minutes = ride ? toMin(ride.end) - toMin(ride.start) : 0;
+      const said = route.tradeoffs.cons.some((c) => /fly home|from the airport|to the airport/i.test(c)) || view.feed.some((c) => c.payload.type === "notice" && /airport on the last day/i.test(c.payload.title));
+      add("route.long_exit_flagged", "major", minutes <= 150 || said, minutes > 150 ? `the last day's ride to the airport is ${minutes} min${said ? " and the route says so" : " and the route never said so"}` : "the last base is within reach of the airport");
+    }
+
     if (route.bases.length > 1) {
       const missingTransfer: string[] = [];
       for (let idx = 1; idx < days.length; idx++) {
@@ -344,6 +466,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
     for (const d of days) for (const it of d.items) {
       if (it.type !== "meal") continue;
       const meal = /dinner/i.test(it.title) ? "dinner" : /breakfast/i.test(it.title) ? "breakfast" : "lunch";
+      if (/at the airport/i.test(it.title)) continue; // eaten airside: no table to choose
       if (meal !== "breakfast" && !dining.some((p) => p.dayIndex === d.index && p.meal === meal)) unfilled.push(`day ${d.index + 1} ${meal}`);
     }
     add("dining.covers_every_meal", "major", unfilled.length === 0, unfilled.length ? `meals on the day plan with no place chosen: ${short(unfilled, 6)}` : "every lunch and dinner on the day plan has a place");
@@ -365,7 +488,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
     if (t.domestic) {
       void text;
       // Judged on what the item is about (its title and category), not on a sentence that says "no roaming needed".
-      const visa = logistics.filter((i) => /\b(e-?visa|visa|immigration|customs|currency exchange|exchange rate|esim|roaming)\b/i.test(i.title) || (i.category === "entry" && /\b(visa|entry requirements|immigration|could not be confirmed)\b/i.test(`${i.title} ${i.detail}`)) || i.category === "connectivity");
+      const visa = logistics.filter((i) => /\b(e-?visa|visa|immigration|customs|currency exchange|exchange rate|esim|roaming)\b/i.test(i.title) || (i.category === "entry" && /\b(visa|entry requirements|immigration|could not be confirmed)\b/i.test(`${i.title} ${i.detail}`) && !/\b(no|not|without|never|n't)\b[^.;]{0,60}\b(visa|immigration|passport|entry requirements)\b/i.test(`${i.title} ${i.detail}`)) || i.category === "connectivity");
       add("logistics.domestic", "major", visa.length === 0, visa.length ? `a domestic trip was given international advice: ${short(visa.map((i) => i.title))}` : "no visa, currency or roaming advice on a domestic trip");
     } else {
       const entry = logistics.filter((i) => i.category === "entry");

@@ -26,7 +26,7 @@ export const Verdict = z.object({
   }),
   defects: z.array(z.object({
     severity: z.enum(["blocker", "major", "minor"]),
-    kind: z.enum(["error", "quality"]).describe("error: a fact or the logic of the plan is wrong (wrong place, date, time, rule or sum; an impossible or contradictory schedule; a meal or a day missing). quality: the plan is correct but could be better (taste, polish, a nicer option, wording)."),
+    kind: z.enum(["error", "quality", "unverified"]).describe("error: the plan's own text proves a fact or its logic wrong (a wrong date, time or sum; an impossible or contradictory schedule; a meal or a day missing). quality: the plan is correct but could be better (taste, polish, a nicer option, wording). unverified: you suspect something from memory (a venue 'likely closed' that day, a price that 'looks low', a rule you recall differently) but nothing in the plan proves it."),
     area: z.enum(["brief", "route", "flights", "stay", "days", "dining", "logistics", "budget", "pacing", "copy"]),
     title: z.string(),
     evidence: z.string().describe("Quote the exact item, time, place, price or sentence from the plan"),
@@ -50,7 +50,11 @@ Judge the plan as the client would live it, hour by hour:
 
 Severity: "blocker" = the client cannot take this trip as written or would be seriously misled (wrong city, impossible flight, wrong dates, a closed or imaginary venue as a centrepiece, wrong visa rule). "major" is reserved for things a traveler would be harmed or misled by if they followed the plan as written: an item outside its opening hours or days, a schedule that cannot physically be kept, a meal or a whole day missing, a stay in the wrong town, a price or a total off by a large factor, entry or money advice that is wrong or does not apply, a stated request ignored. Everything else is "minor", however much you would have done it differently: a nicer restaurant, a better order of sights, a dinner hour you find early, missing breakfasts, a note you would have added, awkward wording.
 
-Tag every defect with its kind. "error" = a fact or the logic is wrong and you can show it from the plan itself or from what is true in the world (wrong place, wrong date or time, wrong rule, wrong sum, an impossible or self-contradictory schedule, something missing that the plan needs). "quality" = the plan is correct and usable but could be better. When you are not sure a venue's hours or a rule are as you remember, say so in the evidence and tag it "quality", not "error". A typical-schedule flight time or a labelled price estimate is never an error by itself.
+Tag every defect with its kind. "error" = the plan's own text proves it: two of its statements contradict each other, its times cannot physically be kept, its sums do not add up, something the plan needs is missing, or it breaks a fact given to you in the input (opening_facts, party, the client's request). "quality" = the plan is correct and usable but could be better. "unverified" = you are going on memory and the plan does not prove it: a venue you think is "likely closed" on that weekday, a price that "looks" too low or too high, a rule you recall differently. If the evidence you would quote contains "likely", "probably", "I recall", "I believe", "may" or "looks", the kind is "unverified". An unverified suspicion is worth reporting, but it is never an error and does not lower wouldBook by itself. A typical-schedule flight time or a labelled price estimate is never an error by itself.
+
+Opening days and hours: opening_facts lists what Google publishes for each scheduled place (openDays are weekdays 0 = Sunday .. 6 = Saturday; null means every day or unknown). Trust it over your memory. A visit on a weekday inside openDays is correct, whatever you recall.
+
+Arithmetic: every cost in the plan is already the total for the whole party (see party.people). A per-person fee of $35 for four travelers correctly appears as 140, and its text says "4 × $35". Do the multiplication before calling a price wrong. A "transfer" line with a cost is a ride and is priced per car or per seat; a stop with cost null and the note "Ticket price not confirmed" has no known ticket price, which is honest, not an error.
 
 wouldBook: 4 means "I would hand this to the client today with at most small edits"; 5 means nothing to change. Give 3 or lower only when at least one error-kind major or a blocker stands.
 
@@ -88,7 +92,9 @@ function trimForJudge(result: JourneyResult): unknown {
   };
 }
 
-export async function judgeTrip(persona: Persona, result: JourneyResult, checks: CheckResult[], signal?: AbortSignal): Promise<{ verdict: Verdict; usage: AgentRunResult["usage"] }> {
+export interface OpeningFact { name: string; openDays: number[] | null; openHours: { open: string; close: string } | null }
+
+export async function judgeTrip(persona: Persona, result: JourneyResult, checks: CheckResult[], signal?: AbortSignal, opening: OpeningFact[] = []): Promise<{ verdict: Verdict; usage: AgentRunResult["usage"] }> {
   const conversation = result.cards
     .filter((c) => ["message", "ask", "notice", "options", "discovery", "day_plan", "review", "reveal"].includes(c.type))
     .map((c) => ({ atSeconds: Math.round((c.shownMs ?? c.firstSeenMs) / 1000), type: c.type, slot: c.slotId, text: c.summary.slice(0, 700) }));
@@ -97,6 +103,8 @@ export async function judgeTrip(persona: Persona, result: JourneyResult, checks:
     traveler_actions: result.steps.filter((s) => ["answer", "refine", "delegate", "choose", "notice_choice", "discovery", "accept", "lock", "error", "refused"].includes(s.kind)).map((s) => `${Math.round(s.atMs / 1000)}s ${s.kind}: ${s.detail.slice(0, 300)}`),
     conversation,
     timeline_ms: result.timeline,
+    party: result.view ? { adults: result.view.trip.brief.travelers.adults, children: result.view.trip.brief.travelers.children, people: result.view.trip.brief.travelers.adults + result.view.trip.brief.travelers.children } : null,
+    opening_facts: opening,
     plan: trimForJudge(result),
     automated_checks_failed: checks.filter((c) => !c.pass).map((c) => ({ id: c.id, severity: c.severity, evidence: c.evidence })),
     locked: result.locked,

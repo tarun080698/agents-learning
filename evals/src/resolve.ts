@@ -1,0 +1,108 @@
+import type { Db } from "@trip/engine";
+import type { Activity, DayPlan } from "@trip/protocol";
+import { perHead } from "../../packages/agents/src/logistics_officer/run";
+import { LONG_EXIT_MIN, longExitNote } from "../../packages/engine/src/results";
+import { mergeDining } from "../../packages/engine/src/algos/meals";
+import { allActivities } from "../../packages/engine/src/context";
+import { describeDay, requestedHints, solve, titleDay } from "../../packages/engine/src/days";
+import { loadState, type SolverHints } from "../../packages/engine/src/state";
+import { distanceKm } from "@trip/knowledge";
+import { chosen, hopMinutes } from "./checks";
+import type { JourneyResult } from "./traveler";
+
+/**
+ * Re-solves the days of a trip that already exists, with today's solver, from the trip's own stored state: the same
+ * route, flights, stays, activity pool, accepted finds and refinements. Nothing is written and no model is called.
+ * The journey's view and dossier are replaced in memory, so the checks and the judge read the plan as it would be
+ * built now. Days whose stops did not move keep their written title and summary; the others get plain, true ones.
+ * The tables chosen for meals are kept where the meal still exists; a meal that is new has no table yet.
+ */
+export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Activity[] } = {}): Promise<{ changedDays: number[]; before: DayPlan[]; after: DayPlan[]; droppedTables: number }> {
+  const view = journey.view;
+  if (!view) throw new Error("no trip view to re-solve");
+  const routeOpt = chosen(view, "route");
+  const daysOpt = chosen(view, "days");
+  if (!routeOpt || routeOpt.data.kind !== "route" || !daysOpt || daysOpt.data.kind !== "days") throw new Error("the trip has no decided route and day plan to re-solve");
+  const route = routeOpt.data;
+  const before = daysOpt.data.days;
+
+  const s = await db.begin("isolation level repeatable read read only", async (tx) => loadState(tx as never, journey.tripId));
+  if (!s) throw new Error("trip state not found");
+  // A pool from a fresh Curator run (today's coverage rules) replaces the stored one when given.
+  if (o.pool && s.meta.activities) s.meta.activities = { ...s.meta.activities, items: o.pool };
+  // What the engine now says at the route stage about a last base far from the airport home.
+  const lastBase = route.bases[route.bases.length - 1];
+  const exitMin = lastBase ? s.meta.transfers[`out:${route.exitAirport.trim().toUpperCase()}:${lastBase.id}`] : undefined;
+  if (lastBase && typeof exitMin === "number" && exitMin > LONG_EXIT_MIN && !route.tradeoffs.cons.some((c) => c.includes("fly home"))) route.tradeoffs.cons = [...route.tradeoffs.cons, longExitNote(lastBase.name, route.exitAirport, exitMin)];
+  // And at the checklist stage about a fee charged per traveler.
+  const logistics = chosen(view, "logistics");
+  const people = Math.max(1, view.trip.brief.travelers.adults + view.trip.brief.travelers.children);
+  if (logistics && logistics.data.kind === "logistics") logistics.data = { ...logistics.data, items: logistics.data.items.map((i) => ({ ...i, detail: perHead(i.detail, i.category, i.cost ?? -1, people) })) };
+
+  // What the traveler asked of the days, read again in code against the plan they were looking at when they asked.
+  const t0 = Date.parse(journey.startedAt);
+  const extra: SolverHints = { energyBudgetByDay: {}, drop: [], pin: [], maxStops: {} };
+  for (const st of journey.steps) {
+    if (st.kind !== "refine" || !/^days\b/.test(st.detail)) continue;
+    const text = /"([\s\S]*)"/.exec(st.detail)?.[1] ?? st.detail;
+    const shown = view.feed.filter((c) => c.payload.type === "day_plan" && c.shownAt && Date.parse(c.shownAt) - t0 <= st.atMs + 500);
+    const card = shown[shown.length - 1];
+    const then = card && card.payload.type === "day_plan" ? card.payload.days : before;
+    const asked = requestedHints(text, then, allActivities(s));
+    Object.assign(extra.energyBudgetByDay, asked.energyBudgetByDay);
+    Object.assign(extra.maxStops ?? {}, asked.maxStops ?? {});
+    extra.drop.push(...asked.drop);
+    extra.pin.push(...asked.pin);
+  }
+
+  // The same rule the engine now applies when the Composer answers: a request that names its days decides which days
+  // change load, so load figures stored for other days are set aside.
+  if (Object.keys(extra.energyBudgetByDay).length > 0) s.meta.daysHints = { ...s.meta.daysHints, energyBudgetByDay: {}, maxStops: {} };
+  const solved = solve(s, route, extra);
+  const dining = chosen(view, "dining");
+  // A table picked for the old shape of a day, which the new shape cannot reach in the time it leaves, is dropped:
+  // that meal goes back to being a plain "Lunch" until the Food Scout is asked again (the checks say which).
+  let picks = dining && dining.data.kind === "dining" ? dining.data.picks : [];
+  const toMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const first = mergeDining(solved.days, picks);
+  const stale = new Set<string>();
+  for (const d of first) {
+    const located = d.items.filter((i) => i.lat != null && i.lng != null && i.type !== "transfer");
+    located.forEach((it, k) => {
+      if (it.type !== "meal") return;
+      const prev = located[k - 1];
+      const next = located[k + 1];
+      const far = (a: typeof it, b: typeof it): boolean => toMin(b.start) - toMin(a.end) + 5 < hopMinutes(distanceKm({ lat: a.lat as number, lng: a.lng as number }, { lat: b.lat as number, lng: b.lng as number }));
+      if ((prev && prev.type !== "arrival" && far(prev, it)) || (next && next.type !== "departure" && far(it, next))) {
+        const pick = picks.find((x) => x.dayIndex === d.index && it.title.endsWith(x.name));
+        if (pick) stale.add(pick.id);
+      }
+    });
+  }
+  if (stale.size > 0) {
+    picks = picks.filter((x) => !stale.has(x.id));
+    if (dining && dining.data.kind === "dining") dining.data = { ...dining.data, picks };
+  }
+  const merged = mergeDining(solved.days, picks);
+  const stops = (d: DayPlan | undefined): string => (d ? d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => i.activityId ?? i.title).join("|") : "");
+  const after = merged.map((d) => {
+    const old = before.find((x) => x.index === d.index);
+    return old && stops(old) === stops(d) ? { ...d, title: old.title, summary: old.summary } : { ...d, title: titleDay(d), summary: describeDay(d) };
+  });
+  const sig = (d: DayPlan | undefined): string => (d ? d.items.map((i) => `${i.type}:${i.title}@${i.start}-${i.end}:${i.cost ?? ""}`).join("|") : "");
+  const changedDays = after.filter((d) => sig(d) !== sig(before.find((x) => x.index === d.index))).map((d) => d.index + 1);
+
+  daysOpt.data = { ...daysOpt.data, days: after, unusedActivityIds: solved.unusedActivityIds };
+  const cost = (days: DayPlan[]): number => days.reduce((sum, d) => sum + d.items.reduce((t, i) => t + (i.cost ?? 0), 0), 0);
+  const line = view.budget.lines.find((l) => l.slotId === "days");
+  if (line) {
+    const now = Math.round(cost(after) * 100) / 100;
+    view.budget.total = Math.round((view.budget.total - line.amount + now) * 100) / 100;
+    line.amount = now;
+  }
+  if (journey.dossier) {
+    journey.dossier.days = after;
+    journey.dossier.budget = view.budget;
+  }
+  return { changedDays, before, after, droppedTables: stale.size };
+}

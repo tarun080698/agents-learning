@@ -57,6 +57,17 @@ function adviceFor(passport: string | null): [string, string] {
   return ADVICE.us!;
 }
 
+/**
+ * A fee charged per traveler is shown as its sum with the sum spelled out ("4 x $35"), so a party's total is never
+ * read as one person's price. Only for entry fees (visas, levies), where the charge is per head.
+ */
+export function perHead(detail: string, category: string, costUsd: number, people: number): string {
+  if (category !== "entry" || people < 2 || !(costUsd > 0) || /\d\s*[x×]\s*\$?\d/i.test(detail)) return detail;
+  const each = costUsd / people;
+  if (Math.abs(each - Math.round(each * 100) / 100) > 1e-9) return detail;
+  return `${detail.trim()} The $${Math.round(costUsd * 100) / 100} is for your party: ${people} × $${Math.round(each * 100) / 100}.`;
+}
+
 export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): Promise<AgentOutput<"logistics_officer">> {
   const { brief, route } = input;
   const pack = resolvePack(null, brief, route);
@@ -125,7 +136,7 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
         for (let n = 2; ids.has(id); n++) id = `${slug(it.id) || slug(it.title)}-${n}`;
         ids.add(id);
         items.push({
-          id, category: it.category, title: it.title.trim(), detail: plain(it.detail), deadline: isIsoDate(it.deadline) && it.deadline.slice(0, 10) >= ctx.now.slice(0, 10) ? it.deadline.slice(0, 10) : null,
+          id, category: it.category, title: it.title.trim(), detail: perHead(plain(it.detail), it.category, it.costUsd, Math.max(1, brief.travelers.adults + brief.travelers.children)), deadline: isIsoDate(it.deadline) && it.deadline.slice(0, 10) >= ctx.now.slice(0, 10) ? it.deadline.slice(0, 10) : null,
           cost: it.costUsd >= 0 ? Math.round(it.costUsd * 100) / 100 : null, choices: [...new Set(it.choices)], choice: null, sources,
         });
       }

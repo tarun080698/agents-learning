@@ -180,10 +180,34 @@ function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist"
   clearOptions(s, "route", { remove: false, includeChosen: true });
   insertOptions(s, slot, cands, ranked, because, task);
   slot.status = "options_ready";
+  flagLongExit(s);
   buildOptionsCard(s, "route");
   // When the request itself is a stretch, the traveler hears it before choosing, next to the alternatives on the card.
   const caution = (out.caution ?? "").trim();
   if (caution) emitNotice(s, `route-caution:${inputsHash({ c: caution })}`, { severity: "warning", title: "A tight fit, honestly", detail: caution });
+}
+
+/** A last base further than this from the airport home (minutes, door to door) is worth saying before the route is chosen. */
+export const LONG_EXIT_MIN = 150;
+
+/** The sentence a route carries when its last base is a long way from the airport the traveler flies home from. */
+export function longExitNote(baseName: string, airport: string, minutes: number): string {
+  const hours = Math.round((minutes / 60) * 2) / 2;
+  return `${baseName} is about ${hours} h from ${airport}: on the day you fly home you leave for the airport ${hours + 3} h before the flight. Ending the trip one night nearer the airport makes that day easier.`;
+}
+
+/** Adds that sentence to every route on offer whose last base is far from its exit airport (measured, when the host measures). */
+function flagLongExit(s: TripState): void {
+  for (const o of s.optionsOf("route")) {
+    if (o.data.kind !== "route" || o.status !== "proposed") continue;
+    const last = o.data.bases[o.data.bases.length - 1];
+    if (!last) continue;
+    const minutes = s.meta.transfers[`out:${o.data.exitAirport.trim().toUpperCase()}:${last.id}`];
+    if (typeof minutes !== "number" || minutes <= LONG_EXIT_MIN) continue;
+    const note = longExitNote(last.name, o.data.exitAirport, minutes);
+    if (!o.data.tradeoffs.cons.some((c) => c.includes("fly home"))) o.data.tradeoffs.cons = [...o.data.tradeoffs.cons, note];
+    if (o.role === "best_fit") emitNotice(s, `route-exit:${o.id}`, { severity: "warning", title: "A long way to the airport on the last day", detail: note });
+  }
 }
 
 /** A price move of more than this share is worth telling the traveler about. */

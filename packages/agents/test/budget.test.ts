@@ -137,3 +137,70 @@ describe("how many are travelling", () => {
     expect(partyOf("Plan a trip for me to Vietnam", 1)).toBe(1);
   });
 });
+
+describe("a fee for the whole party", () => {
+  it("spells out the arithmetic so the sum is never read as one person's price", async () => {
+    const { perHead } = await import("../src/logistics_officer/run");
+    expect(perHead("Apply for the e-VOA online before you fly.", "entry", 140, 4)).toBe("Apply for the e-VOA online before you fly. The $140 is for your party: 4 × $35.");
+    expect(perHead("Apply for the e-VOA online before you fly.", "entry", 35, 1)).toBe("Apply for the e-VOA online before you fly.");
+    expect(perHead("IDR 500,000 each: 4 x $35.", "entry", 140, 4)).toBe("IDR 500,000 each: 4 x $35.");
+    expect(perHead("A local SIM costs about $10.", "connectivity", 20, 2)).toBe("A local SIM costs about $10.");
+    expect(perHead("No fee.", "entry", 0, 4)).toBe("No fee.");
+  });
+
+  it("measures how far a table may be by the way people move", async () => {
+    const { reachKm } = await import("../src/food_scout/run");
+    expect(reachKm(10)).toBeCloseTo(0.83, 1); // ten minutes is a walk
+    expect(reachKm(20)).toBeCloseTo(3.67, 1); // twenty is a short ride across town
+    expect(reachKm(60)).toBeGreaterThan(25); // an hour reaches the next town
+    expect(reachKm(0)).toBe(0.4);
+  });
+});
+
+describe("a base the Curator passed over", () => {
+  it("is filled in code from the sights Google returned for it, best first, never a hotel or a restaurant", async () => {
+    const { coverTarget, rankSights, sightActivity } = await import("../src/experience_curator/run");
+    expect([1, 2, 3, 4, 7].map(coverTarget)).toEqual([5, 8, 11, 14, 18]);
+    const place = (placeId: string, name: string, types: string[], rating: number, reviewCount: number, extra: Record<string, unknown> = {}) => ({
+      placeId, name, address: "", lat: 35.0 + reviewCount / 1e7, lng: 135.77, rating, reviewCount, priceLevel: null, types, businessStatus: "OPERATIONAL", photoRefs: [], editorialSummary: null,
+      googleMapsUri: `https://maps.google.com/?cid=${placeId}`, ...extra,
+    });
+    const found = [
+      place("a", "Kiyomizu-dera", ["tourist_attraction", "place_of_worship"], 4.6, 60000),
+      place("b", "Hotel Granvia", ["lodging"], 4.5, 9000),
+      place("c", "Ichiran Ramen", ["restaurant"], 4.4, 12000),
+      place("d", "Nishiki Market", ["market", "tourist_attraction"], 4.3, 40000),
+      place("e", "Kyoto National Museum", ["museum"], 4.4, 9000),
+      place("f", "A closed garden", ["park"], 4.7, 5000, { businessStatus: "CLOSED_TEMPORARILY" }),
+      place("g", "Poorly rated tower", ["tourist_attraction"], 3.6, 20000),
+    ] as never[];
+    expect(rankSights(found).map((p: { name: string }) => p.name)).toEqual(["Kiyomizu-dera", "Nishiki Market", "Kyoto National Museum"]);
+    const base = { id: "kyoto", lat: 35.0116, lng: 135.7681 };
+    const made = sightActivity(found[4] as never, base, "2026-11-21T00:00:00.000Z");
+    expect(made).toMatchObject({ id: "kyoto-kyoto-national-museum", baseId: "kyoto", name: "Kyoto National Museum", durationMin: 120, indoor: true, price: null, bestTime: "any" });
+    expect(made?.priority).toBeGreaterThanOrEqual(0.4);
+    expect(made?.priority).toBeLessThanOrEqual(0.7);
+    expect(made?.sources[0]?.url).toContain("maps.google.com");
+    // A ticket counter or a transfer desk is not something to visit, however well rated.
+    const { NOT_A_VISIT } = await import("../src/experience_curator/run");
+    for (const n of ["Tiket Penida Fastboat", "Fast Boat to Gili island- Nusa penida -Lembongan", "Bali Airport Transfer", "Sanur Car Rental"]) expect(NOT_A_VISIT.test(n), n).toBe(true);
+    for (const n of ["Sanur Beach", "Taman Safari", "Turtle Conservation And Education Center", "Kyoto Railway Museum"]) expect(NOT_A_VISIT.test(n), n).toBe(false);
+    expect(rankSights([place("z", "Tiket Penida Fastboat", ["tourist_attraction"], 4.9, 5000)] as never[])).toEqual([]);
+    // Something two hours away is not a stop in this base.
+    expect(sightActivity({ ...(found[0] as unknown as object), lat: 36.2 } as never, base, "2026-11-21T00:00:00.000Z")).toBeNull();
+  });
+});
+
+describe("what a meal costs", () => {
+  it("is held under what that price level costs a head where the trip is, and under a mid-priced meal on a budget trip", async () => {
+    const { mealCost } = await import("../src/food_scout/run");
+    // Goa, live: a "$$$" dinner for two friends on a budget came back at $140.
+    expect(mealCost(140, "$$$", 2, "GOX", "low")).toBeLessThanOrEqual(45);
+    expect(mealCost(140, "$$$", 2, "GOX", "high")).toBeLessThanOrEqual(100);
+    // A believable estimate is left alone.
+    expect(mealCost(24, "$$", 2, "GOX", "low")).toBe(24);
+    expect(mealCost(180, "$$$", 2, "JFK", "mid")).toBe(180);
+    expect(mealCost(900, "$$$", 2, "JFK", "mid")).toBeLessThanOrEqual(320);
+    expect(mealCost(0.2, "$", 1, "DAD", "mid")).toBe(1);
+  });
+});

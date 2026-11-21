@@ -10,6 +10,64 @@ const mealOf = (title: string): DiningPick["meal"] | null => (/^dinner\b/i.test(
  */
 export function mergeDining(days: DayPlan[], picks: DiningPick[]): DayPlan[] {
   if (picks.length === 0) return days;
+  return named(days, picks).map((d) => ({ ...d, items: settleDay(d.items) }));
+}
+
+const toMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const fmt = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** The latest a meal may be pushed to start so that the traveler can actually get to it. */
+const MAX_STOP_SHIFT = 30;
+export const LATEST_MEAL_START: Record<string, number> = { breakfast: 10 * 60, lunch: 15 * 60 + 30, dinner: 21 * 60 + 30 };
+
+/**
+ * Once the day's stops and tables are known: every item that follows another place carries the minutes it takes to
+ * get there (walk under 1.2 km, otherwise a ride), and a meal the traveler could not reach in the gap the plan left
+ * starts later, as late as 21:30 for dinner, provided what follows it can still be reached. A ride that is a line of
+ * its own already is the travel, so the item after it follows directly. Pure.
+ */
+export function settleDay(items: DayPlan["items"]): DayPlan["items"] {
+  const out = items.map((x) => ({ ...x }));
+  let from: { lat: number; lng: number; end: number } | null = null;
+  for (let k = 0; k < out.length; k++) {
+    const it = out[k] as DayPlan["items"][number];
+    if (it.lat == null || it.lng == null) {
+      // A ride line carries its own minutes: whatever comes after it starts from where the ride ends.
+      if (it.type === "transfer") from = null;
+      continue;
+    }
+    const here = { lat: it.lat, lng: it.lng };
+    if (from && it.type !== "arrival" && it.type !== "transfer") {
+      const travel = defaultTravelMinutes(from, here);
+      it.travelMinFromPrev = travel;
+      const start = toMin(it.start);
+      if (it.type === "meal" && start < from.end + travel) {
+        const length = toMin(it.end) - start;
+        const meal = mealOf(it.title) ?? "lunch";
+        const later = Math.ceil((from.end + travel) / 5) * 5;
+        const next = out.slice(k + 1).find((x) => x.type !== "free");
+        const room = next ? toMin(next.start) - (next.lat != null && next.lng != null ? defaultTravelMinutes(here, { lat: next.lat, lng: next.lng }) : 0) : 24 * 60 - 1;
+        if (later <= (LATEST_MEAL_START[meal] ?? 24 * 60) && later + length <= room) {
+          it.start = fmt(later);
+          it.end = fmt(later + length);
+        }
+      } else if (it.type === "activity" && start < from.end + travel && from.end + travel - start <= MAX_STOP_SHIFT) {
+        // A stop that follows a table further away than the solver assumed slips by the missing minutes (half an hour
+        // at most, so it stays inside any opening hours it was placed by), when what follows still fits.
+        const length = toMin(it.end) - start;
+        const later = Math.ceil((from.end + travel) / 5) * 5;
+        const next = out.slice(k + 1).find((x) => x.type !== "free");
+        if (later + length <= (next ? toMin(next.start) : 23 * 60)) {
+          it.start = fmt(later);
+          it.end = fmt(later + length);
+        }
+      }
+    }
+    from = { ...here, end: toMin(it.end) };
+  }
+  return out;
+}
+
+function named(days: DayPlan[], picks: DiningPick[]): DayPlan[] {
   return days.map((d) => {
     const mine = picks.filter((p) => p.dayIndex === d.index);
     if (mine.length === 0) return d;

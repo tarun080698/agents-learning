@@ -1,6 +1,6 @@
 import { Activity, type AgentInput, type AgentOutput, type Source } from "@trip/protocol";
 import { distanceKm } from "@trip/knowledge";
-import { photoUrl, places, summarizeOpening } from "@trip/tools";
+import { photoUrl, places, summarizeOpening, type PlaceLite } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { isIsoDate, monthName, monthOf } from "../shared/dates";
@@ -30,6 +30,45 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, Math.round(n * 100) / 100
  * to come back well inside the time limit, and one slow base cannot take the others down with it.
  */
 /** The fewest activities a base needs for its nights: about two and a half a day (the solver places two or three), 5 to 12. */
+/** What a base needs so that no full day there is empty: three real stops a day, plus two for the half days (18 at most). */
+export const coverTarget = (nights: number): number => Math.min(18, Math.max(5, nights * 3 + 2));
+
+/** A listing that sells a way to get somewhere, or is the town itself, is not something to visit. */
+export const NOT_A_VISIT = /\b(tickets?|tiket|fast ?(boat|cruise|ferry)|ferry|speed ?boat|transfers?|shuttle|car rental|rent a|rentals?|tour operator|travel agen(cy|t)|booking|taxi|driver|money changer)\b/i;
+
+const NOT_A_SIGHT = new Set(["lodging", "hotel", "travel_agency", "tour_agency", "store", "shopping_mall", "transit_station", "airport", "car_rental", "real_estate_agency"]);
+
+/** Google's results for a base, best first: well rated by many people, and a place one visits (not a hotel, an agency or a restaurant). */
+export function rankSights(found: PlaceLite[]): PlaceLite[] {
+  const score = (p: PlaceLite): number => (p.rating ?? 0) * Math.log10((p.reviewCount ?? 0) + 10);
+  return found
+    .filter((p) => (!p.businessStatus || p.businessStatus === "OPERATIONAL") && !!p.googleMapsUri && (p.rating ?? 0) >= 4)
+    .filter((p) => !NOT_A_VISIT.test(p.name) && !p.types.some((t) => NOT_A_SIGHT.has(t)) && !(p.types.some((t) => EATERY.has(t)) && !p.types.some((t) => SIGHT.has(t))))
+    .sort((a, b) => score(b) - score(a) || a.placeId.localeCompare(b.placeId));
+}
+
+/**
+ * A sight from Google's list as an activity, described only by what Google says about it: its hours as listed, no
+ * price (shown as "not confirmed"), a modest priority so the model's own picks are scheduled first.
+ */
+export function sightActivity(place: PlaceLite, base: { id: string; lat: number; lng: number }, now: string): Activity | null {
+  if (distanceKm(base, place) > 60 || !place.googleMapsUri) return null;
+  const is = (re: RegExp): boolean => place.types.some((t) => re.test(t));
+  const listed = summarizeOpening(place);
+  const days = listed?.openDays ?? [];
+  const parsed = Activity.safeParse({
+    id: `${base.id}-${slug(place.name)}`.slice(0, 80), baseId: base.id, placeId: place.placeId, name: place.name,
+    blurb: (place.editorialSummary ?? "").trim() || `Rated ${place.rating ?? "well"} by ${(place.reviewCount ?? 0).toLocaleString("en-US")} visitors.`,
+    lat: place.lat, lng: place.lng, durationMin: is(/museum|zoo|aquarium|amusement/) ? 120 : is(/park|garden|beach|market/) ? 75 : 60, bestTime: "any",
+    openDays: days.length > 0 && days.length < 7 ? days : null, openHours: listed?.openHours ?? null, price: null, needsBooking: false,
+    priority: Math.max(0.4, Math.min(0.7, 0.45 + ((place.rating ?? 4) - 4) * 0.3 + Math.log10((place.reviewCount ?? 0) + 10) / 40)), energy: is(/park|garden|beach|hiking/) ? 0.35 : 0.3,
+    indoor: is(/museum|gallery|aquarium|church|temple|shrine|mosque|synagogue|theater|library/),
+    photos: place.photoRefs.slice(0, 2).map((ref) => photoUrl(ref)), traitTags: {},
+    sources: [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: now }],
+  });
+  return parsed.success ? parsed.data : null;
+}
+
 export const poolTarget = (nights: number): number => Math.min(12, Math.max(5, Math.ceil((nights + 1) * 2.5)));
 
 export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
@@ -64,14 +103,17 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
 
   // Without a pack the first look is a Places search per base, so the model starts from real venues.
   let candidateSights: Record<string, unknown> | null = null;
-  if (fromPack.length < 3 * route.bases.length) {
-    const lists = await withRunTools(ctx, () => Promise.all(route.bases.map(async (b) => {
+  const rawByBase = new Map<string, PlaceLite[]>();
+  const uncovered = route.bases.filter((b) => fromPack.filter((e) => e.baseId === b.id).length < coverTarget(b.nights));
+  if (uncovered.length > 0) {
+    const lists = await withRunTools(ctx, () => Promise.all(uncovered.map(async (b) => {
       try {
         // "The Loop" alone finds little: the search names the city the traveler asked for as well.
         const q = brief.destination?.query ?? "";
         const city = q && !/ and |,|&/.test(q) && !b.name.toLowerCase().includes(q.toLowerCase()) && q.toLowerCase() !== country.toLowerCase() && route.bases.length === 1 ? `, ${q}` : "";
         const found = await places.searchText({ query: `top sights and things to do in ${b.name}${city}${country ? `, ${country}` : ""}`, near: { lat: b.lat, lng: b.lng }, radiusM: 15_000, maxResults: 20, minRating: 4 }, { signal: ctx.signal });
         registry.add(found);
+        rawByBase.set(b.id, found);
         return [b.id, found.map(placeForModel)] as const;
       } catch {
         return [b.id, []] as const;
@@ -116,6 +158,8 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
         if (!place || !baseIds.has(a.baseId)) continue;
         if (place.businessStatus && place.businessStatus !== "OPERATIONAL") continue;
         if (!a.operatesOnTripDates) continue;
+        // A boat-ticket counter, a transfer desk or the town's own pin on the map is not an activity.
+        if (NOT_A_VISIT.test(place.name) || route.bases.some((b) => slug(b.name) === slug(place.name))) continue;
         // Meals are the Food Scout's job: a restaurant is never also an activity (it would be planned and paid for twice).
         if (place.types.some((t) => EATERY.has(t)) && !place.types.some((t) => SIGHT.has(t))) continue;
         // An activity belongs to its base: something hours away is not a stop on that day.
@@ -153,6 +197,24 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
             seen.add(e.id);
             activities.push({ ...e, sources: e.sources.map((s) => ({ ...s, retrievedAt: ctx.now })) });
           }
+        }
+      }
+      // Every base gets enough for its nights (three real stops a full day): a base the model passed over is filled in
+      // code, from the pack's own experiences first, then from the best-rated sights Google returned for it. No extra call.
+      for (const b of route.bases) {
+        const have = (): number => activities.filter((x) => x.baseId === b.id).length;
+        for (const e of fromPack.filter((x) => x.baseId === b.id).sort((x, y) => y.priority - x.priority)) {
+          if (have() >= coverTarget(b.nights)) break;
+          if (seen.has(e.id)) continue;
+          seen.add(e.id);
+          activities.push({ ...e, sources: e.sources.map((src) => ({ ...src, retrievedAt: ctx.now })) });
+        }
+        for (const place of rankSights(rawByBase.get(b.id) ?? [])) {
+          if (have() >= coverTarget(b.nights)) break;
+          const made = sightActivity(place, b, ctx.now);
+          if (!made || seen.has(made.id) || slug(place.name) === slug(b.name) || activities.some((x) => x.baseId === b.id && (distanceKm(x, place) < 0.15 || slug(x.name) === slug(place.name)))) continue;
+          seen.add(made.id);
+          activities.push(made);
         }
       }
       if (activities.length < 3) throw new Error("Fewer than 3 usable activities. Additions need a placeId that places_search returned in this run and a baseId from the route; ranked ids must be pack experience ids.");

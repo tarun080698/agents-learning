@@ -82,7 +82,7 @@ export interface SlotMeta {
   refines?: number;
   sharpAsked?: boolean;
 }
-export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[] }
+export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[]; /** The most stops a day may hold after the traveler asked for it to be lighter (one fewer than it had). */ maxStops?: Record<string, number> }
 export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
 export interface HistoryEntry { seq: number; slotId: string; cardId: string | null; optionId: string | null }
 

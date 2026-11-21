@@ -1,4 +1,5 @@
 import type { AgentInput, AgentOutput, DiningPick, Source } from "@trip/protocol";
+import { AIRPORTS, costTier } from "@trip/knowledge";
 import { isOpenAt, photoUrl, places } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
@@ -38,12 +39,35 @@ const countedSummary = (picks: DiningPick[], remark: string): string => {
 export const DAYS_PER_CALL = 4;
 
 /**
+ * A believable bill for the whole party: what the model estimated, held under what a meal at that price level costs
+ * a head where the trip is (a "$$$" dinner in Goa is not $70 each), and under a mid-priced meal on a budget trip.
+ */
+export function mealCost(estimate: number, level: "$" | "$$" | "$$$", people: number, entryAirport: string, budget: "low" | "mid" | "high"): number {
+  const tier = costTier(AIRPORTS[entryAirport.trim().toUpperCase()]?.country ?? null);
+  const factor = tier === "low" ? 0.45 : tier === "high" ? 1.4 : 1;
+  const head = (level === "$" ? 18 : level === "$$" ? 45 : 110) * factor;
+  const cap = Math.min(head, budget === "low" ? 45 * factor : Number.POSITIVE_INFINITY) * Math.max(1, people);
+  return Math.max(1, Math.round(Math.min(estimate, cap)));
+}
+
+/**
+ * How far a table may be for the minutes the plan leaves, by the way people move (the same model the day plan uses):
+ * a walk at 5 km/h up to 1.2 km, otherwise a ride at 22 km/h in town (35 km/h on longer legs) after 10 minutes to get going.
+ */
+export function reachKm(minutes: number): number {
+  const walk = Math.min(1.2, (Math.max(0, minutes) / 60) * 5);
+  const town = ((minutes - 10) / 60) * 22;
+  const road = ((minutes - 10) / 60) * 35;
+  return Math.max(walk, town <= 8 ? town : Math.max(8, road), 0.4);
+}
+
+/**
  * Dinner after a day's last stop out of town (more than 3 km from the stay) is eaten back near the stay when the plan
  * leaves the minutes for the ride (30 km/h, as everywhere here); otherwise near that stop.
  */
 export function backToTheStay(rideHomeKm: number | null, minutesSinceLastStop: number | null): boolean {
   if (rideHomeKm === null || minutesSinceLastStop === null || rideHomeKm <= 3) return false;
-  return rideHomeKm <= Math.max(1.2, ((minutesSinceLastStop + 10 - 6) / 60) * 30);
+  return rideHomeKm <= reachKm(minutesSinceLastStop + 10);
 }
 /** Words a model leaves in a field it had nothing to say in: never shown to a traveler. */
 export const FILLER = /^(placeholder|n\/?a|tbd|tba|none|null|unknown|todo|-+|\.+)?$/i;
@@ -183,7 +207,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
     const sincePrev = prev ? toMin(i.start) - toMin(prev.end) : null;
     const home = homeOf(d.baseId);
     // How far the table may be: the minutes the plan leaves on each side, at city speed (30 km/h), less a little slack.
-    const reach = (minutes: number): number => Math.max(1.2, ((minutes - 6) / 60) * 30);
+    const reach = (minutes: number): number => reachKm(minutes);
     const nothingAfter = !next || next.type === "departure";
     const rideHome = prev && home && prev.lat != null && prev.lng != null && home.lat != null && home.lng != null ? kmBetween({ lat: prev.lat, lng: prev.lng }, { lat: home.lat, lng: home.lng }) : null;
     const at = meal === "dinner" && nothingAfter && home && backToTheStay(rideHome, sincePrev) ? home
@@ -285,7 +309,7 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
         const perHead = p.priceLevel === "$" ? 12 : p.priceLevel === "$$" ? 30 : 70;
         picks.push({
           id: `dining-d${dayIndex + 1}-${p.meal}-${slug(place.name)}`.slice(0, 80), dayIndex, meal: p.meal, name: place.name, placeId: place.placeId, lat: place.lat, lng: place.lng, dish: FILLER.test(p.dish.trim()) ? null : p.dish.trim(), why: FILLER.test(p.why.trim()) ? `${place.rating ? `Rated ${place.rating}, ` : ""}${slot?.near ? `close to ${slot.near.name}` : "close to where you will be"}.`.replace(/^c/, "C") : p.why.trim(),
-          priceLevel: p.priceLevel, estCost: p.estCostUsd > 0 ? Math.round(p.estCostUsd) : perHead * people, needsBooking: p.needsBooking, rating: place.rating,
+          priceLevel: p.priceLevel, estCost: mealCost(p.estCostUsd > 0 ? p.estCostUsd : perHead * people, p.priceLevel, people, route.entryAirport, brief.budget.level), needsBooking: p.needsBooking, rating: place.rating,
           photos: place.photoRefs.slice(0, 1).map((ref) => photoUrl(ref)), sources,
         });
       }

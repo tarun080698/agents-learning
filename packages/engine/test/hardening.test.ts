@@ -478,7 +478,8 @@ describe("price re-check before locking (real mode)", () => {
       expect(days[0]?.items[1]?.note).toContain("About 55 min from the airport, door to door");
       expect(days[0]?.items[1]?.note).toContain("leave your bags at the stay");
       const last = days[days.length - 1]?.items ?? [];
-      expect(last[last.length - 1]?.note).toContain("Leave for the airport (about 55 min, priced as a taxi).");
+      expect(last.find((i) => i.id.endsWith("-to-airport"))?.note).toContain("About 55 min door to door, priced as a taxi.");
+      expect(last[last.length - 1]).toMatchObject({ type: "departure" });
     } finally {
       configureEngine({ transferMinutes: null });
     }

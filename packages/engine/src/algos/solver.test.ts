@@ -11,7 +11,8 @@ const byId = new Map(activities.map((a) => [a.id, a]));
 const stops = (items: DayItem[]): DayItem[] => items.filter((i) => i.type === "activity" || i.type === "anchor");
 const allStops = (r: Solved): DayItem[] => r.days.flatMap((d) => stops(d.items));
 const dayOf = (r: Solved, activityId: string): number | null => r.days.find((d) => d.items.some((i) => i.activityId === activityId))?.index ?? null;
-const totalTravel = (r: Solved): number => r.days.reduce((s, d) => s + d.items.reduce((t, i) => t + (i.travelMinFromPrev ?? 0), 0), 0);
+/** Minutes on the move: the hops noted on each stop plus the rides that are lines of their own. */
+const totalTravel = (r: Solved): number => r.days.reduce((s, d) => s + d.items.reduce((t, i) => t + (i.travelMinFromPrev ?? 0) + (i.id.includes("-ride-") ? toMin(i.end) - toMin(i.start) : 0), 0), 0);
 
 /** Invariants every solver output must satisfy, whatever the input. */
 function expectFeasible(r: Solved, pool: Activity[] = activities): void {
@@ -38,7 +39,7 @@ function expectFeasible(r: Solved, pool: Activity[] = activities): void {
       else { sinceStop = end; gap = 0; }
       prevEnd = end;
 
-      if (it.type === "meal") {
+      if (it.type === "meal" && !/Breakfast|at the airport/.test(it.title)) {
         const meal = MEALS.find((m) => m.title === it.title);
         expect(meal).toBeDefined();
         if (meal) {
@@ -129,16 +130,24 @@ describe("solveDays: Vietnam central route", () => {
     const day3 = r.days[3];
     expect(day3?.items[0]).toMatchObject({ type: "transfer", title: "Transfer to Da Nang", start: "08:30" });
     for (const d of r.days) for (const it of stops(d.items)) expect(byId.get(it.activityId ?? "")?.baseId).toBe(d.baseId);
-    expect(r.days.slice(0, 3).flatMap((d) => d.items).filter((i) => i.type === "transfer" && i.id !== "d0-transfer")).toHaveLength(0);
+    // (A ride out to a far stop and back is a line of its own; it is not a move between bases.)
+    expect(r.days.slice(0, 3).flatMap((d) => d.items).filter((i) => i.type === "transfer" && i.id !== "d0-transfer" && !i.id.includes("-ride-"))).toHaveLength(0);
   });
 
-  it("ends the last day in time for the drive to the airport plus check-in (My Khe to DAD: 24 min + 2 h 15)", () => {
-    const last = r.days[4];
-    const dep = last?.items[last.items.length - 1];
-    expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:50", end: "13:30" });
-    expect(dep?.note).toBe("Leave for the airport (about 24 min, priced as a taxi). Flight leaves at 13:30.");
-    for (const it of last?.items.slice(0, -1) ?? []) expect(toMin(it.end)).toBeLessThanOrEqual(toMin("10:50"));
-    expect(last?.items.some((i) => i.type === "meal")).toBe(false); // no lunch fits before 10:50
+  it("ends the last day with breakfast, check-out, the ride and three hours at the airport before a long flight (My Khe to DAD: 24 min)", () => {
+    const last = r.days[4]!;
+    expect(last.items.map((i) => i.id)).toEqual(["d4-breakfast", "d4-checkout", "d4-to-airport", "d4-departure"]);
+    const [breakfast, checkout, ride, dep] = last.items as [typeof last.items[number], typeof last.items[number], typeof last.items[number], typeof last.items[number]];
+    // 13:30 less three hours less the 24-minute ride, on the five-minute grid.
+    expect(ride).toMatchObject({ type: "transfer", title: "Transfer to DAD airport", start: "10:05", end: "10:29" });
+    expect(ride.note).toBe("About 24 min door to door, priced as a taxi. You are at the airport 3 h 1 min before the flight.");
+    expect(ride.cost).toBeGreaterThan(0);
+    expect(checkout).toMatchObject({ type: "transfer", title: "Check out and collect your bags", start: "09:50", end: "10:05" });
+    expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:29", end: "13:30" });
+    expect(dep.note).toBe("Bag drop and security, then the gate. Flight leaves at 13:30.");
+    // No lunch fits, so the morning has a breakfast with a name, over a quarter of an hour before check-out.
+    expect(breakfast).toMatchObject({ type: "meal", title: "Breakfast", start: "08:00", end: "08:45" });
+    expect(toMin(breakfast.end)).toBeLessThanOrEqual(toMin(checkout.start) - 15);
   });
 
   it("does not place the Dragon Bridge fire show (Sat/Sun only) on Thursday or Friday", () => {
@@ -160,7 +169,12 @@ describe("solveDays: Vietnam central route", () => {
     const item = allStops(r).find((i) => i.activityId === "my-son");
     expect(item).toBeDefined();
     expect(toMin(item?.start ?? "00:00")).toBeGreaterThanOrEqual(toMin("08:00"));
-    expect(item?.travelMinFromPrev).toBe(defaultTravelMinutes(riversideBoutique, byId.get("my-son") ?? riversideBoutique));
+    // The drive is a line of its own, right before it, as long as the drive really takes.
+    const day = r.days.find((d) => d.items.some((i) => i.activityId === "my-son"));
+    const ride = day?.items[(day?.items.findIndex((i) => i.activityId === "my-son") ?? 0) - 1];
+    expect(ride).toMatchObject({ type: "transfer", title: "Ride to My Son Sanctuary", end: item?.start });
+    expect(toMin(ride?.end ?? "00:00") - toMin(ride?.start ?? "00:00")).toBe(defaultTravelMinutes(riversideBoutique, byId.get("my-son") ?? riversideBoutique));
+    expect(item?.travelMinFromPrev).toBe(0);
   });
 
   it("fits fewer stops at a relaxed pace than at a packed one", () => {
@@ -227,7 +241,9 @@ describe("solveDays: hints and edge cases", () => {
     expect(energyOn(slower, 1)).toBeLessThanOrEqual(FULL_DAY_ENERGY * 0.35 + 1e-9);
     expect(energyOn(slower, 1)).toBeLessThanOrEqual(Math.max(energyOn(normal, 1), FULL_DAY_ENERGY * 0.35));
     expect(energyOn(fuller, 1)).toBeLessThanOrEqual(FULL_DAY_ENERGY * 0.9 + 1e-9);
-    expect(energyOn(fuller, 1)).toBeGreaterThanOrEqual(energyOn(normal, 1)); // 0.9 lifts a moderate day (0.72), it never shrinks it
+    // A day asked to be fuller holds at least what the same day holds when asked to be slower. (It is no longer compared
+    // with the untouched plan: there, stops are spread so that no full day is left thin, which can fill this day more.)
+    expect(energyOn(fuller, 1)).toBeGreaterThanOrEqual(energyOn(slower, 1));
     // JSON records arrive with string keys.
     expect(solveDays(solveArgs({ energyBudgetByDay: { "1": 0.35 } }))).toEqual(slower);
 
@@ -235,7 +251,7 @@ describe("solveDays: hints and edge cases", () => {
     expectFeasible(rest);
     expect(stops(rest.days[2]?.items ?? [])).toHaveLength(0);
     // A day with nothing on it reads as a day off, not as a blank.
-    expect(rest.days[2]?.items.map((i) => i.title)).toEqual(["Free morning", "Lunch", "Free afternoon", "Dinner"]);
+    expect(rest.days[2]?.items.map((i) => i.title)).toEqual(["Lunch", "Free afternoon", "Dinner"]);
 
     const light = solveDays(solveArgs({ pace: "packed", energyBudgetByDay: { 1: 0.3 } }));
     const energy = stops(light.days[1]?.items ?? []).reduce((s, i) => s + (byId.get(i.activityId ?? "")?.energy ?? 0), 0);
@@ -251,7 +267,8 @@ describe("solveDays: hints and edge cases", () => {
     expect(r.days[0]?.items[0]).toMatchObject({ type: "arrival", start: "10:00", end: "11:00" });
     expect(r.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:55" });
     const last = r.days[4]?.items ?? [];
-    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "15:20", end: "18:00" });
+    expect(last.find((i) => i.id.endsWith("-to-airport"))).toMatchObject({ type: "transfer", start: "15:20" });
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", end: "18:00" });
   });
 
   it("uses measured airport transfers when given, and a flat 45 min when the airport is unknown", () => {
@@ -260,12 +277,15 @@ describe("solveDays: hints and edge cases", () => {
     // A measured drive is kerb to kerb: 48 min becomes 70 door to door (x1.2 + 10, rounded up to 5), 17 becomes 35.
     expect(measured.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:40", end: "12:50" });
     const lastMeasured = measured.days[4]?.items ?? [];
-    expect(lastMeasured[lastMeasured.length - 1]).toMatchObject({ type: "departure", start: "10:40", end: "13:30" });
+    // 13:30 less three hours at the airport less the 35-minute ride.
+    expect(lastMeasured.find((i) => i.id.endsWith("-to-airport"))).toMatchObject({ type: "transfer", start: "09:55", end: "10:30" });
+    expect(lastMeasured[lastMeasured.length - 1]).toMatchObject({ type: "departure", start: "10:30", end: "13:30" });
 
     const unknown = solveDays(solveArgs({ flights: null, route: { ...centralRoute, entryAirport: "ZZZ", exitAirport: "ZZZ" } }));
     expect(unknown.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:45" });
     const lastUnknown = unknown.days[4]?.items ?? [];
-    expect(lastUnknown[lastUnknown.length - 1]).toMatchObject({ type: "departure", start: "15:00", end: "18:00" });
+    expect(lastUnknown.find((i) => i.id.endsWith("-to-airport"))).toMatchObject({ type: "transfer", start: "15:00", end: "15:45" });
+    expect(lastUnknown[lastUnknown.length - 1]).toMatchObject({ type: "departure", start: "15:45", end: "18:00" });
 
     // O'Hare to the Loop is 25 km: about an hour door to door. A stay next to the terminal still takes 20 min.
     expect(transferMinutes(null, "ORD", { lat: 41.8781, lng: -87.6298 })).toBe(58);
@@ -276,7 +296,12 @@ describe("solveDays: hints and edge cases", () => {
   it("uses the supplied travel-time function", () => {
     const r = solveDays(solveArgs({ travelMinutes: () => 30 }));
     expectFeasible(r);
-    for (const it of allStops(r)) expect(it.travelMinFromPrev).toBe(30);
+    // Every hop takes the 30 minutes it was told; a stop reached by a ride line of its own follows that line directly.
+    for (const d of r.days) d.items.forEach((it, k) => {
+      if (it.type !== "activity" && it.type !== "anchor") return;
+      const rode = d.items[k - 1]?.id === `d${d.index}-ride-to-${it.activityId}`;
+      expect(it.travelMinFromPrev).toBe(rode ? 0 : 30);
+    });
     expect(r.days[3]?.items[0]).toMatchObject({ type: "transfer", start: "08:30", end: "09:00" });
   });
 
@@ -329,7 +354,9 @@ describe("solveDays: hints and edge cases", () => {
     const r = solveDays(solveArgs({ flights: overnight }));
     expectFeasible(r);
     const last = r.days[4]?.items ?? [];
-    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "22:00", end: "23:59" });
+    // 00:40 less three hours at the airport less the 24-minute ride.
+    expect(last.find((i) => i.id.endsWith("-to-airport"))).toMatchObject({ type: "transfer", start: "21:15", end: "21:39" });
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "21:39", end: "23:59" });
     expect(last.some((i) => i.title === "Dinner")).toBe(true);
   });
 
@@ -355,9 +382,9 @@ describe("solveDays: hints and edge cases", () => {
   it("flags stops that need booking", () => {
     const r = solveDays(solveArgs());
     expect(allStops(r).find((i) => i.activityId === "cooking-class")?.note).toContain("Book ahead");
-    // My Son needs no booking; its only note is the car out there and back.
-    expect(allStops(r).find((i) => i.activityId === "my-son")?.note ?? "").not.toContain("Book ahead");
-    expect(allStops(r).find((i) => i.activityId === "my-son")?.note).toMatch(/^About \$\d+ of the price is the car there and back\.$/);
+    // My Son needs no booking, and its ticket is priced: nothing to note. The car there is its own line.
+    expect(allStops(r).find((i) => i.activityId === "my-son")?.note).toBeNull();
+    expect(r.days.flatMap((d) => d.items).some((i) => i.title === "Ride to My Son Sanctuary" && (i.cost ?? 0) > 0)).toBe(true);
   });
 
   it("returns everything unused for an empty pool or zero nights without throwing", () => {
