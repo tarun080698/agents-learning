@@ -32,15 +32,17 @@ const TIPS: Record<string, string> = {
 };
 
 const isActivity = (it: DayItem) => it.type === "activity" || it.type === "anchor";
-const short = (title: string) => title.replace(/\s*\(.*\)/, "").replace(/ on the .*$| at (?:sunrise|sunset|dawn)$| afternoon$| evening$/i, "");
+const short = (title: string) => title.replace(/^Demo:\s*/i, "").replace(/\s*\(.*\)/, "").replace(/ on the .*$| at (?:sunrise|sunset|dawn)$| afternoon$| evening$/i, "").replace(/^./, (ch) => ch.toUpperCase());
+/** Mid-sentence form: place names keep their capitals; a demo placeholder ("Demo: A museum in ...") starts in lower case. */
+const mid = (title: string) => (/^Demo:/i.test(title) ? short(title).replace(/^./, (ch) => ch.toLowerCase()) : short(title));
 
 function titleFor(day: DayPlan, total: number): string {
   const ids = new Set(day.items.map((it) => it.activityId).filter(Boolean));
   for (const [id, title] of TITLES) if (ids.has(id)) return title;
   const acts = day.items.filter(isActivity);
-  if (day.index === 0 && day.items.some((it) => it.type === "arrival")) return acts[0] ? `Arrive, then ${short(acts[0].title).toLowerCase()}` : "Arrive and settle in";
+  if (day.index === 0 && day.items.some((it) => it.type === "arrival")) return acts[0] ? `Arrive, then ${mid(acts[0].title)}` : "Arrive and settle in";
   if (day.index === total - 1 && day.items.some((it) => it.type === "departure")) return acts[0] ? `${short(acts[0].title)}, then home` : "One last morning";
-  if (acts.length >= 2) return `${short(acts[0]!.title)} and ${short(acts[1]!.title).toLowerCase()}`;
+  if (acts.length >= 2) return `${short(acts[0]!.title)} and ${mid(acts[1]!.title)}`;
   if (acts.length === 1) return short(acts[0]!.title);
   return "An open day";
 }
@@ -54,10 +56,10 @@ function summaryFor(day: DayPlan, slower: boolean): string {
   if (slower) {
     if (acts[0]) parts.push(`${short(acts[0].title)} at ${acts[0].start}`);
     parts.push("a long lunch");
-    parts.push(acts.length > 1 ? `${short(acts[acts.length - 1]!.title).toLowerCase()} from ${acts[acts.length - 1]!.start}` : "the afternoon left open");
+    parts.push(acts.length > 1 ? `${mid(acts[acts.length - 1]!.title)} from ${acts[acts.length - 1]!.start}` : "the afternoon left open");
     return `${parts.join(", ")}. Nothing else changed.`;
   }
-  acts.slice(0, 4).forEach((a, i) => parts.push(i === 0 && !arrival ? `${short(a.title)} at ${a.start}` : `${short(a.title).toLowerCase()} at ${a.start}`));
+  acts.slice(0, 4).forEach((a, i) => parts.push(i === 0 && !arrival ? `${short(a.title)} at ${a.start}` : `${mid(a.title)} at ${a.start}`));
   if (departure) parts.push(`leave for the airport by ${departure.start}`);
   if (parts.length === 0) return "Nothing fixed today; keep it for wandering.";
   const text = parts.join(", ");

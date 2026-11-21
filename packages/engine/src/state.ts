@@ -57,8 +57,20 @@ export interface EventRec { type: string; actor: Actor; payload: unknown; caused
 /* Engine meta (persisted in trips.next_action)                         */
 /* ------------------------------------------------------------------ */
 
-export interface Prior { optionId: string | null; by: SlotDecision["by"]; reason: string | null; name: string | null; amount: number | null; note?: string | null }
-export interface SlotMeta { label: string; constraints: string[]; prior: Prior | null }
+export interface Prior {
+  optionId: string | null; by: SlotDecision["by"]; reason: string | null; name: string | null; amount: number | null; note?: string | null;
+  /** The agent's own id for the option (stable across re-runs), used to recognise it again. */
+  srcId?: string | null;
+  /** A price re-check before locking: the pick is kept whatever comes back; only the price is refreshed. */
+  recheck?: boolean;
+}
+export interface SlotMeta {
+  label: string; constraints: string[]; prior: Prior | null;
+  /** Reasons every candidate of the last research was thrown out by the sanity checks; sent back to the agent on the one automatic re-run. */
+  guard?: string[];
+  /** Changes the slot's inputs hash without changing its inputs: forces fresh research (retry after a failure, price re-check). */
+  nonce?: string | null;
+}
 export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[] }
 export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null }
 export interface HistoryEntry { seq: number; slotId: string; cardId: string | null; optionId: string | null }
@@ -83,6 +95,10 @@ export interface Meta {
   delegatesInRow: number;
   expressOffered: boolean;
   acked: string[];
+  /** Measured road minutes between an airport and a stay, keyed by `transferKey`. Filled in real mode when stays arrive. */
+  transfers: Record<string, number>;
+  /** A lock that is waiting for prices to be re-checked. `moved` lists slots whose price changed by more than the threshold. */
+  lockRecheck: { at: string; slots: string[]; moved: string[] } | null;
 }
 
 export const defaultMeta = (): Meta => ({
@@ -105,6 +121,8 @@ export const defaultMeta = (): Meta => ({
   delegatesInRow: 0,
   expressOffered: false,
   acked: [],
+  transfers: {},
+  lockRecheck: null,
 });
 
 function hydrateMeta(raw: unknown): Meta {

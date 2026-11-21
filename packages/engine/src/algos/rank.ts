@@ -60,14 +60,25 @@ export function fitScore(taste: TasteProfile, tags: Partial<Record<Trait, number
   return clamp01(0.5 + (0.5 * num) / Math.max(1, mass));
 }
 
+/**
+ * Base weights. A flight says little about taste (its tags are derived from stops, price and departure time), and
+ * what it does to the trip (a lost day, a long connection) matters more, so logistics outweighs fit there.
+ */
+const BASE_WEIGHTS: Record<Kind, { fit: number; value: number; logistics: number; quality: number }> = {
+  stay: { fit: 0.35, value: 0.25, logistics: 0.2, quality: 0.2 },
+  route: { fit: 0.35, value: 0.25, logistics: 0.2, quality: 0.2 },
+  flight: { fit: 0.25, value: 0.25, logistics: 0.3, quality: 0.2 },
+};
+
 /** Weights shift with taste: frugal travellers weigh value more, comfort-seekers quality, walkers (stays) logistics. */
 export function rankWeights(taste: TasteProfile, kind: Kind): Parts {
   const logisticsLean = kind === "stay" ? lean(taste, "walkability") : kind === "flight" ? lean(taste, "comfort") : -lean(taste, "pace");
+  const base = BASE_WEIGHTS[kind];
   const raw = {
-    fit: 0.35,
-    value: 0.25 * (1 - 0.5 * lean(taste, "budget")),
-    logistics: 0.2 * (1 + 0.5 * logisticsLean),
-    quality: 0.2 * (1 + 0.5 * lean(taste, "comfort")),
+    fit: base.fit,
+    value: base.value * (1 - 0.5 * lean(taste, "budget")),
+    logistics: base.logistics * (1 + 0.5 * logisticsLean),
+    quality: base.quality * (1 + 0.5 * lean(taste, "comfort")),
   };
   const sum = raw.fit + raw.value + raw.logistics + raw.quality;
   return { fit: raw.fit / sum, value: raw.value / sum, logistics: raw.logistics / sum, quality: raw.quality / sum, risk: RISK_WEIGHT };
@@ -86,10 +97,17 @@ function priceBandScore(price: number, target: number | null): number {
   return 0.75 * Math.max(0, 1 - (price - target) / target);
 }
 
-/** Position inside the candidate set: cheapest 1, dearest 0, neutral 0.5 when they all cost the same. */
-function setScore(price: number, min: number, max: number): number {
-  return max - min < 1e-9 ? 0.5 : 1 - (price - min) / (max - min);
+/**
+ * Position inside the candidate set: cheapest 1, dearest 0, neutral 0.5 when they all cost the same.
+ * `minSpreadShare` keeps a tight set honest: with 0.5, fares within 50% of the cheapest are spread over part of the
+ * range only, so a $20 difference between three near-identical fares does not read as "best value" against "worst".
+ */
+function setScore(price: number, min: number, max: number, minSpreadShare = 0): number {
+  if (max - min < 1e-9) return 0.5;
+  return 1 - (price - min) / Math.max(max - min, minSpreadShare * Math.max(0, min));
 }
+/** Fares are compared on a spread of at least half the cheapest fare. */
+const FLIGHT_MIN_SPREAD = 0.5;
 
 function featureDistance(a: Record<string, number>, b: Record<string, number>): number {
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
@@ -215,6 +233,24 @@ const STOP_SCORE = [1, 0.7, 0.35] as const;
 const stopScore = (stops: number): number => STOP_SCORE[Math.max(0, stops)] ?? 0.1;
 const timeOfDay = (local: string | null): number | null => parseLocal(local)?.min ?? null;
 const isRedEye = (min: number | null): boolean => min !== null && (min >= 22 * 60 || min < 5 * 60);
+/** A night departure costs a night's sleep on a short flight. On a long-haul leg there is a night on board whenever it leaves. */
+const LONG_HAUL_HOURS = 9;
+const redEyeLeg = (dep: number | null, hours: number | null): boolean => isRedEye(dep) && (hours === null || hours < LONG_HAUL_HOURS);
+
+/**
+ * How much of the logistics score is the arrival time. Landing late in the evening loses day one: on a four-night
+ * trip that is a fifth of the holiday, on a two-week trip it hardly matters. 0.5 up to 5 nights, 0.3 from 10 nights.
+ */
+export function arrivalWeight(nights: number | null): number {
+  const n = nights ?? 5;
+  return Math.max(0.3, Math.min(0.5, 0.3 + (0.2 * (10 - n)) / 5));
+}
+
+/** Leaving at dawn is an early start; leaving after midnight is a late night, not an early morning. */
+function earlyStartTag(dep: number): number {
+  if (dep < 5 * 60) return 0.2;
+  return dep < 8 * 60 ? 0.9 : dep < 12 * 60 ? 0.6 : dep < 17 * 60 ? 0.4 : 0.2;
+}
 
 /** 1 when the outbound lands between 05:00 and 14:00 (day 1 is usable), fading to 0.3 by 22:00. */
 function arrivalScore(min: number | null): number {
@@ -234,6 +270,9 @@ export const rankFlights: Algos["rankFlights"] = (c, ctx) => {
   const known = durations.filter((d): d is number => d !== null && d > 0);
   const minDur = known.length > 0 ? Math.min(...known) : null;
   const w = rankWeights(ctx.taste, "flight");
+  const wArrival = arrivalWeight(tripNights(ctx.brief));
+  const wStops = (1 - wArrival) * 0.55;
+  const wDuration = (1 - wArrival) * 0.45;
 
   return finish(cands.map((x, i): Scored => {
     const d = x.data;
@@ -244,12 +283,12 @@ export const rankFlights: Algos["rankFlights"] = (c, ctx) => {
     const inDep = timeOfDay(d.inbound.departLocal);
     const stops = (stopScore(d.outbound.stops) + stopScore(d.inbound.stops)) / 2;
     const durScore = dur !== null && dur > 0 && minDur !== null ? clamp01(1 - (dur - minDur) / minDur) : 0.5;
-    const penalties = (isRedEye(outDep) ? 0.1 : 0) + (isRedEye(inDep) ? 0.08 : 0) + (inDep !== null && inDep >= 5 * 60 && inDep < 7 * 60 ? 0.05 : 0);
+    const penalties = (redEyeLeg(outDep, d.outbound.durationHours) ? 0.1 : 0) + (redEyeLeg(inDep, d.inbound.durationHours) ? 0.08 : 0) + (inDep !== null && inDep >= 5 * 60 && inDep < 7 * 60 ? 0.05 : 0);
 
     // Flights carry no trait tags, so derive what they express: comfort (few stops), spend, and early starts.
-    const priceSpot = 1 - setScore(price, min, max); // 0 cheapest .. 1 dearest
+    const priceSpot = 1 - setScore(price, min, max, FLIGHT_MIN_SPREAD); // 0 cheapest .. 1 dearest
     const tags: Partial<Record<Trait, number>> = { comfort: stops, budget: priceSpot };
-    if (outDep !== null) tags.early_bird = outDep < 8 * 60 ? 0.9 : outDep < 12 * 60 ? 0.6 : outDep < 17 * 60 ? 0.4 : 0.2;
+    if (outDep !== null) tags.early_bird = earlyStartTag(outDep);
 
     const bag = (d.baggageNote ?? "").toLowerCase();
     const bagIncluded = /includ|checked|free|\d\s*(x\s*)?(bag|pc|piece|kg)/.test(bag) && !/not includ|no checked|carry-?on only|hand (bag|luggage) only|extra/.test(bag);
@@ -269,8 +308,8 @@ export const rankFlights: Algos["rankFlights"] = (c, ctx) => {
 
     const parts: Parts = {
       fit: fitScore(ctx.taste, tags),
-      value: 0.5 * priceBandScore(price, target) + 0.5 * setScore(price, min, max),
-      logistics: 0.35 * stops + 0.3 * durScore + 0.35 * arrivalScore(outArr) - penalties,
+      value: 0.5 * priceBandScore(price, target) + 0.5 * setScore(price, min, max, FLIGHT_MIN_SPREAD),
+      logistics: wStops * stops + wDuration * durScore + wArrival * arrivalScore(outArr) - penalties,
       quality,
       risk: FRESHNESS_RISK[d.price.freshness] + missing + misconnect,
     };

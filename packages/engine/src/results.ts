@@ -1,12 +1,15 @@
 import { Brief, Finding } from "@trip/protocol";
-import type { AgentOutput, OptionData, OptionRole, Source } from "@trip/protocol";
+import type { AgentOutput, OptionData, Source } from "@trip/protocol";
+import { reconcileOrigin } from "./airports";
 import { algos, inputsHash } from "./algos";
 import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief";
 import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, diningSummary, fallbackSource } from "./cards";
 import type { Ranked } from "./contracts";
 import { applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
 import { EngineError } from "./errors";
+import { checkFlight, flightCheckContext, screenFlights } from "./flights";
 import { clearOptions, decide, emitCard, retireSlotCards, say } from "./ops";
+import { normalizeRoles, rankSlot } from "./ranking";
 import { applyAction } from "./reducer";
 import { curatorKey, kindOf, rejectedNames, routeKey, workingRoute } from "./slots";
 import type { OptionRec, SlotRec, TaskRec, TripState } from "./state";
@@ -14,26 +17,6 @@ import { taskKey } from "./tasks";
 import { becauseFor, money } from "./text";
 
 type Cand<D extends OptionData = OptionData> = { id: string; title: string; data: D; sources: Source[] };
-
-const ROLES: OptionRole[] = ["best_fit", "best_value", "wildcard"];
-
-/** Keeps the ranker's order, makes roles unique, and guarantees a best fit. */
-function normalizeRoles(ranked: Ranked[], preferredId?: string): Ranked[] {
-  const seen = new Set<OptionRole>();
-  let out = ranked.map((r) => {
-    if (r.role && !seen.has(r.role)) { seen.add(r.role); return { ...r }; }
-    return { ...r, role: null };
-  });
-  const preferred = preferredId ? out.find((r) => r.id === preferredId) : undefined;
-  if (preferred && preferred.role !== "best_fit") {
-    // The strategist's recommendation leads; the rest keep their relative order.
-    const rest = out.filter((r) => r.id !== preferred.id);
-    out = [{ ...preferred, role: "best_fit" }, ...rest.map((r, i) => ({ ...r, role: ROLES[i + 1] ?? null }))];
-  } else if (!out.some((r) => r.role === "best_fit") && out[0]) {
-    out = out.map((r, i) => ({ ...r, role: ROLES[i] ?? null }));
-  }
-  return out;
-}
 
 function insertOptions(s: TripState, slot: SlotRec, cands: Cand[], ranked: Ranked[], because: (c: Cand) => string, task: TaskRec, skipIds: Set<string> = new Set()): OptionRec[] {
   const byId = new Map(cands.map((c) => [c.id, c] as const));
@@ -104,6 +87,8 @@ function onIntake(s: TripState, out: AgentOutput<"intake">): void {
   const merged = Brief.safeParse(deepMerge(s.trip.brief, patch));
   let brief = merged.success ? merged.data : s.trip.brief;
   if (out.assumptions.length > 0) brief = { ...brief, assumptions: out.assumptions };
+  // At intake the traveler's own words settle a city/airport disagreement; later edits are taken as given.
+  if (brief.origin) brief = { ...brief, origin: reconcileOrigin(brief.origin, s.trip.brief.rawPrompt) };
   brief = normalizeBrief(brief, "nights");
   s.meta.intakeDone = true;
   s.meta.titleHead = out.title.split("·")[0]?.trim() || out.title.trim() || null;
@@ -177,28 +162,31 @@ function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist"
   buildOptionsCard(s, "route");
 }
 
-/** Flights and stays: filter rejected, rank, store everything, offer three. Stale slots try to keep the earlier pick. */
+/** A price move of more than this share is worth telling the traveler about. */
+export const PRICE_NOTICE_SHARE = 0.05;
+
+/** Flights and stays: filter rejected, drop what fails the sanity checks, rank, store everything, offer three. Stale slots try to keep the earlier pick. */
 function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
   const slot = task.slotId ? s.slot(task.slotId) : undefined;
   if (!isCurrent(task, slot)) return;
   const R = workingRoute(s);
+  const kind = kindOf(slot.slotId);
   const rejected = new Set(rejectedNames(s, slot.slotId).map((n) => n.toLowerCase()));
-  const cands = raw.filter((c) => !rejected.has(nameOf(c.data).toLowerCase()));
+  let cands = raw.filter((c) => !rejected.has(nameOf(c.data).toLowerCase()));
   if (cands.length === 0) return applyFailure(s, task, "Every candidate matched something you already rejected.");
 
-  let ranked: Ranked[];
-  if (kindOf(slot.slotId) === "stay") {
-    const baseId = slot.slotId.slice("stay:".length);
-    const base = R?.data.bases.find((b) => b.id === baseId);
-    const first = cands[0]?.data;
-    const center = base ? { lat: base.lat, lng: base.lng } : first && first.kind === "stay" ? { lat: first.lat, lng: first.lng } : { lat: 0, lng: 0 };
-    const stays = cands.flatMap((c) => (c.data.kind === "stay" ? [{ id: c.id, title: c.title, data: c.data }] : []));
-    ranked = algos.rankStays(stays, { taste: s.taste, brief: s.trip.brief, center });
-  } else {
-    const flights = cands.flatMap((c) => (c.data.kind === "flights" ? [{ id: c.id, title: c.title, data: c.data }] : []));
-    ranked = algos.rankFlights(flights, { taste: s.taste, brief: s.trip.brief });
+  if (kind === "flights" && R) {
+    // Sanity checks in code: an itinerary nobody would fly is never ranked, stored or shown.
+    const flights = cands.flatMap((c) => (c.data.kind === "flights" ? [{ ...c, data: c.data }] : []));
+    const screen = screenFlights(flights, flightCheckContext(s.trip.brief, R.data));
+    if (screen.rejected.length > 0) {
+      s.event("flights.rejected", { slotId: slot.slotId, kept: screen.kept.length, rejected: screen.rejected.map((r) => ({ title: r.title, reasons: r.reasons.slice(0, 3) })) });
+    }
+    if (screen.kept.length === 0) return onFlightsUnusable(s, task, slot, [...new Set(screen.rejected.flatMap((r) => r.reasons))]);
+    cands = screen.kept;
   }
-  ranked = normalizeRoles(ranked);
+
+  const ranked = normalizeRoles(rankSlot(s, slot.slotId, cands));
   const because = (c: Cand): string => becauseFor(c.data, s.taste);
   const label = s.slotMeta(slot.slotId).label;
   const prior = s.slotMeta(slot.slotId).prior;
@@ -206,25 +194,49 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
 
   if (slot.status === "stale" && prior && old) {
     const priceOf = (d: OptionData): number | null => (d.kind === "stay" || d.kind === "flights" ? d.price.amount : null);
-    const same = cands.find((c) => {
+    const within = (c: Cand, share: number): boolean => {
       const p = priceOf(c.data);
-      return nameOf(c.data) === prior.name && p != null && prior.amount != null && Math.abs(p - prior.amount) <= prior.amount * 0.1;
-    });
+      return p != null && prior.amount != null && Math.abs(p - prior.amount) <= prior.amount * share;
+    };
+    // The same option under the agent's own id, or failing that under the same name.
+    const again = cands.find((c) => !!prior.srcId && c.id === prior.srcId) ?? cands.find((c) => nameOf(c.data) === prior.name);
+    const same = again && (prior.recheck || within(again, 0.1)) ? again : undefined;
+    const restore = (fresh: Cand | null): void => {
+      clearOptions(s, slot.slotId, { remove: false });
+      insertOptions(s, slot, cands, ranked, because, task, new Set(fresh ? [fresh.id] : []));
+      for (const o of s.optionsOf(slot.slotId)) if (o.status === "proposed" && o.id !== old.id && o.role === old.role) o.role = null;
+      slot.status = "decided";
+      s.slotMeta(slot.slotId).prior = null;
+    };
     if (same) {
-      // Same option, price within 10%: keep the decision and refresh its facts in place.
+      // Same option (price within 10%, or any price on a re-check before locking): keep the decision and refresh its facts in place.
       const r = ranked.find((x) => x.id === same.id);
       const newPrice = priceOf(same.data);
       old.data = same.data; old.title = same.title; old.sources = same.sources.length > 0 ? same.sources : old.sources;
       old.scores = r?.scores ?? old.scores; old.because = because(same) || old.because; old.srcId = same.id; old.role = r?.role ?? null;
-      clearOptions(s, slot.slotId, { remove: false });
-      insertOptions(s, slot, cands, ranked, because, task, new Set([same.id]));
-      slot.status = "decided";
-      s.slotMeta(slot.slotId).prior = null;
-      s.event("decision.restored", { slotId: slot.slotId, optionId: old.id, price: newPrice, was: prior.amount });
-      if (newPrice != null && prior.amount != null && Math.round(newPrice) !== Math.round(prior.amount)) {
+      restore(same);
+      s.event("decision.restored", { slotId: slot.slotId, optionId: old.id, price: newPrice, was: prior.amount, recheck: Boolean(prior.recheck) });
+      if (newPrice != null && prior.amount != null && prior.amount > 0) {
+        const share = Math.abs(newPrice - prior.amount) / prior.amount;
         const key = `price:${slot.slotId}:${inputsHash({ at: slot.inputsHash })}`;
-        emitNotice(s, key, { severity: "info", title: `Price moved · ${label}`, detail: `${old.title} is now ${money(newPrice)} (was ${money(prior.amount)}). Still within range, so I kept your pick.`, sources: old.sources.slice(0, 1) });
+        if (prior.recheck) {
+          if (share > PRICE_NOTICE_SHARE) {
+            s.meta.lockRecheck?.moved.push(slot.slotId);
+            const pct = Math.round(share * 100);
+            emitNotice(s, key, { severity: "warning", title: `Price moved · ${label}`, detail: `${old.title} is now ${money(newPrice)} (was ${money(prior.amount)}, ${newPrice > prior.amount ? "up" : "down"} ${pct}%). I kept your pick; the total is updated, so have a look before you lock.`, sources: old.sources.slice(0, 1) });
+          }
+        } else if (Math.round(newPrice) !== Math.round(prior.amount)) {
+          emitNotice(s, key, { severity: "info", title: `Price moved · ${label}`, detail: `${old.title} is now ${money(newPrice)} (was ${money(prior.amount)}). Still within range, so I kept your pick.`, sources: old.sources.slice(0, 1) });
+        }
       }
+      return;
+    }
+    if (prior.recheck) {
+      // A re-check that did not find the pick again says nothing about the pick: keep it and say the price is unconfirmed.
+      restore(null);
+      s.event("decision.restored", { slotId: slot.slotId, optionId: old.id, recheck: true, confirmed: false });
+      s.meta.lockRecheck?.moved.push(slot.slotId);
+      emitNotice(s, `recheck:${slot.slotId}:${slot.inputsHash}`, { severity: "warning", title: `Couldn't confirm the price · ${label}`, detail: `A fresh search did not list ${old.title} again, so its price (${prior.amount != null ? money(prior.amount) : "as shown"}) is unconfirmed. I kept your pick; reopen it to see what is on offer now.` });
       return;
     }
     old.status = "expired"; old.role = null;
@@ -243,6 +255,29 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
   slot.status = "options_ready";
   slot.decision = null;
   buildOptionsCard(s, slot.slotId);
+}
+
+/**
+ * Every flight candidate failed the sanity checks. First time: one automatic re-run with the reasons as constraints.
+ * Second time: the slot fails with a notice that offers a retry or "I'll book flights myself".
+ */
+function onFlightsUnusable(s: TripState, task: TaskRec, slot: SlotRec, reasons: string[]): void {
+  const meta = s.slotMeta(slot.slotId);
+  if ((meta.guard ?? []).length === 0) {
+    meta.guard = reasons.slice(0, 6);
+    // The guard is part of the slot's inputs, so the planner issues a new task on this same tick.
+    slot.inputsHash = null;
+    if (slot.status !== "stale") slot.status = "empty";
+    s.event("flights.retry", { slotId: slot.slotId, reasons: meta.guard });
+    return;
+  }
+  const example = reasons[0] ? ` For example: ${reasons[0]}` : "";
+  failSlot(s, slot, task, {
+    title: "Flights need a second look",
+    detail: `Twice in a row, every itinerary the search returned failed the sanity checks for this route.${example} Try again, or book flights yourself and I'll plan around them.`,
+    // A decided flight survives a failed re-check only if it still makes sense for the trip as it is now.
+    keepDecision: (o) => { const R = workingRoute(s); return !!R && o.data.kind === "flights" && checkFlight(o.data, flightCheckContext(s.trip.brief, R.data)).ok; },
+  });
 }
 
 function onCurator(s: TripState, task: TaskRec, out: AgentOutput<"experience_curator">): void {
@@ -397,24 +432,57 @@ export function applyFailure(s: TripState, task: TaskRec, error: string): void {
         const R = workingRoute(s);
         if (!R || task.key !== taskKey("experience_curator", "days", curatorKey(s, R.data))) return;
       } else if (!isCurrent(task, slot)) return;
-      const label = s.slotMeta(slot.slotId).label;
-      if (slot.status === "stale" && isDecidedOption(s, slot)) {
-        // Could not re-check: keep what was decided and say so.
-        slot.status = "decided";
-        s.slotMeta(slot.slotId).prior = null;
-        emitNotice(s, `recheck:${slot.slotId}:${slot.inputsHash}`, { severity: "warning", title: `Couldn't re-check ${label}`, detail: "I kept your earlier pick, but its price and availability are not confirmed for the new plan. Reopen it to look again." });
-        return;
-      }
-      retireSlotCards(s, slot.slotId);
-      slot.status = "failed";
-      s.event("slot.failed", { slotId: slot.slotId, agent: task.agent });
-      if (!slot.required) return;
-      const choices = [{ value: "retry", label: "Try again" }];
-      const actions: Record<string, unknown> = { retry: { type: "reopen", slotId: slot.slotId } };
-      if (slot.kind !== "route") { choices.push({ value: "skip", label: "Skip for now" }); actions.skip = { type: "waive", slotId: slot.slotId }; }
-      emitNotice(s, `failed:${slot.slotId}:${slot.inputsHash}:${task.id}:${task.finishedAt ?? ""}`, { severity: "warning", title: `${label} research hit a snag`, detail: "The search did not come back with usable results.", choices }, { actions }, slot.slotId);
+      failSlot(s, slot, task, failureText(s, slot, error));
     }
   }
+}
+
+/** Plain words for why research failed, so the notice says what happened and what to do next. */
+function failureText(s: TripState, slot: SlotRec, error: string): { title: string; detail: string } {
+  const label = s.slotMeta(slot.slotId).label;
+  const e = error.toLowerCase();
+  const own = slot.kind === "flights" ? " You can also book flights yourself and I'll plan around them." : slot.kind === "stay" ? " You can also bring your own booking." : "";
+  if (/refus|declin/.test(e)) return { title: `${label}: the search was declined`, detail: `The research model declined this request, so trying the same thing again is unlikely to help. Reword the trip (or the refinement you added) and try again.${own}` };
+  if (/no origin|origin airport|home airport/.test(e)) return { title: `${label}: where are you flying from?`, detail: "Flights cannot be searched without a home airport or city. Set it in the brief and try again." };
+  if (/api[_ ]?key|not set|config|unauthori|401|403/.test(e)) return { title: `${label}: research is not available right now`, detail: `The research service is not configured or rejected the request, so nothing was searched. Try again in a moment.${own}` };
+  if (/timed out|timeout|no result after/.test(e)) return { title: `${label} research took too long`, detail: `The search ran out of time before it had usable results. Trying again usually works.${own}` };
+  if (/already rejected/.test(e)) return { title: `${label}: nothing new to show`, detail: `Everything the search found matched something you already turned down. Try again with a different steer.${own}` };
+  if (/invalid output|validation|invalid input/.test(e)) return { title: `${label} research came back unusable`, detail: `The results did not pass the checks every option has to pass, so none are shown. Trying again usually works.${own}` };
+  return { title: `${label} research hit a snag`, detail: `The search did not come back with usable results.${own}` };
+}
+
+/**
+ * A slot's research failed for good (after retries). A decided slot that was only being re-checked keeps its
+ * decision with a warning; anything else becomes `failed` with a notice that always offers a way forward.
+ */
+function failSlot(s: TripState, slot: SlotRec, task: TaskRec, text: { title: string; detail: string; keepDecision?: (o: OptionRec) => boolean }): void {
+  const label = s.slotMeta(slot.slotId).label;
+  if (slot.status === "stale" && isDecidedOption(s, slot)) {
+    const old = s.option(slot.decision?.optionId);
+    if (!old || !text.keepDecision || text.keepDecision(old)) {
+      // Could not re-check: keep what was decided and say so.
+      slot.status = "decided";
+      s.slotMeta(slot.slotId).prior = null;
+      emitNotice(s, `recheck:${slot.slotId}:${slot.inputsHash}`, { severity: "warning", title: `Couldn't re-check ${label}`, detail: "I kept your earlier pick, but its price and availability are not confirmed for the new plan. Reopen it to look again." });
+      return;
+    }
+    old.status = "expired"; old.role = null;
+    slot.decision = null;
+    s.slotMeta(slot.slotId).prior = null;
+    s.event("slot.reopened", { slotId: slot.slotId, reason: "no_longer_holds" });
+  }
+  retireSlotCards(s, slot.slotId);
+  slot.status = "failed";
+  s.event("slot.failed", { slotId: slot.slotId, agent: task.agent });
+  if (!slot.required) return;
+  const choices = [{ value: "retry", label: "Try again" }];
+  const actions: Record<string, unknown> = { retry: { type: "reopen", slotId: slot.slotId } };
+  if (slot.kind === "flights" || slot.kind === "stay") {
+    choices.push({ value: "own", label: slot.kind === "flights" ? "I'll book flights myself" : "I'll book this stay myself" });
+    actions.own = { type: "bring_own", slotId: slot.slotId, details: { note: "Booked by the traveler" } };
+  }
+  if (slot.kind !== "route") { choices.push({ value: "skip", label: "Skip for now" }); actions.skip = { type: "waive", slotId: slot.slotId }; }
+  emitNotice(s, `failed:${slot.slotId}:${slot.inputsHash}:${task.id}:${task.finishedAt ?? ""}`, { severity: "warning", title: text.title, detail: text.detail, choices }, { actions }, slot.slotId);
 }
 
 const isDecidedOption = (s: TripState, slot: SlotRec): boolean => !!slot.decision && (slot.decision.optionId == null || s.option(slot.decision.optionId)?.status === "chosen");

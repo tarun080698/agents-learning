@@ -1,6 +1,7 @@
 import type { DestinationPack } from "@trip/protocol";
 import { DUEL_BANK, type DuelSpec } from "./duels";
 import { VIETNAM_PHOTOS, vietnam } from "./packs/vietnam";
+import { registerPlaceNames } from "./places";
 
 export { DUEL_BANK, type DuelSpec };
 export { VIETNAM_PHOTOS };
@@ -37,6 +38,8 @@ function terms(entry: PackEntry): string[] {
 }
 
 const INDEX = PACKS.map((entry) => ({ pack: entry.pack, terms: terms(entry) }));
+// Pack destinations and bases are place names in their own right ("Hoi An", "Ha Long Bay").
+for (const { pack } of PACKS) registerPlaceNames([pack.destination, pack.country, ...pack.bases.map((b) => b.name), ...pack.bases.map((b) => b.name.replace(/\s*\(.*\)/, ""))]);
 
 /** Synchronous lookup in bundled packs by free-text destination ("Vietnam", "vietnam trip", "Hoi An"). */
 export function findPack(query: string): DestinationPack | null {
@@ -55,3 +58,9 @@ export function getPack(id: string): DestinationPack | null {
 export function listPacks(): { id: string; destination: string; country: string; version: number }[] {
   return PACKS.map(({ pack }) => ({ id: pack.id, destination: pack.destination, country: pack.country, version: pack.version }));
 }
+
+export {
+  AIRPORTS, FLIGHT_RULES, METRO_AIRPORTS, ROUTE_CHECK_PREFIX, airportOf, airportTransferMinutes, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts,
+  maxStopsFor, metroAirports, nearestAirport, nonstopHours, sameMetro, type Airport, type Point,
+} from "./airports";
+export { cleanPlaceName, findPlaceMentions, locatePlace, normalizePlace, reconcileOrigin, resolveOrigin, type LocatedPlace, type OriginRef, type PlaceMention } from "./places";

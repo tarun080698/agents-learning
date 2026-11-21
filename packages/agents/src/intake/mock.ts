@@ -1,10 +1,10 @@
-import { findPack } from "@trip/knowledge";
 import type { Assumption, Blocker } from "@trip/protocol";
 import { defaultCap } from "../shared/brief";
 import { addDays, diffDays, parseDates, shortDate } from "../shared/dates";
-import { airportForCity, cityForAirport, findGazetteer } from "../shared/gazetteer";
+import { resolveOrigin } from "@trip/knowledge";
 import { numberWord, wordToNumber } from "../shared/text";
 import type { MockFn } from "../shared/types";
+import { parsePlaces, tidyPlaces } from "./places";
 
 const NUM = "(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|a|an)";
 
@@ -45,18 +45,6 @@ function parseTravelers(text: string): { adults: number; children: number; label
   return { adults: a, children, label };
 }
 
-function parseOrigin(text: string): { city: string | null; airport: string | null } | null {
-  const code = text.match(/\b(?:from|out of|departing|leaving)\s+([A-Z]{3})\b/);
-  if (code) return { city: cityForAirport(code[1]!), airport: code[1]! };
-  const city = text.match(/\b(?:from|out of|departing from|leaving from|based in|live in)\s+((?:[A-Z][\p{L}.]+)(?:\s+[A-Z][\p{L}.]+){0,2})/u);
-  if (city) {
-    const name = city[1]!.trim();
-    const airport = airportForCity(name);
-    if (airport || !/^(January|February|March|April|May|June|July|August|September|October|November|December|The)\b/.test(name)) return { city: name, airport };
-  }
-  return null;
-}
-
 function parseBudget(text: string): { cap: number | null; level: "low" | "mid" | "high" | null } {
   const t = text.toLowerCase();
   let cap: number | null = null;
@@ -84,22 +72,13 @@ function memoryValue(memories: { key: string; value: unknown }[], test: RegExp):
   return memories.find((m) => test.test(m.key))?.value;
 }
 
-function destinationFrom(prompt: string): { query: string; country: string | null; packId: string | null } | null {
-  const pack = findPack(prompt);
-  if (pack) return { query: pack.destination, country: pack.country, packId: pack.id };
-  const gaz = findGazetteer(prompt);
-  if (gaz) return { query: gaz.name, country: gaz.country, packId: null };
-  const m = prompt.match(/\b(?:to|in|around|visit(?:ing)?|explor(?:e|ing)|see)\s+((?:[A-Z][\p{L}'.-]+)(?:\s+[A-Z][\p{L}'.-]+){0,2})/u);
-  if (m && !/^(January|February|March|April|May|June|July|August|September|October|November|December|I|My|The|A)$/.test(m[1]!)) return { query: m[1]!, country: null, packId: null };
-  return null;
-}
-
 export const mock: MockFn<"intake"> = (input) => {
   const prompt = input.prompt.trim();
   const assumptions: Assumption[] = [];
   const patch: Record<string, unknown> = { rawPrompt: prompt };
 
-  const destination = destinationFrom(prompt);
+  const places = parsePlaces(prompt);
+  const destination = places.destination;
   if (destination) patch.destination = destination;
 
   let nights = parseNights(prompt);
@@ -115,19 +94,21 @@ export const mock: MockFn<"intake"> = (input) => {
     ? { field: "travelers", label: travelers.label, confidence: 0.9, source: "stated" }
     : { field: "travelers", label: "Solo", confidence: 0.55, source: "default" });
 
-  const statedOrigin = parseOrigin(prompt);
+  const statedOrigin = places.origin;
   const memAirport = memoryValue(input.memories, /airport|home|origin/i);
   if (statedOrigin) {
     patch.origin = statedOrigin;
     assumptions.push({ field: "origin", label: `From ${statedOrigin.airport ?? statedOrigin.city}`, confidence: 0.9, source: "stated" });
   } else if (typeof memAirport === "string" && memAirport.trim()) {
-    const code = /^[A-Za-z]{3}$/.test(memAirport.trim()) ? memAirport.trim().toUpperCase() : airportForCity(memAirport);
-    patch.origin = { city: code ? cityForAirport(code) : memAirport, airport: code };
-    assumptions.push({ field: "origin", label: `From ${code ?? memAirport}`, confidence: 0.8, source: "memory" });
-  } else {
+    const fromMemory = resolveOrigin(memAirport);
+    patch.origin = fromMemory;
+    assumptions.push({ field: "origin", label: `From ${fromMemory.airport ?? fromMemory.city ?? memAirport}`, confidence: 0.8, source: "memory" });
+  } else if (destination?.packId) {
+    // The bundled walkthrough assumes a New York traveler. For any other trip the origin is asked, never guessed.
     patch.origin = { city: "New York", airport: "JFK" };
     assumptions.push({ field: "origin", label: "From JFK", confidence: 0.4, source: "default" });
   }
+  tidyPlaces(patch, prompt);
 
   const budget = parseBudget(prompt);
   const memLevel = memoryValue(input.memories, /budget/i);
@@ -153,6 +134,7 @@ export const mock: MockFn<"intake"> = (input) => {
   const blockers: Blocker[] = [];
   if (!destination) blockers.push("destination");
   if (!dates.start) blockers.push("dates");
+  if (!patch.origin) blockers.push("origin");
   if (!nights && !blockers.includes("dates")) blockers.push("nights");
 
   const place = destination?.query ?? null;

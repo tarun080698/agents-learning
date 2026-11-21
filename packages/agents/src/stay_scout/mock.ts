@@ -2,11 +2,19 @@ import { VIETNAM_PHOTOS } from "@trip/knowledge";
 import type { Source, StayData, TraitTags } from "@trip/protocol";
 import { mockNow } from "../shared/mock";
 import { resolvePack, sourcesForBase } from "../shared/pack";
-import { normalize, slug, source } from "../shared/text";
+import { DEMO, demoSource } from "../shared/demo";
+import { normalize, slug } from "../shared/text";
 import type { MockFn } from "../shared/types";
 
 type Candidate = { id: string; title: string; data: StayData; sources: Source[] };
-interface Fixture { key: string; name: string; area: string; lat: number; lng: number; rating: number; reviews: number; price: number; walk: number; facts: string[]; tags: TraitTags }
+interface Fixture { key: string; name: string; area: string; lat: number; lng: number; rating: number | null; reviews: number | null; price: number; walk: number; facts: string[]; tags: TraitTags }
+
+/** Placeholder stays for a destination without a pack, named after the place itself and priced from the brief's budget band. */
+const DEMO_KINDS: { key: string; name: (c: string) => string; area: (c: string) => string; factor: number; walk: number; dLat: number; dLng: number; facts: string[]; tags: TraitTags }[] = [
+  { key: "centre", name: (c) => `Demo stay near ${c} centre`, area: (c) => `Central ${c}`, factor: 1, walk: 6, dLat: 0.002, dLng: -0.002, facts: ["Mid-range, walkable to the centre"], tags: { comfort: 0.6, walkability: 0.8, budget: 0.5 } },
+  { key: "budget", name: (c) => `Demo budget stay in ${c}`, area: (c) => `${c}, a few stops out`, factor: 0.55, walk: 18, dLat: -0.012, dLng: 0.009, facts: ["Lowest nightly rate of the three"], tags: { budget: 0.2, comfort: 0.4, walkability: 0.5 } },
+  { key: "boutique", name: (c) => `Demo boutique stay in ${c}`, area: (c) => `Central ${c}`, factor: 1.4, walk: 10, dLat: 0.006, dLng: 0.005, facts: ["Larger rooms, higher rate"], tags: { comfort: 0.85, budget: 0.75, novelty: 0.5, walkability: 0.65 } },
+];
 
 /** Illustrative properties (descriptive names, no real brands) placed in real neighbourhoods of each base. */
 const FIXTURES: Record<string, { areaNote: string; stays: Fixture[] }> = {
@@ -33,16 +41,17 @@ const FIXTURES: Record<string, { areaNote: string; stays: Fixture[] }> = {
   "da-nang": {
     areaNote: "My Khe for a single night: the beach is across the road, the airport is 15 minutes away and the Dragon Bridge is a short ride. The riverfront suits anyone who would rather walk to dinner and the bridges.",
     stays: [
-      { key: "beachfront-my-khe", name: "Beachfront, My Khe", area: "My Khe Beach", lat: 16.0605, lng: 108.2465, rating: 4.5, reviews: 2100, price: 65, walk: 26,
+      // Walk times here are to the My Khe seafront, the part of town this one night is planned around.
+      { key: "beachfront-my-khe", name: "Beachfront, My Khe", area: "My Khe Beach", lat: 16.0605, lng: 108.2465, rating: 4.6, reviews: 2210, price: 65, walk: 4,
         facts: ["Sea-view rooms across the road from My Khe Beach", "6 minutes by car from the Dragon Bridge", "Rooftop pool", "15 minutes to the airport"],
-        tags: { beach: 0.95, comfort: 0.7, walkability: 0.45, budget: 0.45, nightlife: 0.4, crowds: 0.5 } },
-      { key: "city-hotel", name: "City hotel, Hai Chau", area: "Han riverfront (Hai Chau)", lat: 16.0672, lng: 108.2218, rating: 4.2, reviews: 1500, price: 38, walk: 5,
-        facts: ["5-min walk to Han Market and the riverfront", "10 minutes to the airport", "Plain, clean rooms"],
-        tags: { budget: 0.15, walkability: 0.8, comfort: 0.4, culture: 0.4, beach: 0.1, crowds: 0.6 } },
-      { key: "riverside-loft", name: "Riverside loft, Han River", area: "Han riverfront (Hai Chau)", lat: 16.0655, lng: 108.2298, rating: 4.6, reviews: 340, price: 88, walk: 9,
+        tags: { beach: 0.7, comfort: 0.7, walkability: 0.7, budget: 0.45, nightlife: 0.4, crowds: 0.5 } },
+      { key: "city-hotel", name: "City hotel, Hai Chau", area: "Han riverfront (Hai Chau)", lat: 16.0672, lng: 108.2218, rating: 4.4, reviews: 1500, price: 38, walk: 32,
+        facts: ["5-min walk to Han Market and the riverfront", "A 10-minute ride to the beach", "10 minutes to the airport", "Plain, clean rooms"],
+        tags: { budget: 0.15, walkability: 0.5, comfort: 0.35, culture: 0.4, beach: 0.1, crowds: 0.6 } },
+      { key: "riverside-loft", name: "Riverside loft, Han River", area: "Han riverfront (Hai Chau)", lat: 16.0655, lng: 108.2298, rating: 4.6, reviews: 340, price: 88, walk: 24,
         facts: ["Floor-to-ceiling view of the Dragon Bridge", "Kitchenette and a washing machine", "10-min walk to the bridge's head for the weekend show"],
-        tags: { comfort: 0.8, novelty: 0.6, walkability: 0.7, budget: 0.65, nightlife: 0.55, beach: 0.3 } },
-      { key: "an-thuong-guesthouse", name: "Surf-side guesthouse, An Thuong", area: "An Thuong", lat: 16.0498, lng: 108.2445, rating: 4.4, reviews: 760, price: 45, walk: 30,
+        tags: { comfort: 0.8, novelty: 0.6, walkability: 0.6, budget: 0.65, nightlife: 0.55, beach: 0.3 } },
+      { key: "an-thuong-guesthouse", name: "Surf-side guesthouse, An Thuong", area: "An Thuong", lat: 16.0498, lng: 108.2445, rating: 4.3, reviews: 760, price: 45, walk: 16,
         facts: ["Two blocks from the sand", "Cafes and bars on the doorstep", "Board and bike rental downstairs"],
         tags: { beach: 0.8, nightlife: 0.65, budget: 0.25, walkability: 0.6, comfort: 0.45, novelty: 0.4 } },
     ],
@@ -69,15 +78,26 @@ export const mock: MockFn<"stay_scout"> = (input) => {
   const pack = resolvePack(null, brief);
   const packBase = pack?.bases.find((b) => b.id === base.id) ?? null;
   const checkedAt = mockNow();
-  const sources: Source[] = pack && packBase ? sourcesForBase(pack, base.id, 2) : [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, checkedAt)];
+  // Without a pack nothing is known about this place: the stays are demo placeholders and say so.
+  const demo = !pack || !packBase;
+  const sources: Source[] = demo ? [demoSource(base.name, checkedAt)] : sourcesForBase(pack, base.id, 2);
   const mid = budgetPerNight.max > 0 ? (budgetPerNight.min + budgetPerNight.max) / 2 : 80;
 
   let fixtures: Fixture[];
   let areaNote: string;
-  const known = FIXTURES[base.id];
+  const known = demo ? undefined : FIXTURES[base.id];
   if (known) {
     fixtures = known.stays;
     areaNote = known.areaNote;
+  } else if (demo) {
+    const located = base.lat !== 0 || base.lng !== 0;
+    fixtures = DEMO_KINDS.map((kind) => ({
+      key: slug(`demo-${kind.key}`), name: kind.name(base.name), area: kind.area(base.name),
+      lat: located ? base.lat + kind.dLat : 0, lng: located ? base.lng + kind.dLng : 0,
+      rating: null, reviews: null, price: Math.max(18, Math.round((mid * kind.factor) / 5) * 5), walk: kind.walk,
+      facts: [`${DEMO}: a placeholder, not a real property`, ...kind.facts], tags: kind.tags,
+    }));
+    areaNote = `${DEMO}: placeholder stays around the centre of ${base.name}. No property, price or rating was looked up.`;
   } else {
     const areas = packBase?.areas.length ? packBase.areas : [
       { name: `Central ${base.name}`, character: "Walkable to the main sights.", lat: base.lat + 0.002, lng: base.lng - 0.002 },

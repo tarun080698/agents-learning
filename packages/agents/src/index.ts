@@ -1,5 +1,5 @@
 import { AGENT_IO, type AgentId, type AgentRunContext, type AgentRunResult } from "@trip/protocol";
-import { AgentAbortedError, AgentConfigError, AgentError, AgentInputError, AgentTimeoutError } from "./errors";
+import { AgentAbortedError, AgentConfigError, AgentError, AgentInputError, AgentTimeoutError, attachUsage, usageOfError } from "./errors";
 import { AGENT_META } from "./meta";
 import { runMock } from "./mocks";
 
@@ -52,9 +52,10 @@ export async function runAgent<A extends AgentId>(agent: A, input: unknown, ctx:
   try {
     return await runReal(agent, parsed.data, { ...ctx, signal: controller.signal });
   } catch (error) {
-    if (timedOut) throw new AgentTimeoutError(agent, meta.timeoutMs);
-    if (ctx.signal?.aborted) throw new AgentAbortedError(agent);
-    throw error;
+    const spent = usageOfError(error);
+    const wrapped = timedOut ? new AgentTimeoutError(agent, meta.timeoutMs) : ctx.signal?.aborted ? new AgentAbortedError(agent) : null;
+    if (wrapped && spent) attachUsage(wrapped, spent);
+    throw wrapped ?? error;
   } finally {
     clearTimeout(timer);
     ctx.signal?.removeEventListener("abort", onAbort);

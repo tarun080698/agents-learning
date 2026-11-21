@@ -40,7 +40,7 @@ export interface WorkerApi {
   /** Validates output with AGENT_IO[agent].out, then runs the engine tick (rank, plan, direct). Discards if cancelled. */
   completeTask(db: Db, args: { taskId: string; output: unknown; usage?: Record<string, unknown> }): Promise<void>;
   /** attempt < maxAttempts && retryable -> re-enqueue; otherwise slot becomes `failed`. */
-  failTask(db: Db, args: { taskId: string; error: string; retryable: boolean }): Promise<void>;
+  failTask(db: Db, args: { taskId: string; error: string; retryable: boolean; usage?: Record<string, unknown> }): Promise<void>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -70,6 +70,8 @@ export interface Algos {
     pace: "relaxed" | "moderate" | "packed";
     energyBudgetByDay?: Record<number, number>; drop?: string[]; pin?: { activityId: string; dayIndex: number }[];
     travelMinutes?: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => number; // default: haversine at 25 km/h + 10 min
+    /** Measured road minutes airport -> first stay and last stay -> airport. Default: distance at 35 km/h + 15 min (min 20) when the airport is known, else 45. */
+    airportTransferMin?: { arrival?: number | null; departure?: number | null };
   }): { days: DayPlan[]; unusedActivityIds: string[] };
 
   computeBudget(args: { brief: Brief; slots: Slot[]; options: TripOption[] }): BudgetSummary;

@@ -128,6 +128,14 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(flightsCard.payload.title).toBe("Flights · JFK ⇄ DAD");
     const icn = optionByTitle(v, flightsCard.payload.optionIds, "via ICN");
     expect(icn.role).toBe("best_fit");
+    // The $940 fare lands at 22:15 and loses day one, so it is the value pick, not the best fit.
+    expect(optionByTitle(v, flightsCard.payload.optionIds, "via TPE").role).toBe("best_value");
+    // The two-day "Seoul stopover" fails the sanity checks in code and is never stored or shown.
+    expect(flightsCard.payload.optionIds.map((id) => v.options[id]?.title)).toEqual(["1 stop via ICN", "1 stop via TPE", "1 stop via HKG"]);
+    const dropped = (await events(tripId)).filter((e) => e.type === "flights.rejected");
+    expect(dropped).toHaveLength(1);
+    expect(JSON.stringify(dropped[0]?.payload)).toContain("Seoul stopover");
+    expect((await db`select count(*)::int as n from options where trip_id = ${tripId} and title = 'Seoul stopover'`)[0]?.n).toBe(0);
     expect(icn.sources.length).toBeGreaterThan(0);
     await act(tripId, { type: "choose", slotId: "flights", optionId: flightsCard.payload.pickId });
     v = await view(tripId);
@@ -264,8 +272,8 @@ describe("guided journey: Vietnam, 4 nights", () => {
     const spine = v.feed.filter((c) => ["ask", "options", "day_plan", "dining", "checklist", "review", "reveal"].includes(c.payload.type)).map((c) => (c.payload.type === "options" ? c.payload.slotId : c.payload.type));
     expect(spine).toEqual(["ask", "route", "flights", "stay:hoi-an", "stay:da-nang", "day_plan", "dining", "checklist", "review", "reveal"]);
 
-    // Locked means locked.
-    const denied = await engine.dispatch(db, { tripId, userId: USER, action: { type: "reopen", slotId: "flights" } });
+    // Locked means locked: nothing is decided or skipped on a locked trip (an explicit edit reopens it; see hardening tests).
+    const denied = await engine.dispatch(db, { tripId, userId: USER, action: { type: "waive", slotId: "flights" } });
     expect(denied.ok).toBe(false);
     const stranger = await engine.dispatch(db, { tripId, userId: "00000000-0000-4000-8000-000000000000", action: { type: "undo" } });
     expect(stranger).toEqual({ ok: false, error: "Trip not found." });

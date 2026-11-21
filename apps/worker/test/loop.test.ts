@@ -1,3 +1,4 @@
+import { usageOfError } from "@trip/agents";
 import type { AgentId, AgentRunContext, AgentRunResult } from "@trip/protocol";
 import { describe, expect, it } from "vitest";
 import { redact, runWorker, type ClaimedTaskLike, type CostRow, type WorkerApiLike, type WorkerDeps } from "../src/loop";
@@ -11,7 +12,7 @@ class FakeEngine implements WorkerApiLike<FakeDb> {
   tasks = new Map<string, ClaimedTaskLike>();
   archived: number[] = [];
   completed: { taskId: string; output: unknown; usage?: Record<string, unknown> }[] = [];
-  failed: { taskId: string; error: string; retryable: boolean }[] = [];
+  failed: { taskId: string; error: string; retryable: boolean; usage?: Record<string, unknown> }[] = [];
   progress: [string, string][] = [];
   reads: { qty: number; vtSeconds: number }[] = [];
   failComplete = new Set<string>();
@@ -40,7 +41,7 @@ class FakeEngine implements WorkerApiLike<FakeDb> {
     if (this.failComplete.has(args.taskId)) throw new Error("output failed validation");
     this.completed.push(args);
   }
-  async failTask(_db: FakeDb, args: { taskId: string; error: string; retryable: boolean }) {
+  async failTask(_db: FakeDb, args: { taskId: string; error: string; retryable: boolean; usage?: Record<string, unknown> }) {
     this.failed.push(args);
   }
 }
@@ -132,6 +133,30 @@ describe("worker loop", () => {
     expect(engine.failed.find((f) => f.taskId === c)).toMatchObject({ retryable: true });
     expect(h.costs).toHaveLength(0);
     expect(JSON.stringify(h.logs)).not.toContain("abc123DEF");
+  });
+
+  it("writes a cost row for a failed run with the usage it had accumulated", async () => {
+    const engine = new FakeEngine();
+    const refused = engine.add("flight_scout");
+    const plain = engine.add("stay_scout");
+    const h = harness(engine, async (agent) => {
+      if (agent === "flight_scout") {
+        // What the agents package does in real mode: the error carries the meter.
+        const e = new Error("flight_scout: the model declined this request") as Error & { usage?: unknown };
+        e.name = "Fatal";
+        e.usage = usage(0.0421);
+        throw e;
+      }
+      throw new Error("network down before any request");
+    }, { usageOfError });
+    await h.until(() => engine.archived.length === 2);
+    h.controller.abort();
+    await h.done;
+    expect(h.costs).toEqual([{ taskId: refused, tripId: "trip-1", agent: "flight_scout", usage: usage(0.0421) }]);
+    const failed = engine.failed.find((f) => f.taskId === refused);
+    expect(failed).toMatchObject({ retryable: false, usage: { usd: 0.0421, inputTokens: 10, searches: 1, failed: true } });
+    expect(engine.failed.find((f) => f.taskId === plain)?.usage).toBeUndefined(); // nothing was spent, nothing is recorded
+    expect(h.logs.find(([event, f]) => event === "task.failed" && f.task === refused)?.[1]).toMatchObject({ usd: 0.0421 });
   });
 
   it("never runs more than `concurrency` tasks at once and drains the queue", async () => {

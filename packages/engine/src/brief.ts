@@ -1,7 +1,7 @@
 import { findPack } from "@trip/knowledge";
 import { Brief } from "@trip/protocol";
 import type { Blocker } from "@trip/protocol";
-import { AIRPORTS, resolveOrigin } from "./airports";
+import { cleanPlaceName, reconcileOrigin } from "./airports";
 import { addDays, diffDays, fmtRange, monthChips, todayIso } from "./dates";
 import { EngineError } from "./errors";
 import { decide, emitCard, isSettled, retireCard, type CardInput } from "./ops";
@@ -17,11 +17,16 @@ export function deepMerge(base: unknown, patch: unknown): unknown {
   return out;
 }
 
-/** Deterministic clean-up after any brief change: pack id, origin airport, and dates <-> nights consistency. */
+/**
+ * Deterministic clean-up after any brief change: the destination is a clean place name (never a sentence fragment),
+ * the origin's city and airport agree (the airport wins), a pack is attached when one exists, and dates and nights
+ * are consistent.
+ */
 export function normalizeBrief(brief: Brief, prefer: "dates" | "nights" = "dates"): Brief {
   const b: Brief = structuredClone(brief);
   if (b.destination) {
-    if (!b.destination.query.trim()) b.destination = null;
+    b.destination.query = cleanPlaceName(b.destination.query);
+    if (!b.destination.query) b.destination = null;
     else if (!b.destination.packId) {
       let pack: ReturnType<typeof findPack> = null;
       try { pack = findPack(b.destination.query); } catch { pack = null; }
@@ -29,14 +34,8 @@ export function normalizeBrief(brief: Brief, prefer: "dates" | "nights" = "dates
     }
   }
   if (b.origin) {
-    if (!b.origin.airport && b.origin.city) {
-      const r = resolveOrigin(b.origin.city);
-      b.origin = { city: r.city ?? b.origin.city, airport: r.airport };
-    } else if (b.origin.airport) {
-      b.origin.airport = b.origin.airport.toUpperCase();
-      b.origin.city = b.origin.city ?? AIRPORTS[b.origin.airport]?.city ?? null;
-    }
-    if (!b.origin.airport && !b.origin.city) b.origin = null;
+    const r = reconcileOrigin(b.origin);
+    b.origin = r.airport || r.city ? r : null;
   }
   const d = b.dates;
   if (!d.start) d.end = null;
@@ -50,6 +49,12 @@ export function mergeBrief(brief: Brief, patch: Record<string, unknown>): Brief 
   const { rawPrompt: _ignored, ...rest } = patch;
   const merged = Brief.safeParse(deepMerge(brief, rest));
   if (!merged.success) throw new EngineError("invalid_brief", "That change does not fit the trip brief.");
+  // Naming only a new city (or only a new airport) replaces the other half instead of fighting with it.
+  if (isObj(patch.origin) && merged.data.origin) {
+    const named = (k: string): boolean => typeof (patch.origin as Record<string, unknown>)[k] === "string" && String((patch.origin as Record<string, unknown>)[k]).trim() !== "";
+    if (named("city") && !named("airport")) merged.data.origin.airport = null;
+    else if (named("airport") && !named("city")) merged.data.origin.city = null;
+  }
   const d = isObj(patch.dates) ? patch.dates : null;
   return normalizeBrief(merged.data, d && d.end != null ? "dates" : "nights");
 }

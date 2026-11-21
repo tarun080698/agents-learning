@@ -1,7 +1,7 @@
 import type { DayPlan, DiningPick } from "@trip/protocol";
 import { mockNow } from "../shared/mock";
 import { resolvePack, sourcesForBase } from "../shared/pack";
-import { source } from "../shared/text";
+import { DEMO, demoSource } from "../shared/demo";
 import type { MockFn } from "../shared/types";
 
 interface Spot { key: string; baseId: string; name: string; lat: number; lng: number; dish: string; why: string; meal: DiningPick["meal"]; level: DiningPick["priceLevel"]; cost: number; booking: boolean; rating: number; veg: boolean }
@@ -21,6 +21,13 @@ const SPOTS: Spot[] = [
   { key: "banh-xeo-ba-duong", baseId: "da-nang", name: "Banh Xeo Ba Duong", lat: 16.057, lng: 108.216, dish: "Banh xeo and nem lui", why: "Crisp central-style pancakes at the end of an alley; busy and quick.", meal: "dinner", level: "$", cost: 6, booking: false, rating: 4.4, veg: false },
   { key: "han-market-food-court", baseId: "da-nang", name: "Han Market food stalls", lat: 16.0685, lng: 108.2243, dish: "Bun cha ca (fish-cake noodle soup)", why: "Breakfast inside the market you are already visiting, before the airport.", meal: "breakfast", level: "$", cost: 2, booking: false, rating: 4.1, veg: false },
 ];
+
+/** Demo meal prices per adult, by budget level. */
+const DEMO_MEAL_USD: Record<"low" | "mid" | "high", Record<DiningPick["meal"], number>> = {
+  low: { breakfast: 8, lunch: 12, dinner: 20, snack: 6 },
+  mid: { breakfast: 14, lunch: 22, dinner: 40, snack: 9 },
+  high: { breakfast: 28, lunch: 45, dinner: 95, snack: 15 },
+};
 
 const MEALS_BY_POSITION: DiningPick["meal"][][] = [["lunch", "dinner"], ["lunch", "dinner"], ["lunch"], ["lunch", "dinner"], ["breakfast"]];
 
@@ -43,6 +50,7 @@ export const mock: MockFn<"food_scout"> = (input) => {
   const diet = brief.hard.dietary.join(" ").toLowerCase();
   const vegOnly = /vegan|vegetarian/.test(diet);
   const pool = SPOTS.filter((s) => !vegOnly || s.veg);
+  const party = Math.max(1, brief.travelers.adults + brief.travelers.children * 0.6);
   const used = new Set<string>();
   const picks: DiningPick[] = [];
   const plan: DayPlan[] = days.length > 0 ? days : route.bases.map((b, i) => ({ index: i, date: brief.dates.start ?? "1970-01-01", baseId: b.id, title: b.name, summary: "", items: [] }));
@@ -61,15 +69,16 @@ export const mock: MockFn<"food_scout"> = (input) => {
         picks.push({
           id: `dining-${spot.key}`, dayIndex: day.index, meal, name: spot.name, placeId: null, lat: spot.lat, lng: spot.lng, dish: spot.dish, why: spot.why,
           priceLevel: spot.level, estCost: Math.round(spot.cost * Math.max(1, brief.travelers.adults + brief.travelers.children * 0.6)), needsBooking: spot.booking, rating: spot.rating, photos: [],
-          sources: pack ? sourcesForBase(pack, spot.baseId, 1) : [source("https://en.wikivoyage.org/wiki/Vietnam", "Vietnam travel guide (Wikivoyage)", retrievedAt)],
+          sources: pack ? sourcesForBase(pack, spot.baseId, 1) : [demoSource(base.name, retrievedAt)],
         });
       } else if (!SPOTS.some((s) => s.baseId === day.baseId)) {
         const dish = pack?.dishes.find((d) => d.where.toLowerCase().includes(base.name.toLowerCase().split(" ")[0]!)) ?? null;
+        const near = (anchor?.title ?? base.name).replace(/^Demo:\s*/i, "");
         picks.push({
-          id: `dining-day-${day.index + 1}-${meal}`, dayIndex: day.index, meal, name: `Local ${meal} near ${anchor?.title ?? base.name}`, placeId: null, lat: here.lat, lng: here.lng,
-          dish: dish?.name ?? null, why: dish ? `${dish.note} Venue to be confirmed on the day.` : `A placeholder for ${meal} close to that day's route; venue to be confirmed.`,
-          priceLevel: "$", estCost: null, needsBooking: false, rating: null, photos: [],
-          sources: pack ? sourcesForBase(pack, day.baseId, 1) : [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, retrievedAt)],
+          id: `dining-day-${day.index + 1}-${meal}`, dayIndex: day.index, meal, name: `Demo ${meal} spot near ${near}`, placeId: null, lat: here.lat, lng: here.lng,
+          dish: dish?.name ?? null, why: `${DEMO}: a placeholder for ${meal} close to that day's route. No venue was looked up.${dish ? ` ${dish.note}` : ""}`,
+          priceLevel: brief.budget.level === "high" ? "$$$" : brief.budget.level === "low" ? "$" : "$$", estCost: Math.round(DEMO_MEAL_USD[brief.budget.level][meal] * party), needsBooking: false, rating: null, photos: [],
+          sources: pack ? sourcesForBase(pack, day.baseId, 1) : [demoSource(base.name, retrievedAt)],
         });
       }
     }
@@ -78,10 +87,10 @@ export const mock: MockFn<"food_scout"> = (input) => {
   if (picks.length === 0) {
     const base = route.bases[0]!;
     picks.push({
-      id: "dining-first-night", dayIndex: 0, meal: "dinner", name: `First-night dinner in ${base.name}`, placeId: null, lat: base.lat, lng: base.lng, dish: null,
-      why: vegOnly ? "No vegetarian venue is on file for this base yet; one will be confirmed before you travel." : "A placeholder until venues are confirmed.",
+      id: "dining-first-night", dayIndex: 0, meal: "dinner", name: `Demo first-night dinner in ${base.name}`, placeId: null, lat: base.lat, lng: base.lng, dish: null,
+      why: `${DEMO}: ${vegOnly ? "no vegetarian venue is on file for this base" : "a placeholder"}. No venue was looked up.`,
       priceLevel: "$", estCost: null, needsBooking: false, rating: null, photos: [],
-      sources: [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, retrievedAt)],
+      sources: [demoSource(base.name, retrievedAt)],
     });
   }
 

@@ -1,7 +1,9 @@
+import { AIRPORTS, locatePlace } from "@trip/knowledge";
 import type { ChecklistItem, Source } from "@trip/protocol";
 import { addDays, isIsoDate, monthName, monthOf, shortDate } from "../shared/dates";
 import { mockNow } from "../shared/mock";
 import { resolvePack } from "../shared/pack";
+import { DEMO, demoPlaceName, demoSource } from "../shared/demo";
 import { source } from "../shared/text";
 import type { MockFn } from "../shared/types";
 
@@ -66,13 +68,28 @@ export const mock: MockFn<"logistics_officer"> = (input) => {
       }
     }
   } else {
-    items.push(
-      { id: "entry-rules", category: "entry", title: `Entry rules for ${place}`, detail: `Check visa and passport-validity rules for ${passport} passport holders on the official government page before booking. Most countries want six months of validity beyond arrival.`, deadline: start ? addDays(start, -21) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [stateDept] },
-      { id: "esim", category: "connectivity", title: "eSIM or roaming plan", detail: "Install a data eSIM before you fly so maps and messaging work on landing.", deadline: null, cost: 20, choices: ["add", "skip"], choice: null, sources: [stateDept] },
-      { id: "money", category: "money", title: "Money · a card with no foreign fees plus some cash", detail: "Tell your bank you are travelling and carry a backup card.", deadline: null, cost: null, choices: [], choice: null, sources: [stateDept] },
-      { id: "insurance", category: "insurance", title: "Travel insurance", detail: "Medical cover with evacuation is strongly advised.", deadline: start, cost: 45, choices: ["add", "skip"], choice: null, sources: [stateDept] },
-      { id: "health", category: "health", title: "Health · check recommended vaccines", detail: "Look up the destination on the CDC Travelers' Health site at least a month ahead.", deadline: start ? addDays(start, -28) : null, cost: null, choices: [], choice: null, sources: [cdc] },
-    );
+    // No pack: a generic list shaped by the brief itself (domestic or international), marked as demo data.
+    const city = demoPlaceName(brief, route);
+    const demo = demoSource(city, at);
+    const homeCountry = AIRPORTS[(brief.origin?.airport ?? "").toUpperCase()]?.country ?? null;
+    const awayCountry = AIRPORTS[route.entryAirport.toUpperCase()]?.country ?? locatePlace(brief.destination?.query ?? "")?.country ?? null;
+    const domestic = !!homeCountry && homeCountry === awayCountry;
+    if (domestic) {
+      items.push(
+        { id: "id-check", category: "entry", title: "Photo ID for the flight", detail: `${DEMO}: a domestic trip, so no passport control. Check that the ID you fly with is valid and accepted for air travel.`, deadline: start ? addDays(start, -7) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [demo] },
+        { id: "airport-transfer", category: "transport", title: `Getting from ${route.entryAirport} into ${city}`, detail: `${DEMO}: decide between public transport and a taxi before you land. Nothing was looked up for this airport.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
+        { id: "insurance", category: "insurance", title: "Trip cancellation cover", detail: `${DEMO}: optional for a short domestic trip. Useful if the flights or the stay are non-refundable.`, deadline: start, cost: 25, choices: ["add", "skip"], choice: null, sources: [demo] },
+        { id: "packing", category: "packing", title: start ? `Packing for ${monthName(monthOf(start))} in ${city}` : `Packing for ${city}`, detail: `${DEMO}: check the forecast a few days ahead. The weather for these dates was not looked up.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
+      );
+    } else {
+      items.push(
+        { id: "entry-rules", category: "entry", title: `Entry rules for ${place}`, detail: `${DEMO}: check visa and passport-validity rules for ${passport} passport holders on the official government page before booking. Most countries want six months of validity beyond arrival.`, deadline: start ? addDays(start, -21) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [stateDept] },
+        { id: "esim", category: "connectivity", title: "eSIM or roaming plan", detail: `${DEMO}: install a data eSIM before you fly so maps and messaging work on landing. The price is a placeholder.`, deadline: null, cost: 20, choices: ["add", "skip"], choice: null, sources: [demo] },
+        { id: "money", category: "money", title: "Money · a card with no foreign fees plus some cash", detail: `${DEMO}: tell your bank you are travelling and carry a backup card.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
+        { id: "insurance", category: "insurance", title: "Travel insurance", detail: `${DEMO}: medical cover with evacuation is strongly advised. The price is a placeholder.`, deadline: start, cost: 45, choices: ["add", "skip"], choice: null, sources: [stateDept] },
+        { id: "health", category: "health", title: "Health · check recommended vaccines", detail: `${DEMO}: look up ${place} on the CDC Travelers' Health site at least a month ahead.`, deadline: start ? addDays(start, -28) : null, cost: null, choices: [], choice: null, sources: [cdc] },
+      );
+    }
   }
 
   return {

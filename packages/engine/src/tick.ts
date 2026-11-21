@@ -4,6 +4,7 @@ import type { Db } from "./contracts";
 import type { Tx } from "./db";
 import { direct, nextActionLabel } from "./director";
 import { EngineError } from "./errors";
+import { resumeLock } from "./lock";
 import { isSettled } from "./ops";
 import { plan } from "./planner";
 import { applyResult } from "./results";
@@ -32,7 +33,9 @@ export async function settle(s: TripState, tx: Tx): Promise<void> {
       }
       continue;
     }
-    if (!direct(s)) break;
+    if (direct(s)) continue;
+    // A lock that was waiting on a price re-check completes here, then the loop runs once more for the reveal.
+    if (!resumeLock(s)) break;
   }
   const required = s.slots.filter((x) => x.required);
   s.trip.progress = { required: required.length, decided: required.filter((x) => isSettled(x)).length };

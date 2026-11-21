@@ -1,9 +1,11 @@
+import { AIRPORTS, cleanPlaceName, locatePlace, nearestAirport } from "@trip/knowledge";
 import type { Base, DestinationPack, RouteData, Source, TasteProfile, Trait } from "@trip/protocol";
 import { monthName, monthOf } from "../shared/dates";
 import { findGazetteer } from "../shared/gazetteer";
 import { mockNow } from "../shared/mock";
 import { resolvePack, sourcesForBase } from "../shared/pack";
-import { joinList, numberWord, slug, source } from "../shared/text";
+import { DEMO, demoSource } from "../shared/demo";
+import { joinList, numberWord, slug } from "../shared/text";
 import type { MockFn } from "../shared/types";
 
 type Shape = { id: string; title: string; data: RouteData; sources: Source[] };
@@ -100,43 +102,43 @@ function packShapes(pack: DestinationPack, nights: number, month: number | null,
   return { shapes, recommendedId: rec.id, because };
 }
 
+/**
+ * No pack for this destination: two demo shapes built from the brief itself. One base at the destination's own
+ * coordinates (a country resolves to its main city), flying into the airport a visitor would use. Nothing here is
+ * borrowed from another destination, and every title says it is demo data.
+ */
 function genericShapes(query: string, nights: number, retrievedAt: string): { shapes: Shape[]; recommendedId: string; because: string } {
   const gaz = findGazetteer(query);
-  const name = gaz?.name ?? query;
-  const first = gaz?.bases[0] ?? { id: slug(query) || "base", name: query, lat: 0, lng: 0 };
-  const second = gaz?.bases[1] ?? null;
-  const airport = gaz?.airport ?? "XXX";
-  const sources = [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(name.replace(/ /g, "_"))}`, `${name} travel guide (Wikivoyage)`, retrievedAt)];
-  const single: Shape = {
-    id: `route-${slug(first.name)}-base`, title: `${first.name} · ${nights}N in one base`,
-    data: {
-      kind: "route", name: `${first.name} base`, bases: [{ ...first, nights, why: `One base for all ${numberWord(nights)} nights, with day trips.` }],
-      entryAirport: airport, exitAirport: airport, seasonNote: "Season not checked in mock mode.", highlights: [`${first.name} on foot`, "A day trip out of town"],
-      tradeoffs: { pros: ["No hotel changes", "Unhurried"], cons: ["Sees less of the country"] }, traitTags: { pace: 0.3, walkability: 0.7, culture: 0.6 },
-    },
-    sources,
-  };
-  const shapes: Shape[] = [single];
-  if (second && nights >= 3) {
-    const n2 = Math.max(1, Math.round(nights / 3));
-    shapes.push({
-      id: `route-${slug(first.name)}-${slug(second.name)}`, title: `${first.name} ${nights - n2}N + ${second.name} ${n2}N`,
+  const located = locatePlace(query) ?? (gaz?.bases[0] ? locatePlace(gaz.bases[0].name) : null);
+  const name = located?.name ?? gaz?.bases[0]?.name ?? (cleanPlaceName(query) || "Your destination");
+  const lat = located?.lat ?? gaz?.bases[0]?.lat ?? 0;
+  const lng = located?.lng ?? gaz?.bases[0]?.lng ?? 0;
+  const airport = located?.airport ?? (gaz && AIRPORTS[gaz.airport] ? gaz.airport : null) ?? (lat !== 0 || lng !== 0 ? nearestAirport({ lat, lng }, 400)?.iata ?? null : null) ?? "XXX";
+  const id = slug(name) || "base";
+  const sources = [demoSource(name, retrievedAt)];
+  const base = (why: string): Base => ({ id, name, nights, lat, lng, why });
+  const season = `${DEMO}: the season was not checked.`;
+  const shapes: Shape[] = [
+    {
+      id: `route-${id}-base`, title: `${name} · ${nights}N in one base · ${DEMO}`,
       data: {
-        kind: "route", name: `${first.name} and ${second.name}`,
-        bases: [{ ...first, nights: nights - n2, why: "The main base." }, { ...second, nights: n2, why: "A change of scene for the last nights." }],
-        entryAirport: airport, exitAirport: airport, seasonNote: "Season not checked in mock mode.", highlights: [`${first.name} highlights`, `${second.name} highlights`],
-        tradeoffs: { pros: ["Two contrasting places"], cons: ["One travel day"] }, traitTags: { pace: 0.6, novelty: 0.5, culture: 0.6 },
+        kind: "route", name, bases: [base(`${DEMO}: one base for all ${numberWord(nights)} nights.`)], entryAirport: airport, exitAirport: airport, seasonNote: season,
+        highlights: [`${name} at an easy pace (${DEMO.toLowerCase()})`, "Everything from one hotel"],
+        tradeoffs: { pros: ["No hotel changes", "Unhurried"], cons: ["Stays within the city"] }, traitTags: { pace: 0.3, walkability: 0.7, culture: 0.6 },
       },
       sources,
-    });
-  } else {
-    shapes.push({
-      id: `route-${slug(first.name)}-highlights`, title: `${first.name} · packed highlights`,
-      data: { ...single.data, name: `${first.name} highlights`, highlights: [`Every headline sight in ${first.name}`, "Two day trips"], tradeoffs: { pros: ["Sees the most"], cons: ["Early starts", "Little downtime"] }, traitTags: { pace: 0.85, crowds: 0.7, culture: 0.7 } },
+    },
+    {
+      id: `route-${id}-around`, title: `${name} with a day trip · ${nights}N · ${DEMO}`,
+      data: {
+        kind: "route", name: `${name} and around`, bases: [base(`${DEMO}: the same base, with a day out of town.`)], entryAirport: airport, exitAirport: airport, seasonNote: season,
+        highlights: [`${name} highlights (${DEMO.toLowerCase()})`, "One day trip out of town"],
+        tradeoffs: { pros: ["Sees more of the area"], cons: ["One long day", "Less downtime"] }, traitTags: { pace: 0.7, nature: 0.5, novelty: 0.5, walkability: 0.4 },
+      },
       sources,
-    });
-  }
-  return { shapes, recommendedId: shapes[0]!.id, because: `I'd keep it to one base, because ${numberWord(nights)} nights go further without a travel day.` };
+    },
+  ];
+  return { shapes, recommendedId: shapes[0]!.id, because: `I'd keep it to one base in ${name}, because ${numberWord(nights)} nights go further without a travel day. This is demo data, not research.` };
 }
 
 export const mock: MockFn<"strategist"> = (input) => {

@@ -1,6 +1,6 @@
-import { AGENT_META, isMock, isRetryable, runAgent } from "@trip/agents";
-import { createDb, workerApi } from "@trip/engine";
-import { closeToolCache } from "@trip/tools";
+import { AGENT_META, isMock, isRetryable, runAgent, usageOfError } from "@trip/agents";
+import { configureEngine, createDb, workerApi } from "@trip/engine";
+import { closeToolCache, routes } from "@trip/tools";
 import type postgres from "postgres";
 import { jsonLog, redact, runWorker, type CostRow } from "./loop";
 
@@ -33,6 +33,17 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
 
+  // Real mode with a Google key: airport transfers use measured driving times instead of a distance estimate.
+  if (!isMock() && process.env.GOOGLE_MAPS_API_KEY) {
+    configureEngine({
+      transferMinutes: async (from, to) => {
+        const result = await routes.matrixDetailed([from], [to], "DRIVE");
+        const minutes = result.minutes[0]?.[0];
+        return result.source === "estimate" || typeof minutes !== "number" ? null : minutes;
+      },
+    });
+  }
+
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
   try {
     await runWorker<Db>({
@@ -43,6 +54,7 @@ async function main(): Promise<void> {
       isRetryable,
       timeoutMs: (agent) => AGENT_META[agent]?.timeoutMs ?? 90_000,
       recordCost,
+      usageOfError,
       extendVisibility,
       signal: controller.signal,
       concurrency: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 8,

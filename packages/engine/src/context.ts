@@ -1,7 +1,9 @@
 import { findPack } from "@trip/knowledge";
 import type { AgentInput, Brief, DayPlan, DestinationPack, RouteData, StayData } from "@trip/protocol";
 import { algos } from "./algos";
+import { ROUTE_CHECK_PREFIX } from "./airports";
 import { todayIso } from "./dates";
+import { flightBriefing } from "./flights";
 import { PRIMARY } from "./ops";
 import { asFlights, asStay, chosenOption, likelyOption, orderedSlots, rejectedNames, staySlotId, stayWindow } from "./slots";
 import { optionToProtocol, type TripState } from "./state";
@@ -67,8 +69,17 @@ export function conciergeIn(s: TripState, message: string): AgentInput<"concierg
 
 export const strategistIn = (s: TripState): AgentInput<"strategist"> => ({ brief: briefFor(s, "route"), taste: s.taste, pack: packFor(s.trip.brief) });
 
+/**
+ * The Flight Scout gets the route's distance, expected nonstop time and the sanity limits up front (lines starting
+ * with "Route check:"), then the traveler's own refinements, then whatever got its last answer thrown out.
+ */
 export const flightScoutIn = (s: TripState, route: RouteData): AgentInput<"flight_scout"> => ({
-  brief: s.trip.brief, route, constraints: [...(s.meta.slots.flights?.constraints ?? [])],
+  brief: s.trip.brief, route,
+  constraints: [
+    ...flightBriefing(s.trip.brief, route),
+    ...(s.meta.slots.flights?.constraints ?? []),
+    ...(s.meta.slots.flights?.guard ?? []).map((reason) => `${ROUTE_CHECK_PREFIX} your previous answer was rejected: ${reason}`),
+  ],
 });
 
 const BAND: Record<Brief["budget"]["level"], { min: number; max: number }> = { low: { min: 15, max: 60 }, mid: { min: 40, max: 140 }, high: { min: 120, max: 450 } };

@@ -1,10 +1,10 @@
-import { findPack } from "@trip/knowledge";
 import type { AgentInput, AgentOutput, Assumption, Blocker } from "@trip/protocol";
 import { z } from "zod";
 import { structuredCall, userContent, type RunCtx } from "../claude";
 import { defaultCap } from "../shared/brief";
 import { addDays, diffDays, isIsoDate } from "../shared/dates";
-import { airportForCity } from "../shared/gazetteer";
+import { reconcileOrigin } from "@trip/knowledge";
+import { destinationFor } from "./places";
 import { SYSTEM } from "./prompt";
 
 /** Kept small on purpose: this call gates the first reply, and its latency is mostly output tokens. */
@@ -37,11 +37,10 @@ export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<Age
       // Chips and blockers are written in code so they always read the same way and always match the brief.
       const assumptions: Assumption[] = [];
 
-      const destination = clean(w.destination);
-      if (destination) {
-        const pack = findPack(destination + " " + w.country);
-        patch.destination = { query: destination, country: clean(w.country) || pack?.country || null, packId: pack?.id ?? null };
-      }
+      // Whatever the model wrote, the destination that leaves here is a clean place name, never a sentence fragment.
+      const place = destinationFor(w.destination, clean(w.country) || null);
+      const destination = place?.query ?? "";
+      if (place) patch.destination = place;
 
       // Dates and trip length are reconciled here so they can never disagree.
       let start = isIsoDate(w.startDate) && w.startDate.slice(0, 10) >= input.today ? w.startDate.slice(0, 10) : null;
@@ -58,11 +57,13 @@ export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<Age
       patch.travelers = { adults, children };
       assumptions.push({ field: "travelers", label: partyLabel(adults, children), confidence: w.travelersStated ? 0.9 : 0.55, source: w.travelersStated ? "stated" : "default" });
 
-      const city = clean(w.originCity), airportRaw = clean(w.originAirport).toUpperCase();
-      const airport = /^[A-Z]{3}$/.test(airportRaw) ? airportRaw : city ? airportForCity(city) : null;
+      // City and airport are made to agree in code: "Boston Logan" is Boston + BOS, and a code the message never mentions loses to the city it does.
+      const airportRaw = clean(w.originAirport).toUpperCase();
+      const origin = reconcileOrigin({ city: clean(w.originCity) || null, airport: /^[A-Z]{3}$/.test(airportRaw) ? airportRaw : null }, w.originFrom === "memory" ? null : input.prompt);
+      const { city, airport } = origin;
       const hasOrigin = Boolean(city || airport);
       if (hasOrigin) {
-        patch.origin = { city: city || null, airport };
+        patch.origin = origin;
         const fromMemory = w.originFrom === "memory";
         assumptions.push({ field: "origin", label: "From " + (airport ?? city), confidence: fromMemory ? 0.8 : 0.9, source: fromMemory ? "memory" : "stated" });
       }

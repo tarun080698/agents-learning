@@ -1,7 +1,8 @@
 import type { Activity } from "@trip/protocol";
 import { mockNow } from "../shared/mock";
 import { resolvePack } from "../shared/pack";
-import { normalize, source } from "../shared/text";
+import { DEMO, demoSource } from "../shared/demo";
+import { normalize } from "../shared/text";
 import type { MockFn } from "../shared/types";
 
 const INTEREST_TRAITS: Record<string, (keyof Activity["traitTags"])[]> = {
@@ -9,11 +10,16 @@ const INTEREST_TRAITS: Record<string, (keyof Activity["traitTags"])[]> = {
 };
 
 const GENERIC: { key: string; name: (b: string) => string; blurb: (b: string) => string; dLat: number; dLng: number; durationMin: number; bestTime: Activity["bestTime"]; priority: number; energy: number; indoor: boolean; tags: Activity["traitTags"] }[] = [
-  { key: "old-town-walk", name: (b) => `${b} old centre on foot`, blurb: (b) => `An orientation walk through the historic heart of ${b}.`, dLat: 0.001, dLng: 0.001, durationMin: 150, bestTime: "morning", priority: 0.9, energy: 0.4, indoor: false, tags: { culture: 0.8, walkability: 0.9, crowds: 0.6 } },
-  { key: "central-market", name: (b) => `${b} central market`, blurb: () => "The main market hall: produce, snacks and a quick local lunch.", dLat: -0.003, dLng: 0.004, durationMin: 75, bestTime: "morning", priority: 0.6, energy: 0.25, indoor: true, tags: { food_adventure: 0.8, crowds: 0.7, culture: 0.5 } },
-  { key: "signature-museum", name: (b) => `${b}'s main museum`, blurb: () => "The city's signature collection; a good rainy-day anchor.", dLat: 0.006, dLng: -0.005, durationMin: 120, bestTime: "afternoon", priority: 0.7, energy: 0.3, indoor: true, tags: { culture: 0.9, crowds: 0.5 } },
-  { key: "sunset-viewpoint", name: (b) => `Sunset viewpoint over ${b}`, blurb: () => "A short climb or lift to the best view in town for golden hour.", dLat: 0.012, dLng: 0.009, durationMin: 75, bestTime: "sunset", priority: 0.65, energy: 0.35, indoor: false, tags: { nature: 0.6, crowds: 0.5 } },
-  { key: "food-evening", name: (b) => `Neighbourhood food evening in ${b}`, blurb: () => "Three or four stops for the dishes locals queue for.", dLat: -0.005, dLng: -0.004, durationMin: 180, bestTime: "evening", priority: 0.7, energy: 0.3, indoor: false, tags: { food_adventure: 0.9, nightlife: 0.5 } },
+  { key: "old-town-walk", name: (b) => `Demo: ${b} centre on foot`, blurb: (b) => `${DEMO}: an orientation walk through the centre of ${b}. No sight was looked up.`, dLat: 0.001, dLng: 0.001, durationMin: 150, bestTime: "morning", priority: 0.9, energy: 0.4, indoor: false, tags: { culture: 0.8, walkability: 0.9, crowds: 0.6 } },
+  { key: "central-market", name: (b) => `Demo: a food market in ${b}`, blurb: () => `${DEMO}: a market visit with a quick local lunch. No venue was looked up.`, dLat: -0.003, dLng: 0.004, durationMin: 75, bestTime: "morning", priority: 0.6, energy: 0.25, indoor: true, tags: { food_adventure: 0.8, crowds: 0.7, culture: 0.5 } },
+  { key: "signature-museum", name: (b) => `Demo: a museum in ${b}`, blurb: () => `${DEMO}: a museum visit as a rainy-day anchor. No venue was looked up.`, dLat: 0.006, dLng: -0.005, durationMin: 120, bestTime: "afternoon", priority: 0.7, energy: 0.3, indoor: true, tags: { culture: 0.9, crowds: 0.5 } },
+  { key: "sunset-viewpoint", name: (b) => `Demo: a sunset view over ${b}`, blurb: () => `${DEMO}: a viewpoint for golden hour. No place was looked up.`, dLat: 0.012, dLng: 0.009, durationMin: 75, bestTime: "sunset", priority: 0.65, energy: 0.35, indoor: false, tags: { nature: 0.6, crowds: 0.5 } },
+  { key: "waterfront-walk", name: (b) => `Demo: a walk in a park or along the water in ${b}`, blurb: () => `${DEMO}: an easy outdoor hour. No place was looked up.`, dLat: 0.009, dLng: -0.011, durationMin: 90, bestTime: "morning", priority: 0.55, energy: 0.3, indoor: false, tags: { nature: 0.6, pace: 0.3 } },
+  { key: "neighbourhood", name: (b) => `Demo: a neighbourhood away from the centre of ${b}`, blurb: () => `${DEMO}: an afternoon in a residential quarter with cafes and small shops. No place was looked up.`, dLat: -0.014, dLng: 0.012, durationMin: 120, bestTime: "afternoon", priority: 0.5, energy: 0.3, indoor: false, tags: { novelty: 0.7, crowds: 0.2, walkability: 0.7 } },
+  { key: "landmark", name: (b) => `Demo: a landmark building in ${b}`, blurb: () => `${DEMO}: the one sight most visitors come for. No sight was looked up.`, dLat: 0.004, dLng: 0.006, durationMin: 90, bestTime: "any", priority: 0.75, energy: 0.3, indoor: true, tags: { culture: 0.7, crowds: 0.8 } },
+  { key: "gallery", name: (b) => `Demo: a gallery or small museum in ${b}`, blurb: () => `${DEMO}: a quieter second museum. No venue was looked up.`, dLat: -0.008, dLng: -0.009, durationMin: 90, bestTime: "any", priority: 0.45, energy: 0.25, indoor: true, tags: { culture: 0.8, crowds: 0.3, novelty: 0.5 } },
+  { key: "day-trip", name: (b) => `Demo: a half-day trip out of ${b}`, blurb: () => `${DEMO}: a morning outside the city. No destination was looked up.`, dLat: 0.11, dLng: -0.09, durationMin: 240, bestTime: "morning", priority: 0.5, energy: 0.6, indoor: false, tags: { nature: 0.7, pace: 0.7, novelty: 0.6 } },
+  { key: "food-evening", name: (b) => `Demo: a food evening in ${b}`, blurb: () => `${DEMO}: an evening of local dishes. No venue was looked up.`, dLat: -0.005, dLng: -0.004, durationMin: 180, bestTime: "evening", priority: 0.7, energy: 0.3, indoor: false, tags: { food_adventure: 0.9, nightlife: 0.5 } },
 ];
 
 export const mock: MockFn<"experience_curator"> = (input) => {
@@ -35,12 +41,13 @@ export const mock: MockFn<"experience_curator"> = (input) => {
 
   for (const base of route.bases) {
     if (activities.filter((a) => a.baseId === base.id).length >= 3) continue;
-    const wiki = source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, retrievedAt);
+    const wiki = demoSource(base.name, retrievedAt);
+    const located = base.lat !== 0 || base.lng !== 0;
     for (const g of GENERIC) {
       const id = `${base.id}-${g.key}`;
       if (activities.some((a) => a.id === id)) continue;
       activities.push({
-        id, baseId: base.id, placeId: null, name: g.name(base.name), blurb: g.blurb(base.name), lat: base.lat + g.dLat, lng: base.lng + g.dLng, durationMin: g.durationMin,
+        id, baseId: base.id, placeId: null, name: g.name(base.name), blurb: g.blurb(base.name), lat: located ? base.lat + g.dLat : 0, lng: located ? base.lng + g.dLng : 0, durationMin: g.durationMin,
         bestTime: g.bestTime, openDays: null, openHours: null, price: null, needsBooking: false, priority: g.priority, energy: g.energy, indoor: g.indoor, photos: [], traitTags: g.tags, sources: [wiki],
       });
     }

@@ -7,11 +7,12 @@ import { rebuildSlotCard } from "./cards";
 import { composerIn, conciergeIn } from "./context";
 import { defaultStartForMonth, fmtDay, fmtRange, monthLabel, parseDatesAnswer, todayIso } from "./dates";
 import { EngineError } from "./errors";
-import { amendTrip, lockTrip } from "./lock";
+import { amendTrip, beginAmend, lockTrip, startPriceRecheck } from "./lock";
 import { memoryFromRejection, memoryFromStayChoice } from "./memory";
 import {
   cancelTasks, cardForSlot, decide, emitCard, isDecided, isExternal, isLocked, learnFromChoice, resetSlot, retireCard, retireSlotCards, say, undecide,
 } from "./ops";
+import { rerankPending } from "./ranking";
 import { affectedByBrief, chosenOption, expectedHash, workingRoute } from "./slots";
 import type { CardRec, OptionRec, SlotRec, TripState } from "./state";
 import { ensureTask } from "./tasks";
@@ -20,6 +21,21 @@ import { frag, lowerFirst, plural, scoreLine, sentence } from "./text";
 type Of<T extends ActionType> = Extract<Action, { type: T }>;
 
 const ALLOWED_WHEN_LOCKED: ReadonlySet<ActionType> = new Set<ActionType>(["say", "amend", "explain", "checklist_set", "memory_answer"]);
+/** Edits that reopen a locked trip by themselves: everything stays editable, and re-locking bumps the version. */
+const AMENDS_WHEN_LOCKED: ReadonlySet<ActionType> = new Set<ActionType>(["reopen", "edit_brief", "bring_own", "refine"]);
+/** Actions that do not touch the plan, so a lock waiting on a price re-check stays pending through them. */
+const PASSIVE: ReadonlySet<ActionType> = new Set<ActionType>(["say", "explain", "checklist_set", "memory_answer", "duel_pick", "notice_choice", "lock"]);
+
+/** Validates an edit on a locked trip before amend mode starts, so a refused action leaves the trip locked. Returns false for a no-op. */
+function checkAmend(s: TripState, action: Action): boolean {
+  if (action.type === "edit_brief") return changedFields(s.trip.brief, mergeBrief(s.trip.brief, action.patch)).length > 0;
+  if (action.type === "reopen" || action.type === "bring_own" || action.type === "refine") {
+    const slot = needSlot(s, action.slotId);
+    if (slot.kind === "brief" || slot.kind === "review" || (action.type === "bring_own" && slot.kind === "route")) throw new EngineError("bad_slot", "That part of the trip cannot be changed this way.");
+    if (action.type === "refine" && !action.text.trim()) throw new EngineError("invalid_refine", "Tell me what to change.");
+  }
+  return true;
+}
 
 function needSlot(s: TripState, slotId: string): SlotRec {
   const slot = s.slot(slotId);
@@ -36,7 +52,14 @@ function needCard<T extends CardRec["payload"]["type"]>(s: TripState, cardId: st
 
 /** Applies one action to the in-memory state. Validates before mutating, so a thrown EngineError leaves the state untouched. */
 export function applyAction(s: TripState, action: Action): void {
-  if (isLocked(s) && !ALLOWED_WHEN_LOCKED.has(action.type)) throw new EngineError("locked", "This trip is locked. Amend it to make changes.");
+  if (isLocked(s)) {
+    if (AMENDS_WHEN_LOCKED.has(action.type)) {
+      if (!checkAmend(s, action)) return;
+      beginAmend(s, `Edit after lock: ${action.type}`);
+      say(s, `Reopened for changes. Version ${s.trip.version} stays as it was until you lock again.`);
+    } else if (!ALLOWED_WHEN_LOCKED.has(action.type)) throw new EngineError("locked", "This trip is locked. Amend it to make changes.");
+  }
+  if (!PASSIVE.has(action.type)) s.meta.lockRecheck = null;
   s.event(`action.${action.type}`, action);
   switch (action.type) {
     case "say": return onSay(s, action);
@@ -58,7 +81,7 @@ export function applyAction(s: TripState, action: Action): void {
     case "waive": return onWaive(s, action);
     case "bring_own": return onBringOwn(s, action);
     case "undo": return onUndo(s);
-    case "lock": return lockTrip(s);
+    case "lock": return startPriceRecheck(s) ? undefined : lockTrip(s);
     case "amend": return amendTrip(s, action.text);
     case "focus": return onFocus(s, action);
     case "explain": return onExplain(s, action);
@@ -211,6 +234,8 @@ function onDuelPick(s: TripState, a: Of<"duel_pick">): void {
   const side = a.choice === "a" ? p.a : p.b;
   const seq = s.event("taste.updated", { source: "duel", trait: p.trait, delta: side.delta, label: side.label });
   s.taste = algos.applyTasteEvidence(s.taste, { trait: p.trait, delta: side.delta, why: `Picked "${side.label}"`, seq });
+  // What was just learned shapes the cards that have not been shown yet.
+  rerankPending(s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -240,6 +265,7 @@ function onChoose(s: TripState, a: Of<"choose">): void {
   const alternatives = s.optionsOf(slot.slotId).filter((o) => o.id !== opt.id && shownIds.includes(o.id) && o.status !== "rejected");
   const seq = decide(s, slot, { optionId: opt.id, by: "user", reason: a.reason ?? null, card });
   learnFromChoice(s, opt, alternatives, seq);
+  rerankPending(s);
   s.meta.delegatesInRow = 0;
   if (slot.kind === "stay") memoryFromStayChoice(s, opt, alternatives);
 }
@@ -421,6 +447,12 @@ function onReopen(s: TripState, a: Of<"reopen">): void {
   if (slot.kind === "brief" || slot.kind === "review") throw new EngineError("bad_slot", "Change the brief to revisit that.");
   s.event("slot.reopened", { slotId: slot.slotId, reason: "user" });
   if (slot.status === "waived" || slot.status === "failed" || slot.status === "empty" || isExternal(slot)) {
+    const meta = s.slotMeta(slot.slotId);
+    if (slot.status === "failed" && (meta.guard ?? []).length > 0) {
+      // The answers that failed the sanity checks are stored: "Try again" must mean a fresh search, not a replay of them.
+      meta.guard = [];
+      meta.nonce = `retry:${s.trip.lastSeq + s.events.length}`;
+    }
     resetSlot(s, slot, { remove: false });
     return;
   }

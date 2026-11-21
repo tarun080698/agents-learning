@@ -4,7 +4,7 @@ import { run as composer } from "./composer/run";
 import { run as concierge } from "./concierge/run";
 import { run as critic } from "./critic/run";
 import { run as discovery_scout } from "./discovery_scout/run";
-import { AgentOutputError } from "./errors";
+import { AgentOutputError, attachUsage } from "./errors";
 import { run as experience_curator } from "./experience_curator/run";
 import { run as flight_scout } from "./flight_scout/run";
 import { run as food_scout } from "./food_scout/run";
@@ -28,8 +28,14 @@ export async function runReal<A extends AgentId>(agent: A, input: unknown, ctx: 
   const run = makeRunCtx(agent, signal, ctx.onProgress);
   const runner = RUNNERS[agent] as Runner<AgentId>;
   // Tool calls made anywhere in the run (pre-fetches and the model's own) are counted on the run's meter.
-  const output = await withRunTools(run, () => runner(input as never, run));
-  const parsed = AGENT_IO[agent].out.safeParse(output);
-  if (!parsed.success) throw new AgentOutputError(agent, parsed.error.message.slice(0, 600));
-  return { output: parsed.data, usage: meterToUsage(run.meter) };
+  try {
+    const output = await withRunTools(run, () => runner(input as never, run));
+    const parsed = AGENT_IO[agent].out.safeParse(output);
+    if (!parsed.success) throw new AgentOutputError(agent, parsed.error.message.slice(0, 600));
+    return { output: parsed.data, usage: meterToUsage(run.meter) };
+  } catch (error) {
+    // A failed run still spent tokens and searches: the error carries what the meter had counted.
+    attachUsage(error, meterToUsage(run.meter));
+    throw error;
+  }
 }

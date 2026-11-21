@@ -3,7 +3,7 @@ import type { DayItem } from "@trip/protocol";
 import { describe, expect, it } from "vitest";
 import { activities, centralRoute, DRAGON_BRIDGE_ID, flightViaIcn, hoiAnBase, LANTERN_BOAT_ID, riversideBoutique, solveArgs, START_DATE } from "./fixtures";
 import { defaultTravelMinutes } from "./geo";
-import { BEST_TIME_WINDOWS, FULL_DAY_ENERGY, MEALS, PACE_ENERGY, solveDays, solveDaysWith } from "./solver";
+import { BEST_TIME_WINDOWS, FULL_DAY_ENERGY, MEALS, PACE_ENERGY, solveDays, solveDaysWith, transferMinutes } from "./solver";
 import { toMin, weekdayOf } from "./time";
 
 type Solved = ReturnType<typeof solveDays>;
@@ -86,12 +86,12 @@ describe("solveDays: Vietnam central route", () => {
     for (const pace of ["relaxed", "moderate", "packed"] as const) expectFeasible(solveDays(solveArgs({ pace })));
   });
 
-  it("starts day 0 after landing + 60 min + the transfer to the stay", () => {
+  it("starts day 0 after landing + 60 min + the drive from the airport to the stay (DAD to Hoi An: 23 km, 55 min)", () => {
     const [arrival, transfer, ...rest] = r.days[0]?.items ?? [];
     expect(arrival).toMatchObject({ type: "arrival", title: "Arrive at DAD", start: "10:40", end: "11:40" });
-    expect(transfer).toMatchObject({ type: "transfer", start: "11:40", end: "12:25", lat: riversideBoutique.lat, lng: riversideBoutique.lng });
+    expect(transfer).toMatchObject({ type: "transfer", start: "11:40", end: "12:35", lat: riversideBoutique.lat, lng: riversideBoutique.lng });
     expect(transfer?.title).toContain(riversideBoutique.name);
-    for (const it of rest) expect(toMin(it.start)).toBeGreaterThanOrEqual(toMin("12:25"));
+    for (const it of rest) expect(toMin(it.start)).toBeGreaterThanOrEqual(toMin("12:35"));
   });
 
   it("keeps the lantern-boat anchor on day 0 at sunset", () => {
@@ -120,12 +120,13 @@ describe("solveDays: Vietnam central route", () => {
     expect(r.days.slice(0, 3).flatMap((d) => d.items).filter((i) => i.type === "transfer" && i.id !== "d0-transfer")).toHaveLength(0);
   });
 
-  it("ends the last day 3 h before the flight with a departure item", () => {
+  it("ends the last day in time for the drive to the airport plus check-in (My Khe to DAD: 24 min + 2 h 15)", () => {
     const last = r.days[4];
     const dep = last?.items[last.items.length - 1];
-    expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:30", end: "13:30" });
-    for (const it of last?.items.slice(0, -1) ?? []) expect(toMin(it.end)).toBeLessThanOrEqual(toMin("10:30"));
-    expect(last?.items.some((i) => i.type === "meal")).toBe(false); // no lunch fits before 10:30
+    expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:50", end: "13:30" });
+    expect(dep?.note).toBe("About 24 min to the airport. Flight leaves at 13:30.");
+    for (const it of last?.items.slice(0, -1) ?? []) expect(toMin(it.end)).toBeLessThanOrEqual(toMin("10:50"));
+    expect(last?.items.some((i) => i.type === "meal")).toBe(false); // no lunch fits before 10:50
   });
 
   it("does not place the Dragon Bridge fire show (Sat/Sun only) on Thursday or Friday", () => {
@@ -235,9 +236,27 @@ describe("solveDays: hints and edge cases", () => {
     const r = solveDays(solveArgs({ flights: null }));
     expectFeasible(r);
     expect(r.days[0]?.items[0]).toMatchObject({ type: "arrival", start: "10:00", end: "11:00" });
-    expect(r.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:45" });
+    expect(r.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:55" });
     const last = r.days[4]?.items ?? [];
-    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "15:00", end: "18:00" });
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "15:20", end: "18:00" });
+  });
+
+  it("uses measured airport transfers when given, and a flat 45 min when the airport is unknown", () => {
+    const measured = solveDays(solveArgs({ airportTransferMin: { arrival: 48, departure: 17 } }));
+    expectFeasible(measured);
+    expect(measured.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:40", end: "12:28" });
+    const lastMeasured = measured.days[4]?.items ?? [];
+    expect(lastMeasured[lastMeasured.length - 1]).toMatchObject({ type: "departure", start: "10:55", end: "13:30" });
+
+    const unknown = solveDays(solveArgs({ flights: null, route: { ...centralRoute, entryAirport: "ZZZ", exitAirport: "ZZZ" } }));
+    expect(unknown.days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:00", end: "11:45" });
+    const lastUnknown = unknown.days[4]?.items ?? [];
+    expect(lastUnknown[lastUnknown.length - 1]).toMatchObject({ type: "departure", start: "15:00", end: "18:00" });
+
+    // O'Hare to the Loop is 25 km: about an hour door to door. A stay next to the terminal still takes 20 min.
+    expect(transferMinutes(null, "ORD", { lat: 41.8781, lng: -87.6298 })).toBe(58);
+    expect(transferMinutes(undefined, "ord", { lat: 41.98, lng: -87.9 })).toBe(20);
+    expect(transferMinutes(0, "ORD", { lat: 41.8781, lng: -87.6298 })).toBe(58);
   });
 
   it("uses the supplied travel-time function", () => {
@@ -260,7 +279,7 @@ describe("solveDays: hints and edge cases", () => {
     const r = solveDays(solveArgs({ flights: overnight }));
     expectFeasible(r);
     const last = r.days[4]?.items ?? [];
-    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "21:40", end: "23:59" });
+    expect(last[last.length - 1]).toMatchObject({ type: "departure", start: "22:00", end: "23:59" });
     expect(last.some((i) => i.title === "Dinner")).toBe(true);
   });
 

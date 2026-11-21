@@ -11,7 +11,7 @@ export interface WorkerApiLike<D> {
   claimTask(db: D, taskId: string): Promise<ClaimedTaskLike | null>;
   reportProgress(db: D, taskId: string, note: string): Promise<void>;
   completeTask(db: D, args: { taskId: string; output: unknown; usage?: Record<string, unknown> }): Promise<void>;
-  failTask(db: D, args: { taskId: string; error: string; retryable: boolean }): Promise<void>;
+  failTask(db: D, args: { taskId: string; error: string; retryable: boolean; usage?: Record<string, unknown> }): Promise<void>;
 }
 
 export interface CostRow { taskId: string; tripId: string; agent: AgentId; usage: AgentRunResult["usage"] }
@@ -26,6 +26,8 @@ export interface WorkerDeps<D> {
   timeoutMs: (agent: AgentId) => number;
   /** Writes one cost_ledger row. Failures are logged, never fatal. */
   recordCost?: (db: D, row: CostRow) => Promise<void>;
+  /** What a failed run had spent before it failed (tokens, searches, tool calls), when the error carries it. */
+  usageOfError?: (error: unknown) => AgentRunResult["usage"] | null;
   /** Pushes a message's visibility timeout out for agents that can run longer than `vtSeconds`. */
   extendVisibility?: (db: D, msgId: number, seconds: number) => Promise<void>;
   /** Aborting this stops the loop: no new reads, in-flight tasks get `shutdownGraceMs` to finish, then are aborted. */
@@ -157,14 +159,23 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
       const shuttingDown = signal.aborted && controller.signal.aborted && !(error instanceof TaskTimeout);
       const retryable = shuttingDown || error instanceof TaskTimeout || deps.isRetryable(error);
       const text = shuttingDown ? "worker shutting down" : errorText(error);
+      // A failed run still cost something: the usage it had accumulated goes on the ledger like any other.
+      const spent = deps.usageOfError?.(error) ?? null;
       try {
-        await api.failTask(db, { taskId, error: text, retryable });
+        await api.failTask(db, { taskId, error: text, retryable, ...(spent ? { usage: { ...spent, ms: Date.now() - started, failed: true } } : {}) });
         await archive(msg.msgId);
       } catch (failError) {
         log("task.fail_write_failed", { task: taskId, error: errorText(failError) });
       }
+      if (spent && deps.recordCost) {
+        try {
+          await deps.recordCost(db, { taskId, tripId, agent, usage: spent });
+        } catch (costError) {
+          log("cost.write_failed", { task: taskId, error: errorText(costError) });
+        }
+      }
       processed += 1;
-      log("task.failed", { agent, trip: tripId, task: taskId, ms: Date.now() - started, retryable, attempt, mock, error: text });
+      log("task.failed", { agent, trip: tripId, task: taskId, ms: Date.now() - started, retryable, attempt, mock, usd: spent ? Number(spent.usd.toFixed(5)) : 0, error: text });
     }
   }
 

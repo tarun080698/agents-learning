@@ -1,4 +1,5 @@
 import type { Activity, Base, DayItem, DayPlan, StayData } from "@trip/protocol";
+import { AIRPORTS, airportTransferMinutes } from "@trip/knowledge";
 import type { Algos } from "../contracts";
 import { defaultTravelMinutes, haversineKm, type Point } from "./geo";
 import { addDays, ceilTo, diffDays, fmtMin, MIN_PER_DAY, parseLocal, toMin, weekdayOf } from "./time";
@@ -49,9 +50,9 @@ export const MEALS: readonly MealSpec[] = [
 export const SOLVER = {
   assumedArrival: hm(10),
   arrivalBufferMin: 60, // immigration + bags
-  airportTransferMin: 45, // airport -> first stay; airports carry no coordinates in the contract
+  airportTransferMin: 45, // airport <-> stay when the airport is not in the table and nothing was measured
   assumedDeparture: hm(18),
-  departureBufferMin: 180,
+  airportCheckInMin: 135, // at the airport this long before the flight; the transfer comes on top
   dayEnd: hm(21, 30),
   earliestLeave: hm(7), // leaving the stay on an ordinary morning
   earliestStart: hm(8), // first non-sunrise stop
@@ -105,6 +106,14 @@ function homeOf(base: Base, stays: StayData[]): Home {
 
 type SolveArgs = Parameters<Algos["solveDays"]>[0];
 
+/** Road minutes between an airport and a stay: the measured value when given, else from the distance, else a flat default. */
+export function transferMinutes(measured: number | null | undefined, airportCode: string, stay: Point): number {
+  if (typeof measured === "number" && Number.isFinite(measured) && measured > 0) return Math.max(5, Math.min(360, Math.round(measured)));
+  const airport = AIRPORTS[airportCode.trim().toUpperCase()];
+  if (airport && !(stay.lat === 0 && stay.lng === 0)) return Math.min(360, airportTransferMinutes(airport, stay));
+  return SOLVER.airportTransferMin;
+}
+
 function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
   const bases = args.route.bases;
   const lastBase = bases[bases.length - 1];
@@ -133,12 +142,13 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       if (!landedEarlier) {
         const at = arr?.min ?? SOLVER.assumedArrival;
         const cleared = Math.min(MIN_PER_DAY - 1, at + SOLVER.arrivalBufferMin);
-        const atStay = Math.min(MIN_PER_DAY - 1, cleared + SOLVER.airportTransferMin);
         const airport = args.flights?.outbound.to ?? args.route.entryAirport;
+        const transfer = transferMinutes(args.airportTransferMin?.arrival, airport, home);
+        const atStay = Math.min(MIN_PER_DAY - 1, cleared + transfer);
         before.push(item({ id: "d0-arrival", type: "arrival", title: `Arrive at ${airport}`, start: fmtMin(at), end: fmtMin(cleared) }));
         before.push(item({
           id: "d0-transfer", type: "transfer", title: `Transfer to ${home.name}`, start: fmtMin(cleared), end: fmtMin(atStay),
-          lat: home.lat, lng: home.lng, placeId: home.placeId,
+          lat: home.lat, lng: home.lng, placeId: home.placeId, note: `About ${transfer} min from the airport.`,
         }));
         leave = atStay;
         flexibleMorning = false;
@@ -160,14 +170,16 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       const dep = parseLocal(args.flights?.inbound.departLocal ?? null);
       let depAbs: number = dep?.min ?? SOLVER.assumedDeparture;
       if (dep !== null && dep.min !== null && diffDays(date, dep.date) === 1) depAbs += MIN_PER_DAY; // leaves after midnight
-      const cutoff = depAbs - SOLVER.departureBufferMin;
+      const airport = args.flights?.inbound.from ?? args.route.exitAirport;
+      const transfer = transferMinutes(args.airportTransferMin?.departure, airport, home);
+      // Leave the stay early enough to drive to the airport and still be there well before the flight.
+      const cutoff = Math.floor((depAbs - SOLVER.airportCheckInMin - transfer) / SOLVER.stepMin) * SOLVER.stepMin;
       end = Math.min(SOLVER.dayEnd, cutoff);
       const fixedEnd = before.length > 0 ? leave : 0;
       const start = Math.max(Math.min(cutoff, MIN_PER_DAY - 1), fixedEnd, 0);
-      const airport = args.flights?.inbound.from ?? args.route.exitAirport;
       after.push(item({
         id: `d${i}-departure`, type: "departure", title: `Depart from ${airport}`, start: fmtMin(start), end: fmtMin(Math.max(start, Math.min(depAbs, MIN_PER_DAY - 1))),
-        note: depAbs >= MIN_PER_DAY ? `Flight leaves at ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `Flight leaves at ${fmtMin(depAbs)}`,
+        note: `About ${transfer} min to the airport. ${depAbs >= MIN_PER_DAY ? `Flight leaves at ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `Flight leaves at ${fmtMin(depAbs)}`}.`,
       }));
     }
 

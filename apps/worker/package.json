@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "smoke": "tsx --env-file=../../.env.local scripts/smoke.ts",
-    "start": "tsx --env-file=../../.env.local src/index.ts"
+    "start": "tsx --env-file=../../.env.local src/index.ts",
+    "journey": "tsx --env-file=../../.env.local scripts/journey.ts"
   },
   "dependencies": {
     "postgres": "^3.4.5",

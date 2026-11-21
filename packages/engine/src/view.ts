@@ -2,16 +2,12 @@ import { CREW } from "@trip/protocol";
 import type { CrewStatus, MapFeature, TripOption, TripSummary, TripView } from "@trip/protocol";
 import { AIRPORTS } from "./airports";
 import { currentBudget } from "./cards";
+import { isMock } from "./mode";
 import { PRIMARY, isActive, isLocked, isSettled } from "./ops";
 import { chosenOption, likelyOption, orderedSlots, routeDecided, workingRoute } from "./slots";
 import { cardToProtocol, optionToProtocol, type TaskRec, type TripState } from "./state";
 
-export function isMock(): boolean {
-  const mode = (process.env.MOCK_AGENTS ?? "auto").trim().toLowerCase();
-  if (mode === "true" || mode === "1") return true;
-  if (mode === "false" || mode === "0") return false;
-  return !process.env.ANTHROPIC_API_KEY;
-}
+export { isMock };
 
 const lastNote = (t: TaskRec | undefined): string | null => t?.progress[t.progress.length - 1]?.note ?? null;
 
@@ -44,6 +40,7 @@ function mapFeatures(s: TripState): MapFeature[] {
   const out: MapFeature[] = [];
   const pin = (f: Omit<Extract<MapFeature, { kind: "pin" }>, "kind" | "dayIndex" | "optionId"> & { dayIndex?: number | null; optionId?: string | null }): void => {
     if (!Number.isFinite(f.lat) || !Number.isFinite(f.lng)) return;
+    if (f.lat === 0 && f.lng === 0) return; // an unlocated place, not a point in the Gulf of Guinea
     out.push({ kind: "pin", id: f.id, role: f.role, label: f.label, lat: f.lat, lng: f.lng, dayIndex: f.dayIndex ?? null, optionId: f.optionId ?? null });
   };
   const R = workingRoute(s);

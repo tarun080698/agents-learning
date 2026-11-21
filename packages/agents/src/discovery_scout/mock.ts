@@ -2,7 +2,7 @@ import { VIETNAM_PHOTOS } from "@trip/knowledge";
 import type { Discovery } from "@trip/protocol";
 import { mockNow } from "../shared/mock";
 import { resolvePack } from "../shared/pack";
-import { source } from "../shared/text";
+import { DEMO, demoSource } from "../shared/demo";
 import type { MockFn } from "../shared/types";
 
 export const mock: MockFn<"discovery_scout"> = (input) => {
@@ -38,9 +38,9 @@ export const mock: MockFn<"discovery_scout"> = (input) => {
     const base = route.bases[0]!;
     discoveries.push({
       id: `discovery-${base.id}-golden-hour`, title: `Golden hour in ${base.name}`,
-      detail: `The hour before sunset is when ${base.name} looks its best. Add an unhurried evening walk to your first night?`, image: null,
+      detail: `${DEMO}: the hour before sunset is a good time for a first walk around ${base.name}. Add an unhurried evening walk to your first night?`, image: null,
       baseId: base.id, suggestedDayIndex: 0, bestTime: "sunset", durationMin: 60, location: { lat: base.lat, lng: base.lng }, price: null,
-      traitTags: { pace: 0.2, walkability: 0.8 }, sources: [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, mockNow())],
+      traitTags: { pace: 0.2, walkability: 0.8 }, sources: [demoSource(base.name, mockNow())],
     });
   }
   return { output: { discoveries }, notes: ["looking for what is on around your dates", discoveries[0] ? `found: ${discoveries[0].title.toLowerCase()}` : "nothing timely this week"] };

@@ -348,7 +348,8 @@ describe("worker api", () => {
     expect(slotOf(v, "route").status).toBe("failed");
     expect(v.crew.find((c) => c.id === "strategist")?.state).toBe("failed");
     const notice = lastOf(v, "notice");
-    expect(notice?.payload).toMatchObject({ severity: "warning", title: "Route shape research hit a snag" });
+    expect(notice?.payload).toMatchObject({ severity: "warning", title: "Route shape research came back unusable" });
+    expect(notice?.payload.detail).toContain("Trying again usually works");
     expect(notice?.payload.choices.map((c) => c.value)).toEqual(["retry"]);
     expect((await events(tripId)).filter((e) => e.type === "task.retry" || e.type === "task.failed").map((e) => e.type)).toEqual(["task.retry", "task.failed"]);
 
@@ -625,7 +626,7 @@ describe("degraded agents", () => {
     v = await view(tripId);
     const snag = v.feed.find((c) => c.payload.type === "notice" && c.payload.title === "Stay · Hoi An research hit a snag");
     expect(snag?.state).toBe("shown");
-    expect(snag?.payload.type === "notice" && snag.payload.choices.map((c) => c.value)).toEqual(["retry", "skip"]);
+    expect(snag?.payload.type === "notice" && snag.payload.choices.map((c) => c.value)).toEqual(["retry", "own", "skip"]);
     expect(primary(v, "options").payload.slotId).toBe("flights"); // the failed slot does not hold the queue
 
     // Skip it: the stay is waived and the rest of the trip can still be planned and locked.

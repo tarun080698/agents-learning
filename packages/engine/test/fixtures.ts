@@ -1,3 +1,4 @@
+import { AIRPORTS, distanceKm, nonstopHours } from "@trip/knowledge";
 import { AGENT_IO } from "@trip/protocol";
 import type { Activity, AgentId, AgentInput, AgentOutput, Source, StayData } from "@trip/protocol";
 
@@ -93,31 +94,70 @@ export function strategist(input: AgentInput<"strategist">): AgentOutput<"strate
 }
 
 /* ---------------- flights ---------------- */
-export function flightScout(input: AgentInput<"flight_scout">, o: { priceFactor?: number } = {}): AgentOutput<"flight_scout"> {
+const pad = (n: number): string => String(n).padStart(2, "0");
+/** "2027-02-22T10:40" shifted by a number of hours (may cross midnight either way). */
+const shiftLocal = (local: string, hours: number): string => {
+  const d = new Date(`${local}:00Z`);
+  d.setTime(d.getTime() + Math.round(hours * 60) * 60_000);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+};
+const r1 = (n: number): number => Math.round(n * 10) / 10;
+
+/**
+ * Durations follow the distance (nonstop estimate + connection time) and the clock times follow the durations and
+ * the time difference, so every itinerary here is one a person could fly. The exception is the two-day "Seoul
+ * stopover": it is in the list to show that the engine drops what fails its sanity checks.
+ */
+export function flightScout(input: AgentInput<"flight_scout">, o: { priceFactor?: number; badFlights?: boolean } = {}): AgentOutput<"flight_scout"> {
   const from = input.brief.origin?.airport ?? "JFK";
   const to = input.route.entryAirport;
+  const exit = input.route.exitAirport;
   const start = input.brief.dates.start ?? "2027-02-22";
   const end = input.brief.dates.end ?? addDays(start, 4);
-  const f = o.priceFactor ?? 1;
+  const f = (o.priceFactor ?? 1) * Math.max(1, input.brief.travelers.adults + input.brief.travelers.children);
+  const home = AIRPORTS[from];
+  const entry = AIRPORTS[to];
+  const leave = AIRPORTS[exit];
+  const outNonstop = home && entry ? nonstopHours(distanceKm(home, entry)) : 17.9;
+  const backNonstop = home && leave ? nonstopHours(distanceKm(leave, home)) : 17.9;
+  const tzOut = home && entry ? entry.tz - home.tz : 12;
+  const tzBack = home && leave ? home.tz - leave.tz : -12;
   const leg = (
-    id: string, title: string, via: string, airline: string, price: number,
-    out: { dep: string; arr: string; hours: number }, back: { dep: string; hours: number; via?: string[] },
-  ): AgentOutput<"flight_scout">["candidates"][number] => ({
-    id, title,
-    data: {
-      kind: "flights", summary: title,
-      outbound: { from, to, stops: 1, via: [via], departLocal: `${addDays(start, -1)}T${out.dep}`, arriveLocal: `${start}T${out.arr}`, durationHours: out.hours, airline },
-      inbound: { from: to, to: from, stops: (back.via ?? [via]).length, via: back.via ?? [via], departLocal: `${end}T${back.dep}`, arriveLocal: `${addDays(end, 1)}T07:05`, durationHours: back.hours, airline },
-      price: { amount: Math.round(price * f), currency: "USD", basis: "total", freshness: "estimate", checkedAt: AT },
-      baggageNote: "1 checked bag included",
-    },
-    sources: [src(`flights-${id}`, `${from} to ${to} ${title}`)],
-  });
+    id: string, title: string, airline: string, price: number,
+    out: { via: string[]; lands: string; extra: number }, back: { via: string[]; leaves: string; extra: number },
+  ): AgentOutput<"flight_scout">["candidates"][number] => {
+    const outHours = r1(outNonstop + out.extra);
+    const backHours = r1(backNonstop + back.extra);
+    const arrive = `${start}T${out.lands}`;
+    const depart = `${end}T${back.leaves}`;
+    return {
+      id, title,
+      data: {
+        kind: "flights", summary: title,
+        outbound: { from, to, stops: out.via.length, via: out.via, departLocal: shiftLocal(arrive, -(outHours + tzOut)), arriveLocal: arrive, durationHours: outHours, airline },
+        inbound: { from: exit, to: from, stops: back.via.length, via: back.via, departLocal: depart, arriveLocal: shiftLocal(depart, backHours + tzBack), durationHours: backHours, airline },
+        price: { amount: Math.round(price * f), currency: "USD", basis: "total", freshness: "estimate", checkedAt: AT },
+        baggageNote: "1 checked bag included",
+      },
+      sources: [src(`flights-${id}`, `${from} to ${to} ${title}`)],
+    };
+  };
+  // What a model can get wrong: day-long "flights", a connection on the wrong side of the planet, the wrong airport.
+  if (o.badFlights) {
+    return {
+      candidates: [
+        leg("slow", "23 h with a long layover", "Slow Air", 900, { via: ["ICN"], lands: "09:00", extra: 9 }, { via: ["ICN"], leaves: "10:00", extra: 9 }),
+        leg("detour", "1 stop via Sao Paulo", "Detour Air", 880, { via: ["GRU"], lands: "11:00", extra: 4 }, { via: ["GRU"], leaves: "12:00", extra: 4 }),
+        { ...leg("elsewhere", "Nonstop to somewhere else", "Wrong Air", 700, { via: [], lands: "12:00", extra: 0.3 }, { via: [], leaves: "13:00", extra: 0.3 }), id: "elsewhere" },
+      ].map((c, i) => (i === 2 ? { ...c, data: { ...c.data, outbound: { ...c.data.outbound, to: "SYD" } } } : c)),
+    };
+  }
   return {
     candidates: [
-      leg("icn", "1 stop via ICN", "ICN", "Korean Air", 1120, { dep: "12:50", arr: "10:40", hours: 21.5 }, { dep: "19:30", hours: 22 }),
-      leg("tpe", "1 stop via TPE", "TPE", "EVA Air", 940, { dep: "00:55", arr: "22:15", hours: 33 }, { dep: "06:10", hours: 34, via: ["TPE", "LAX"] }),
-      leg("seoul-stopover", "Seoul stopover", "ICN", "Asiana", 1180, { dep: "09:15", arr: "13:05", hours: 39 }, { dep: "17:45", hours: 26 }),
+      leg("icn", "1 stop via ICN", "Korean Air", 1120, { via: ["ICN"], lands: "10:40", extra: 3.9 }, { via: ["ICN"], leaves: "19:30", extra: 3.6 }),
+      leg("tpe", "1 stop via TPE", "EVA Air", 940, { via: ["TPE"], lands: "22:15", extra: 4.2 }, { via: ["TPE", "LAX"], leaves: "06:10", extra: 6.4 }),
+      leg("hkg", "1 stop via HKG", "Cathay Pacific", 1290, { via: ["HKG"], lands: "13:55", extra: 4.3 }, { via: ["HKG"], leaves: "15:10", extra: 3.9 }),
+      leg("seoul-stopover", "Seoul stopover", "Asiana", 1180, { via: ["ICN"], lands: "13:05", extra: 21 }, { via: ["ICN"], leaves: "17:45", extra: 3.8 }),
     ],
   };
 }
@@ -298,7 +338,7 @@ export function concierge(input: AgentInput<"concierge">): AgentOutput<"concierg
   return { reply: "Noted. I'll keep that in mind.", actions: [] };
 }
 
-export interface FixtureOptions { priceFactor?: number; blocker?: boolean }
+export interface FixtureOptions { priceFactor?: number; blocker?: boolean; badFlights?: boolean }
 
 /** Output for any agent given its stored task input. Throws if a fixture drifts from the contract. */
 export function fixtureFor(agent: AgentId, input: unknown, o: FixtureOptions = {}): unknown {

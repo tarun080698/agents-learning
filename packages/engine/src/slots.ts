@@ -102,7 +102,8 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
   switch (kind) {
     case "flights": {
       if (!brief.dates.start || !brief.dates.end || !(brief.origin?.airport || brief.origin?.city)) return null;
-      return { entry: route.entryAirport, exit: route.exitAirport, origin: brief.origin, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, level: brief.budget.level, c };
+      const g = s.meta.slots[slotId]?.guard ?? [];
+      return { entry: route.entryAirport, exit: route.exitAirport, origin: brief.origin, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, level: brief.budget.level, c, ...(g.length > 0 ? { g } : {}) };
     }
     case "stay": {
       const w = stayWindow(brief, route, slotId.slice(STAY.length));
@@ -165,7 +166,9 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
 
 export function expectedHash(s: TripState, slotId: string, brief: Brief = s.trip.brief): string | null {
   const inputs = slotInputs(s, slotId, brief);
-  return inputs ? inputsHash(inputs) : null;
+  if (!inputs) return null;
+  const nonce = s.meta.slots[slotId]?.nonce;
+  return inputsHash(nonce ? { ...inputs, nonce } : inputs);
 }
 
 /** Decided slots whose inputs would change if the brief became `next`. Drives the gate before a consequential edit. */
@@ -215,6 +218,7 @@ export function markStale(s: TripState, slot: SlotRec): void {
     optionId: o?.id ?? null, by: slot.decision?.by ?? "user", reason: slot.decision?.reason ?? null,
     name: d ? (d.kind === "stay" ? d.name : d.kind === "flights" ? d.summary : d.kind === "route" ? d.name : o?.title ?? null) : null,
     amount: d && (d.kind === "stay" || d.kind === "flights") ? d.price.amount : null,
+    srcId: o?.srcId ?? null,
   };
   slot.status = "stale";
   cancelTasks(s, (t) => t.slotId === slot.slotId && t.agent !== "experience_curator");

@@ -1,9 +1,12 @@
 import { AGENT_IO, TaskMessage } from "@trip/protocol";
-import type { AgentId } from "@trip/protocol";
+import type { AgentId, AgentOutput } from "@trip/protocol";
+import { AIRPORTS } from "./airports";
 import type { ClaimedTask, Db, WorkerApi } from "./contracts";
 import { jsonb, queueName } from "./db";
 import { EngineError } from "./errors";
 import { isActive } from "./ops";
+import { transferKey } from "./days";
+import { getTransferMeasure, isMock } from "./mode";
 import { applyFailure, applyResult } from "./results";
 import { tick } from "./tick";
 
@@ -54,6 +57,37 @@ async function taskRef(db: Db, taskId: string): Promise<{ tripId: string; agent:
   return r ? { tripId: r.trip_id as string, agent: r.agent as AgentId } : null;
 }
 
+/**
+ * Real driving times between each proposed shape's airports and its first / last base, looked up before the tick
+ * (never inside the transaction). Anything that cannot be measured is left to the solver's distance estimate.
+ */
+async function measureTransfers(out: AgentOutput<"strategist">): Promise<Record<string, number>> {
+  const measure = getTransferMeasure();
+  if (!measure || isMock()) return {};
+  const jobs = new Map<string, Promise<number | null>>();
+  for (const shape of out.shapes) {
+    const first = shape.data.bases[0];
+    const last = shape.data.bases[shape.data.bases.length - 1];
+    const entry = AIRPORTS[shape.data.entryAirport.toUpperCase()];
+    const exit = AIRPORTS[shape.data.exitAirport.toUpperCase()];
+    if (first && entry) {
+      const key = transferKey("in", shape.data.entryAirport, first.id);
+      if (!jobs.has(key)) jobs.set(key, measure(entry, first));
+    }
+    if (last && exit) {
+      const key = transferKey("out", shape.data.exitAirport, last.id);
+      if (!jobs.has(key)) jobs.set(key, measure(last, exit));
+    }
+  }
+  const found: Record<string, number> = {};
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6_000));
+  await Promise.all([...jobs].map(async ([key, job]) => {
+    const minutes = await Promise.race([job.catch(() => null), timeout]);
+    if (typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0 && minutes < 600) found[key] = Math.round(minutes);
+  }));
+  return found;
+}
+
 async function completeTask(db: Db, args: { taskId: string; output: unknown; usage?: Record<string, unknown> }): Promise<void> {
   const ref = await taskRef(db, args.taskId);
   if (!ref) return;
@@ -64,6 +98,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
     return failTask(db, { taskId: args.taskId, error: `invalid output (${why})`, retryable: true });
   }
   const output: unknown = parsed.data;
+  const transfers = ref.agent === "strategist" ? await measureTransfers(output as AgentOutput<"strategist">) : {};
   try {
     await tick(db, ref.tripId, { kind: "agent", id: ref.agent }, (s) => {
       const task = s.task(args.taskId);
@@ -74,6 +109,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
       task.error = null;
       task.output = output;
       if (args.usage) s.costRows.push({ taskId: task.id, agent: task.agent, usage: args.usage });
+      Object.assign(s.meta.transfers, transfers);
       s.event("task.done", { taskId: task.id, agent: task.agent, slotId: task.slotId });
       applyResult(s, task, output);
     });
@@ -83,7 +119,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
   }
 }
 
-async function failTask(db: Db, args: { taskId: string; error: string; retryable: boolean }): Promise<void> {
+async function failTask(db: Db, args: { taskId: string; error: string; retryable: boolean; usage?: Record<string, unknown> }): Promise<void> {
   const ref = await taskRef(db, args.taskId);
   if (!ref) return;
   try {
@@ -91,6 +127,8 @@ async function failTask(db: Db, args: { taskId: string; error: string; retryable
       const task = s.task(args.taskId);
       if (!task || !isActive(task)) return;
       const error = args.error.slice(0, 2000);
+      // What a failed attempt spent still counts towards the run.
+      if (args.usage) s.costRows.push({ taskId: task.id, agent: task.agent, usage: args.usage });
       if (args.retryable && task.attempt < MAX_ATTEMPTS) {
         task.status = "pending";
         task.error = error;

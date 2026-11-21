@@ -1,4 +1,4 @@
-import type { AgentOutput, DayPlan, Finding, RouteData, Source } from "@trip/protocol";
+import type { Activity, AgentOutput, DayPlan, Finding, FlightData, Price, RouteData, Source, StayData } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
 import { buildDayPlanCard, fallbackSource } from "./cards";
 import { allActivities, composerIn, criticIn, likelyStays } from "./context";
@@ -16,6 +16,36 @@ const numericKeys = (rec: Record<string, number>): Record<number, number> => {
   return out;
 };
 
+/** What an activity costs the whole party: per-person prices are multiplied by the number of travelers (adults + children). */
+export function groupCost(price: Price | null | undefined, travelers: number): number | null {
+  if (!price) return null;
+  const people = Math.max(1, Math.round(travelers));
+  return Math.round((price.basis === "per_person" ? price.amount * people : price.amount) * 100) / 100;
+}
+
+/** Re-prices scheduled activities for the party (the solver copies the listed price as is). */
+export function withGroupCosts(days: DayPlan[], activities: Activity[], travelers: number): DayPlan[] {
+  const byId = new Map(activities.map((a) => [a.id, a] as const));
+  return days.map((d) => ({ ...d, items: d.items.map((it) => {
+    const a = it.activityId ? byId.get(it.activityId) : undefined;
+    return a ? { ...it, cost: groupCost(a.price, travelers) } : it;
+  }) }));
+}
+
+export const transferKey = (dir: "in" | "out", airport: string, baseId: string): string => `${dir}:${airport.trim().toUpperCase()}:${baseId}`;
+
+/** Measured airport transfers for this route, when the host supplied a routing lookup (null = let the solver estimate from distance). */
+function measuredTransfers(s: TripState, route: RouteData, flights: FlightData | null): { arrival: number | null; departure: number | null } {
+  const first = route.bases[0];
+  const last = route.bases[route.bases.length - 1];
+  const entry = flights?.outbound.to ?? route.entryAirport;
+  const exit = flights?.inbound.from ?? route.exitAirport;
+  return {
+    arrival: first ? s.meta.transfers[transferKey("in", entry, first.id)] ?? null : null,
+    departure: last ? s.meta.transfers[transferKey("out", exit, last.id)] ?? null : null,
+  };
+}
+
 /** Runs the solver with the trip's accumulated hints plus any extra ones. */
 export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints> = {}): { days: DayPlan[]; unusedActivityIds: string[] } {
   const brief = s.trip.brief;
@@ -24,18 +54,22 @@ export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints
   const known = new Set(activities.map((a) => a.id));
   const anchors = s.meta.discovery.accepted.filter((d) => known.has(d.id)).map((d) => ({ activityId: d.id, dayIndex: d.suggestedDayIndex }));
   const pin = [...sticky.pin, ...(extra.pin ?? [])].filter((p) => known.has(p.activityId));
-  return algos.solveDays({
+  const flights = asFlights(likelyOption(s, "flights"));
+  const stays: StayData[] = likelyStays(s, route);
+  const solved = algos.solveDays({
     startDate: brief.dates.start ?? "",
     route,
-    flights: asFlights(likelyOption(s, "flights")),
-    stays: likelyStays(s, route),
+    flights,
+    stays,
     activities,
     anchors,
     pace: brief.pace ?? "moderate",
     energyBudgetByDay: numericKeys({ ...sticky.energyBudgetByDay, ...(extra.energyBudgetByDay ?? {}) }),
     drop: [...new Set([...sticky.drop, ...(extra.drop ?? [])])],
     pin,
+    airportTransferMin: measuredTransfers(s, route, flights),
   });
+  return { days: withGroupCosts(solved.days, activities, brief.travelers.adults + brief.travelers.children), unusedActivityIds: solved.unusedActivityIds };
 }
 
 /** Solver first, then the Composer narrates. Called by the planner when the days inputs are known. */
