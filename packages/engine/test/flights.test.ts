@@ -52,7 +52,7 @@ describe("airport table", () => {
     expect(durationBand(km, 1).max).toBeCloseTo(Math.min(nonstop.nonstop + 6.5, 2.2 * nonstop.nonstop + 3), 6);
     // The hard ceiling (2.2 x nonstop + 3 h) caps what stops would otherwise allow.
     expect(durationBand(400, 2).max).toBeCloseTo(2.2 * nonstopHours(400) + 3, 6);
-    expect(flightFacts(AIRPORTS.JFK!, AIRPORTS.ORD!)).toMatchObject({ km: Math.round(km), nonstopHours: 2.2, maxStops: 1, maxHoursByStops: [4.2, 6.7], detourLimit: 1.6 });
+    expect(flightFacts(AIRPORTS.JFK!, AIRPORTS.ORD!)).toMatchObject({ km: Math.round(km), nonstopHours: 2.2, maxStops: 1, maxHoursByStops: [4.2, 7.8], detourLimit: 1.6 });
     expect(flightFacts(AIRPORTS.JFK!, AIRPORTS.DAD!)).toMatchObject({ maxStops: 2, detourLimit: 1.35 });
   });
 });
