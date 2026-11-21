@@ -74,7 +74,7 @@ export function DuelCard({ card, payload, collapsed }: { card: Card; payload: Du
         <span className="pointer-events-none absolute left-1/2 top-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-surface font-display text-[15px] italic text-ink-2 shadow-card" aria-hidden>or</span>
       </div>
       <div className="mt-2.5 flex justify-center">
-        <button type="button" onClick={() => pick("skip")} disabled={picked != null} className="rounded-full px-3 py-1 text-[12.5px] text-ink-3 underline decoration-line-strong underline-offset-[3px] hover:text-ink disabled:opacity-40">No preference, skip</button>
+        <button type="button" onClick={() => pick("skip")} disabled={picked != null} className="tap rounded-full px-3 py-1 text-[12.5px] text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink disabled:opacity-40">No preference, skip</button>
       </div>
     </section>
   );

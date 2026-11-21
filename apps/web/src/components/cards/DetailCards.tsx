@@ -23,7 +23,7 @@ export function DiningList({ picks }: { picks: DiningPick[] }) {
       {days.map(([dayIndex, list]) => (
         <div key={dayIndex} className="grid grid-cols-[34px_1fr] gap-x-3" data-dining-day={dayIndex}>
           <div className="flex flex-col items-center">
-            <span className="grid size-[30px] place-items-center rounded-[10px] font-display text-[16px] leading-none text-white" style={{ background: dayColor(dayIndex) }}><span className="sr-only">Day </span>{dayIndex + 1}</span>
+            <span className="grid size-[30px] place-items-center rounded-[10px] font-display text-[16px] leading-none text-day-ink" style={{ background: dayColor(dayIndex) }}><span className="sr-only">Day </span>{dayIndex + 1}</span>
             <span className="mt-1 w-px flex-1" style={{ background: dayColor(dayIndex), opacity: 0.35 }} aria-hidden />
           </div>
           <ul className="min-w-0 space-y-2.5 pb-1">
@@ -59,7 +59,7 @@ export function DiningCard({ card, payload, collapsed }: { card: Card; payload: 
     return <Collapsed label="Dining" value={`${plural(payload.picks.length, "place")} on your route`} note={booking > 0 ? `${booking} to book ahead` : undefined} onExpand={() => setExpanded(true)} action={{ label: "Change", onClick: () => void act({ type: "reopen", slotId: payload.slotId }) }} />;
   }
   return (
-    <CardShell eyebrow="Dining" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : booking > 0 ? <Pill tone="warn" className="!py-0.5 !text-[11px]">{booking} to book ahead</Pill> : null}>
+    <CardShell eyebrow="Dining" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : booking > 0 ? <Pill tone="warn" className="!py-0.5 !text-[11px]">{booking} to book ahead</Pill> : null}>
       <p className="mb-4 font-display text-[22px] leading-tight">{payload.summary}</p>
       <DiningList picks={payload.picks} />
       {!payload.accepted ? (
@@ -111,7 +111,7 @@ export function ChecklistRows({ items, onSet }: { items: ChecklistItem[]; onSet?
                     <button
                       key={c} type="button" aria-pressed={selected} disabled={!onSet} onClick={() => onSet?.(it.id, c)} data-choice={c}
                       className={cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold transition-[transform,background-color,border-color,color] duration-100 active:scale-95",
+                        "tap inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold transition-[transform,background-color,border-color,color] duration-100 active:scale-95",
                         selected ? "border-ink bg-ink text-paper" : "border-line-strong text-ink hover:border-ink", !onSet && !selected && "opacity-40",
                       )}
                     >
@@ -139,7 +139,7 @@ export function ChecklistCard({ card, payload, collapsed }: { card: Card; payloa
     return <Collapsed label="Before you go" value={`${plural(payload.items.length, "item")} sorted`} note={withDeadline > 0 ? `${withDeadline} with a deadline` : undefined} onExpand={() => setExpanded(true)} action={{ label: "Change", onClick: () => void act({ type: "reopen", slotId: payload.slotId }) }} />;
   }
   return (
-    <CardShell eyebrow="Before you go" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : null}>
+    <CardShell eyebrow="Before you go" aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : null}>
       <ChecklistRows items={payload.items} onSet={payload.accepted ? undefined : (itemId, choice) => void act({ type: "checklist_set", cardId: card.id, itemId, choice })} />
       {!payload.accepted ? (
         <div className="mt-4 flex items-center gap-3">

@@ -1,10 +1,17 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { devRoutesEnabled, isDevRoute } from "@/lib/devRoutes";
 import { AUTH_COOKIE_NAME, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/shared";
 
 const PUBLIC_PAGES = [/^\/$/, /^\/login(\/|$)/, /^\/share\//, /^\/dev(\/|$)/];
 
 export async function proxy(request: NextRequest) {
+  // Fixture routes do not exist in production unless they are switched on deliberately.
+  if (isDevRoute(request.nextUrl.pathname) && !devRoutesEnabled()) {
+    if (request.nextUrl.pathname.startsWith("/api/")) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404, headers: { "cache-control": "no-store" } });
+    return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {

@@ -4,7 +4,8 @@ import type { TripView } from "@trip/protocol";
 import { FlaskConical, LayoutList, Pencil, Plane } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
-import { clock, dateRange, money, plural } from "@/lib/format";
+import { useEscape } from "@/lib/useEscape";
+import { clock, dateRange, money, plural, shortTitle } from "@/lib/format";
 import { AnimatedNumber } from "../ui/AnimatedNumber";
 import { Logo } from "../ui/Logo";
 import { ProgressRing } from "../ui/ProgressRing";
@@ -50,6 +51,7 @@ const DEMO_NOTE = "Demo data: the agents are simulated. Places, prices and times
 /** Shown whenever the engine is running on mock agents, so sample output is never mistaken for real research. */
 function DemoBadge() {
   const [open, setOpen] = useState(false);
+  useEscape(open, () => setOpen(false));
   return (
     <span className="relative hidden shrink-0 min-[1040px]:block" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
@@ -117,7 +119,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
   const long = elapsed > 3 * 3600; // a resumed trip: the stopwatch stops being meaningful
 
   return (
-    <header className="sticky top-0 z-40 flex h-[58px] shrink-0 items-center gap-3 border-b border-line bg-paper/90 px-3 backdrop-blur-md desk:h-[66px] desk:gap-5 desk:px-5" data-testid="trip-bar">
+    <header className="sticky top-0 z-40 box-content flex h-[58px] shrink-0 items-center gap-2 border-b border-line bg-paper/90 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md desk:h-[66px] desk:gap-5 desk:px-5" data-testid="trip-bar">
       <Logo compact className="shrink-0" />
       <h1 className="sr-only">{view.trip.title}</h1>
       <div ref={anchor} className="flex min-w-0 flex-1 items-center gap-2 desk:gap-3">
@@ -126,7 +128,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
           className="group -mx-1.5 min-w-[88px] rounded-xl px-1.5 py-1 text-left leading-tight transition-colors hover:bg-sunken/70" data-testid="trip-details-open"
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-display text-[21px] leading-[1.1] text-ink desk:text-[25px]" data-testid="trip-title">{view.trip.title}</span>
+            <span className="truncate font-display text-[21px] leading-[1.1] text-ink desk:text-[25px]" data-testid="trip-title" title={view.trip.title}>{shortTitle(view.trip.title, dates)}</span>
             <Pencil size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden />
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink-3 desk:text-[12.5px]">
@@ -178,7 +180,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
 
       <CrewStrip crew={view.crew} />
 
-      <button type="button" onClick={onOpenBoard} aria-label="Open the trip board" className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-surface text-ink-2 desk:hidden" data-testid="open-board">
+      <button type="button" onClick={onOpenBoard} aria-label="Open the trip board" className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface text-ink-2 desk:hidden" data-testid="open-board">
         <LayoutList size={16} />
       </button>
     </header>

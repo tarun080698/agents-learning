@@ -31,8 +31,8 @@ export function Avatar({ m, size = 26, still = false }: { m: CrewMember; size?: 
       data-crew={m.id} data-state={m.state}
     >
       {m.short}
-      {m.state === "done" ? <span className="absolute -bottom-0.5 -right-0.5 grid size-[11px] place-items-center rounded-full bg-ok text-white ring-2 ring-paper" aria-hidden><Check size={7} strokeWidth={4} /></span> : null}
-      {m.state === "failed" ? <span className="absolute -bottom-0.5 -right-0.5 grid size-[11px] place-items-center rounded-full bg-bad text-white ring-2 ring-paper" aria-hidden><X size={7} strokeWidth={4} /></span> : null}
+      {m.state === "done" ? <span className="absolute -bottom-0.5 -right-0.5 grid size-[11px] place-items-center rounded-full bg-ok text-paper ring-2 ring-paper" aria-hidden><Check size={7} strokeWidth={4} /></span> : null}
+      {m.state === "failed" ? <span className="absolute -bottom-0.5 -right-0.5 grid size-[11px] place-items-center rounded-full bg-bad text-paper ring-2 ring-paper" aria-hidden><X size={7} strokeWidth={4} /></span> : null}
     </span>
   );
 }
@@ -42,6 +42,7 @@ export function CrewStrip({ crew }: { crew: CrewStatus[] }) {
   const roster = useMemo(() => crewRoster(crew), [crew]);
   const [active, setActive] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [tabStop, setTabStop] = useState(0);
   const wrap = useRef<HTMLDivElement>(null);
   const working = roster.filter((m) => m.state === "working");
   const done = roster.filter((m) => m.state === "done").length;
@@ -63,11 +64,26 @@ export function CrewStrip({ crew }: { crew: CrewStatus[] }) {
       <span className="sr-only" aria-live="polite" data-testid="crew-live">{announcement}</span>
 
       {/* wide screens: every agent, hover or focus for the latest note */}
-      <ul className="hidden items-center gap-1 wide:flex" aria-label="Crew">
-        {roster.map((m) => (
+      <ul
+        className="hidden items-center gap-1 wide:flex" aria-label="Crew (arrow keys move along it)"
+        onKeyDown={(e) => {
+          // One tab stop for the whole strip: fourteen avatars should not stand between the keyboard and the conversation.
+          const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
+          const step = keys[e.key];
+          if (e.key === "Escape") { setActive(null); return; }
+          if (!step && e.key !== "Home" && e.key !== "End") return;
+          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+          const at = items.indexOf(document.activeElement as HTMLButtonElement);
+          const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (at + (step ?? 0) + items.length) % items.length;
+          e.preventDefault();
+          items[next]?.focus();
+          setTabStop(next);
+        }}
+      >
+        {roster.map((m, i) => (
           <li key={m.id}>
             <button
-              type="button" className="grid rounded-full outline-offset-2" aria-label={`${m.name}: ${STATE_WORD[m.state]}${m.note ? `. ${m.note}` : ""}`}
+              type="button" tabIndex={i === Math.min(tabStop, roster.length - 1) ? 0 : -1} className="grid rounded-full outline-offset-2" aria-label={`${m.name}: ${STATE_WORD[m.state]}${m.note ? `. ${m.note}` : ""}`}
               onMouseEnter={() => setActive(m.id)} onFocus={() => setActive(m.id)} onBlur={() => setActive(null)}
             >
               <Avatar m={m} />
@@ -89,9 +105,9 @@ export function CrewStrip({ crew }: { crew: CrewStatus[] }) {
       ) : null}
 
       {/* narrower screens: a summary pill that opens the full list */}
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Crew: ${working.length} working, ${done} done`} className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface pl-1.5 pr-2.5 wide:hidden" data-testid="crew-pill">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Crew: ${working.length} working, ${done} done`} className="flex h-11 items-center gap-1.5 rounded-full border border-line bg-surface pl-2 pr-2.5 desk:h-9 desk:pl-1.5 wide:hidden" data-testid="crew-pill">
         <span className="flex -space-x-1.5">
-          {(working.length > 0 ? working : roster.filter((m) => m.state === "done")).slice(0, 2).map((m) => <Avatar key={m.id} m={m} size={24} still />)}
+          {(working.length > 0 ? working : roster.filter((m) => m.state === "done")).slice(0, 2).map((m, i) => <span key={m.id} className={i > 0 ? "hidden desk:block" : undefined}><Avatar m={m} size={24} still /></span>)}
           {working.length === 0 && done === 0 ? <span className="grid size-6 place-items-center rounded-full bg-sunken font-mono text-[9px] text-ink-3">{roster.length}</span> : null}
         </span>
         {working.length > 0 ? <span className="relative ml-0.5 size-1.5 rounded-full bg-accent pulse-ring" aria-hidden /> : null}

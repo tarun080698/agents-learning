@@ -51,12 +51,12 @@ export function Collapsed({ label, value, thumb, tone = "ok", action, onExpand, 
         <div className="truncate text-[14px] font-semibold text-ink">{value}{note ? <span className="ml-2 font-normal text-ink-3">{note}</span> : null}</div>
       </div>
       {onExpand ? (
-        <button type="button" onClick={onExpand} aria-expanded={expanded} className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-sunken hover:text-ink">
+        <button type="button" onClick={onExpand} aria-expanded={expanded} className="tap inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-sunken hover:text-ink">
           {expanded ? "Hide" : "View"} <ChevronDown size={14} className={cn("transition-transform", expanded && "rotate-180")} aria-hidden />
         </button>
       ) : null}
       {action ? (
-        <button type="button" onClick={action.onClick} className="h-8 rounded-full px-3 text-[12.5px] font-semibold text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:bg-sunken hover:text-ink">
+        <button type="button" onClick={action.onClick} className="tap h-8 rounded-full px-3 text-[12.5px] font-semibold text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:bg-sunken hover:text-ink">
           {action.label}
         </button>
       ) : null}

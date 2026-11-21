@@ -7,16 +7,16 @@
   --sunken: #ebe4d6;
   --ink: #1b1915;
   --ink-2: #57524a;
-  --ink-3: #8a8475;
+  --ink-3: #6b6558; /* 4.5:1 or better on paper, surface and sunken */
   --line: rgb(27 25 21 / 0.11);
   --line-strong: rgb(27 25 21 / 0.24);
-  --accent: #dc4124;
+  --accent: #d2391d; /* 4.6:1 under accent-ink */
   --accent-deep: #b23018;
   --accent-ink: #fffaf4;
   --accent-soft: #fbe2d9;
   --ok: #24744f;
   --ok-soft: #dcefe4;
-  --warn: #9a5f0c;
+  --warn: #8f570a;
   --warn-soft: #f7e9cb;
   --bad: #b3301f;
   --bad-soft: #f9ddd6;
@@ -25,13 +25,15 @@
   --scrim: rgb(20 17 12 / 0.62);
   --card-shadow: 0 1px 0 rgb(27 25 21 / 0.04), 0 14px 32px -18px rgb(27 25 21 / 0.28);
   --pop-shadow: 0 2px 6px rgb(27 25 21 / 0.08), 0 24px 48px -16px rgb(27 25 21 / 0.32);
-  --d0: #0e8a86;
-  --d1: #d98c0b;
+  /* Day colours carry white numerals: each is 4.5:1 or better against white. */
+  --d0: #0b7b77;
+  --d1: #a56700;
   --d2: #7a5ab5;
-  --d3: #cf4466;
-  --d4: #3d8a45;
+  --d3: #c53a5d;
+  --d4: #357c3d;
   --d5: #2f6fc0;
-  --d6: #b8632a;
+  --d6: #ad5a22;
+  --day-ink: #ffffff;
   --map-land: #ece5d6;
   --map-water: #c4dcd8;
   --map-grid: rgb(27 25 21 / 0.07);
@@ -45,7 +47,7 @@
     --sunken: #242220;
     --ink: #f3ede1;
     --ink-2: #b9b1a1;
-    --ink-3: #7f786b;
+    --ink-3: #968f81;
     --line: rgb(243 237 225 / 0.1);
     --line-strong: rgb(243 237 225 / 0.24);
     --accent: #ff6b47;
@@ -70,6 +72,7 @@
     --d4: #6cc474;
     --d5: #6aa6f2;
     --d6: #e39258;
+    --day-ink: #14110e; /* the dark theme's day colours are light, so their numerals are dark */
     --map-land: #1d1b18;
     --map-water: #10282b;
     --map-grid: rgb(243 237 225 / 0.06);
@@ -98,6 +101,7 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-scrim: var(--scrim);
+  --color-day-ink: var(--day-ink);
   --font-display: var(--font-display-face), "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --font-sans: var(--font-text-face), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-mono-face), ui-monospace, "SF Mono", Menlo, monospace;
@@ -123,6 +127,9 @@
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "ss01", "cv11";
     overflow-x: hidden;
+    /* landscape phones: keep content clear of the notch */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
     background-color: var(--paper);
     /* faint paper grain */
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .45 0 0 0 0 .35 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -184,6 +191,24 @@
     letter-spacing: -0.01em;
     line-height: 1.05;
   }
+  /*
+   * A control that looks compact but must be easy to hit: on touch screens and narrow layouts its hit area is
+   * extended, invisibly, to at least 44 by 44 CSS px around its centre.
+   */
+  .tap {
+    position: relative;
+  }
+  @media (pointer: coarse), (max-width: 780px) {
+    .tap::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
   .tnum {
     font-variant-numeric: tabular-nums;
   }
@@ -213,6 +238,18 @@
       currentColor 9px 12px,
       transparent 12px 14px
     );
+  }
+}
+
+/*
+ * Touch keyboards: iOS zooms the page when a focused field's text is under 16px, which throws the layout off
+ * and leaves the composer half out of view. Unlayered on purpose, so it wins over size utilities.
+ */
+@media (pointer: coarse), (max-width: 780px) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
   }
 }
 

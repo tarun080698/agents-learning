@@ -52,11 +52,11 @@ export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm 
   return (
     <div className="rounded-2xl border border-line bg-paper/60 p-3" data-testid="date-range">
       <div className="mb-2 flex items-center justify-between">
-        <button type="button" onClick={() => move(-1)} disabled={!canGoBack} aria-label="Previous month" className="grid size-9 place-items-center rounded-full text-ink-2 hover:bg-sunken disabled:opacity-30"><ChevronLeft size={18} /></button>
+        <button type="button" onClick={() => move(-1)} disabled={!canGoBack} aria-label="Previous month" className="tap grid size-9 place-items-center rounded-full text-ink-2 hover:bg-sunken disabled:opacity-30"><ChevronLeft size={18} /></button>
         <div className="text-[12.5px] text-ink-3" aria-live="polite">
           {start && previewEnd ? <span className="font-semibold text-ink">{dateRange(start, previewEnd)} · {plural(diffDays(start, previewEnd), "night")}</span> : nights ? `Tap your first day · ${plural(nights, "night")}` : start ? "Now tap your last day" : "Tap your first day"}
         </div>
-        <button type="button" onClick={() => move(1)} aria-label="Next month" className="grid size-9 place-items-center rounded-full text-ink-2 hover:bg-sunken"><ChevronRight size={18} /></button>
+        <button type="button" onClick={() => move(1)} aria-label="Next month" className="tap grid size-9 place-items-center rounded-full text-ink-2 hover:bg-sunken"><ChevronRight size={18} /></button>
       </div>
       <div className={cn("grid gap-5", !single && "desk:grid-cols-2")}>
         {months.map((mo, idx) => (

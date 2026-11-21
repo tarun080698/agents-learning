@@ -99,7 +99,7 @@ export function MapPanel({ features, highlight, onHighlight, mode = "auto", titl
                 onMouseEnter={() => onHighlight?.({ dayIndex: d })} onMouseLeave={() => onHighlight?.({})}
                 onFocus={() => onHighlight?.({ dayIndex: d })} onBlur={() => onHighlight?.({})}
                 onClick={() => onHighlight?.(highlight.dayIndex === d ? {} : { dayIndex: d })}
-                className={cn("grid size-6 place-items-center rounded-full font-mono text-[10px] font-medium text-white transition-transform duration-150", highlight.dayIndex === d && "scale-125")}
+                className={cn("tap grid size-9 place-items-center rounded-full font-mono text-[12px] font-semibold text-day-ink transition-transform duration-150 desk:size-6 desk:text-[10px]", highlight.dayIndex === d && "scale-125")}
                 style={{ background: dayColor(d) }}
               >
                 {d + 1}

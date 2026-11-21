@@ -7,9 +7,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activeCardId as findActive, isAnswered, isPassive } from "@/lib/cards";
 import { cn } from "@/lib/cn";
+import { scrollBehavior } from "@/lib/format";
 import type { ActionMeta } from "@/lib/optimistic";
 import { pinsOf } from "@/lib/map";
 import { useHydrated } from "@/lib/useHydrated";
+import { useKeyboardInset } from "@/lib/useKeyboardInset";
 import { useTripView, type TripViewSource } from "@/lib/useTripView";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
@@ -20,6 +22,7 @@ import { Composer } from "./Composer";
 import { StudioProvider, type Highlight, type StudioApi } from "./context";
 import { Lane, TypingRow } from "./Lane";
 import { MapPanel } from "./MapPanel";
+import { FirstRunHint, ResearchNotice } from "./Notices";
 import { TripBar } from "./TripBar";
 
 function mapTitle(view: TripView): string | null {
@@ -59,11 +62,13 @@ function Problem({ title, detail, action }: { title: string; detail: string; act
 export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; mapMode?: "auto" | "static" }) {
   const toast = useToast();
   const router = useRouter();
-  const { view, status, pending, realtime, dispatch, refetch } = useTripView(source, toast.error);
+  const { view, status, pending, realtime, research, dispatch, refetch } = useTripView(source, toast.error);
   const fixture = Boolean(source.fixture);
   const hydrated = useHydrated();
 
   const [highlight, setHighlight] = useState<Highlight>({});
+  const root = useRef<HTMLDivElement>(null);
+  useKeyboardInset(root, view != null);
   const [boardOpen, setBoardOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [busy, setBusy] = useState<Record<string, { note: string; sig: string; at: number }>>({});
@@ -107,6 +112,22 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     return () => clearTimeout(t);
   }, [busy, view, fixture, cardSig]);
 
+  // The live map is the heaviest thing on the page and nobody needs it before the conversation: its script
+  // is requested once the first card has painted and the main thread has a quiet moment.
+  const [mapGo, setMapGo] = useState(false);
+  const hasCards = view != null && view.feed.length > 0;
+  useEffect(() => {
+    if (mapGo || !hasCards) return;
+    let idle = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const go = () => setMapGo(true);
+    const raf = requestAnimationFrame(() => {
+      if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(go, { timeout: 2000 });
+      else timer = setTimeout(go, 300);
+    });
+    return () => { cancelAnimationFrame(raf); if (idle && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idle); if (timer) clearTimeout(timer); };
+  }, [mapGo, hasCards]);
+
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -121,6 +142,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
 
   // Which card the traveler answered last, so exactly that one offers a plain "Undo".
   const [lastActed, setLastActed] = useState<string | null>(null);
+  const [acted, setActed] = useState(false);
   const act = useCallback((action: Action, meta?: ActionMeta) => {
     const v = viewRef.current;
     let target: string | null = null;
@@ -128,6 +150,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     else if ((action.type === "choose" || action.type === "delegate") && v) target = [...v.feed].reverse().find((c) => c.payload.type === "options" && c.payload.slotId === action.slotId)?.id ?? null;
     else if (action.type === "undo") setLastActed(null);
     if (target) setLastActed(target);
+    if (action.type !== "focus") setActed(true);
     return dispatch(action, meta);
   }, [dispatch]);
 
@@ -140,9 +163,10 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     const lane = el.closest<HTMLElement>('[data-testid="lane"]');
     if (lane) {
       const top = el.getBoundingClientRect().top - lane.getBoundingClientRect().top + lane.scrollTop - Math.max(16, (lane.clientHeight - el.offsetHeight) / 2);
-      lane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      lane.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
     }
-    el.animate([{ boxShadow: "0 0 0 3px var(--accent)" }, { boxShadow: "0 0 0 3px transparent" }], { duration: 1100, easing: "ease-out" });
+    // A brief ring says "this one". It is a highlight, not movement, so it stays under reduced motion, only shorter.
+    el.animate([{ boxShadow: "0 0 0 3px var(--accent)" }, { boxShadow: "0 0 0 3px transparent" }], { duration: scrollBehavior() === "smooth" ? 1100 : 600, easing: "ease-out" });
   }, []);
 
   const active = useMemo(() => (view ? findActive(view.feed) : null), [view]);
@@ -157,12 +181,34 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     return null;
   }, [view, lastActed]);
 
-  const api = useMemo<StudioApi | null>(() => (view ? {
-    view, fixture, pending, act, activeCardId: active, lastAnsweredId: lastAnswered, highlight, setHighlight, isLive,
-    busyNote: (id) => busy[id]?.note ?? null, markBusy, scrollToSlot,
-  } : null), [view, fixture, pending, act, active, highlight, isLive, busy, markBusy, scrollToSlot]);
+  // Keyboard travelers: when the step they just answered folds away, focus would fall back to the top of the
+  // page and the next Tab would start from the logo. Hand it to the new current step instead. Pointer and touch
+  // use is left alone.
+  const keyboard = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (!e.metaKey && !e.ctrlKey && !e.altKey) keyboard.current = true; };
+    const onPointer = () => { keyboard.current = false; };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer, true); };
+  }, []);
+  const firstActive = useRef(true);
+  useEffect(() => {
+    if (firstActive.current) { firstActive.current = active == null; return; } // never steal focus on load
+    if (!active || !keyboard.current) return;
+    const el = document.activeElement as HTMLElement | null;
+    const typing = el != null && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+    const inLane = el != null && el.closest('[data-testid="lane"]') != null;
+    if (typing || (el != null && el !== document.body && !inLane)) return;
+    document.getElementById(`card-${active}`)?.focus({ preventScroll: true });
+  }, [active]);
 
-  if (status === "missing") return <Problem title="No trip here" detail="This trip does not exist, or it belongs to someone else." action={<Link href="/" className="inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Start a new trip</Link>} />;
+  const api = useMemo<StudioApi | null>(() => (view ? {
+    view, fixture, pending, act, activeCardId: active, lastAnsweredId: lastAnswered, setHighlight, isLive,
+    busyNote: (id) => busy[id]?.note ?? null, markBusy, scrollToSlot,
+  } : null), [view, fixture, pending, act, active, lastAnswered, isLive, busy, markBusy, scrollToSlot]);
+
+  if (status === "missing") return <Problem title="No trip here" detail="This trip does not exist, or it belongs to someone else." action={<Link href="/" className="tap inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Start a new trip</Link>} />;
   if (!view || !api) {
     if (status === "error") return <Problem title="We lost the thread" detail="The trip could not be loaded. Your decisions are saved; try again in a moment." action={<Button variant="solid" icon={<RefreshCw size={15} />} onClick={() => void refetch()}>Try again</Button>} />;
     return <StudioShell prompt={prompt} note="Reading your idea" />;
@@ -176,6 +222,13 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   const thinkingText = anyWorking ? "Working on it" : pending.length > 0 ? "On it" : "Lining up the next step";
   const answeredCount = view.feed.filter((c) => !isPassive(c.payload) && isAnswered(c)).length;
 
+  const skipToCurrent = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const target = (active ? document.getElementById(`card-${active}`) : null) ?? document.querySelector<HTMLElement>('[data-testid="composer"] textarea');
+    target?.focus();
+    target?.scrollIntoView({ block: "nearest" });
+  };
+
   const onBoardFocus = (slotId: string) => {
     setBoardOpen(false);
     scrollToSlot(slotId);
@@ -185,16 +238,24 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   return (
     <StudioProvider value={api}>
       <div
-        className="grid h-dvh grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
+        ref={root}
+        className="grid h-[var(--app-h,100dvh)] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-clip desk:grid-cols-[minmax(0,1fr)_minmax(380px,43%)] desk:grid-rows-[auto_minmax(0,1fr)_auto]"
         data-testid="studio" data-hydrated={hydrated} data-trip-status={view.trip.status} data-amending={view.trip.amending || undefined} data-version={view.trip.version} data-realtime={realtime} data-pending={pending.length}
       >
+        {/* First tab stop: past the bar, the map and the board, straight to what needs an answer. */}
+        <a
+          href="#lane" onClick={skipToCurrent} data-testid="skip-link"
+          className="fixed left-3 top-3 z-[90] -translate-y-20 inline-flex min-h-11 items-center rounded-full bg-ink px-4 text-[13.5px] font-semibold text-paper shadow-pop transition-transform duration-100 focus:translate-y-0"
+        >
+          {active ? "Skip to the current step" : "Skip to the message box"}
+        </a>
         <div className="desk:col-span-2"><TripBar view={view} onOpenBoard={() => setBoardOpen(true)} /></div>
 
-        <aside className={cn("relative flex min-h-0 flex-col border-b border-line desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:h-auto desk:gap-3 desk:border-b-0 desk:border-l desk:p-3", mapOpen ? "h-[46dvh]" : "h-[112px]")} aria-label="Map and trip board">
-          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} compact={!mapOpen} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
+        <aside className={cn("relative flex min-h-0 flex-col border-b border-line desk:col-start-2 desk:row-span-2 desk:row-start-2 desk:h-auto desk:gap-3 desk:border-b-0 desk:border-l desk:p-3", mapOpen ? "h-[46dvh]" : "h-[112px]", "max-desk:[[data-keyboard]_&]:hidden")} aria-label="Map and trip board">
+          <MapPanel features={view.map} highlight={highlight} onHighlight={setHighlight} mode={mapMode} defer={!mapGo} title={mapTitle(view)} place={view.trip.brief.destination?.query ?? null} compact={!mapOpen} className="min-h-0 flex-1 desk:rounded-[20px] desk:border desk:border-line">
             <button
               type="button" onClick={() => setMapOpen((v) => !v)} aria-expanded={mapOpen}
-              className="absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-full bg-surface/95 group-data-[map=live]/map:bottom-6 px-3 text-[12px] font-semibold text-ink shadow-[0_1px_4px_rgb(0_0_0/0.18)] backdrop-blur-sm desk:hidden" data-testid="map-toggle"
+              className="tap absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-full bg-surface/95 group-data-[map=live]/map:bottom-6 px-3 text-[12px] font-semibold text-ink shadow-[0_1px_4px_rgb(0_0_0/0.18)] backdrop-blur-sm desk:hidden" data-testid="map-toggle"
             >
               <MapPinned size={13} aria-hidden />{mapOpen ? "Smaller map" : "Expand map"}{mapOpen ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
             </button>
@@ -217,6 +278,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
           onExpress={() => void act({ type: "express" })}
           onUndo={() => void act({ type: "undo" })}
           canExpress={!ready} canUndo={!ready && (answeredCount > 0 || view.progress.decided > 0)} ready={ready}
+          above={<>{research !== "ok" ? <ResearchNotice level={research} /> : null}{!ready ? <FirstRunHint acted={acted} /> : null}</>}
         />
       </div>
 

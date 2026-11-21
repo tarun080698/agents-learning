@@ -4,7 +4,7 @@ import type { Card, CardPayload } from "@trip/protocol";
 import { ArrowRight, Check, Link2, Plane } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { clock, hashString, money } from "@/lib/format";
+import { clock, hashString, money, shortTitle } from "@/lib/format";
 import { useStudio } from "../studio/context";
 import { useToast } from "../ui/Toast";
 
@@ -74,8 +74,8 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
         </div>
         <div className="relative grid desk:grid-cols-[1fr_auto]">
           <div className="p-5 desk:p-7">
-            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] opacity-60"><Plane size={12} aria-hidden />Boarding pass · Trip Studio</div>
-            <h3 className="mt-3 font-display text-[44px] leading-[0.98] tracking-[-0.015em] desk:text-[58px]">{payload.title}</h3>
+            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] opacity-75"><Plane size={12} aria-hidden />Boarding pass · Trip Studio</div>
+            <h3 className="mt-3 font-display text-[44px] leading-[0.98] tracking-[-0.015em] desk:text-[58px]">{shortTitle(payload.title, payload.subtitle.split(" · ")[0])}</h3>
             <div className="mt-3 flex items-end justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-[15px] opacity-75">{payload.subtitle}</p>
@@ -99,9 +99,9 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
             <span className="absolute -right-3 -top-3 size-6 rounded-full bg-paper desk:bottom-[-12px] desk:left-[-12px] desk:right-auto desk:top-auto" aria-hidden />
             <div className="relative flex w-full flex-row items-end justify-between gap-4 p-5 desk:flex-col desk:items-start desk:justify-between desk:p-7">
               <dl className="grid grid-cols-2 gap-x-6 gap-y-3 desk:grid-cols-1">
-                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Status</dt><dd className="font-display text-[24px] leading-tight">Ready · v{payload.version}</dd></div>
-                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Total</dt><dd className="font-display text-[24px] leading-tight tnum">{money(payload.total, payload.currency)}</dd></div>
-                {elapsed != null && elapsed > 0 && elapsed < 3600 ? <div className="hidden desk:block"><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-55">Planned in</dt><dd className="font-mono text-[15px] tnum">{clock(elapsed)}</dd></div> : null}
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Status</dt><dd className="font-display text-[24px] leading-tight">Ready · v{payload.version}</dd></div>
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Total</dt><dd className="font-display text-[24px] leading-tight tnum">{money(payload.total, payload.currency)}</dd></div>
+                {elapsed != null && elapsed > 0 && elapsed < 3600 ? <div className="hidden desk:block"><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Planned in</dt><dd className="font-mono text-[15px] tnum">{clock(elapsed)}</dd></div> : null}
               </dl>
               <div className="barcode h-9 w-24 shrink-0 opacity-70 desk:w-full" aria-hidden />
             </div>
@@ -120,7 +120,7 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
         ) : null}
         <span className="hidden flex-wrap gap-1.5 desk:flex">
           {[["Itinerary", "itinerary"], ["Calendar", "itinerary"], ["Checklist", "checklist"], ["Taxi sheet", "taxi"], ["Packing", "packing"]].map(([label, tab]) => (
-            <Link key={label} href={`${dossierHref}?tab=${tab}`} className="inline-flex h-8 items-center rounded-full bg-sunken px-3 text-[12.5px] font-medium text-ink-2 hover:text-ink">{label}</Link>
+            <Link key={label} href={`${dossierHref}?tab=${tab}`} className="tap inline-flex h-8 items-center rounded-full bg-sunken px-3 text-[12.5px] font-medium text-ink-2 hover:text-ink">{label}</Link>
           ))}
         </span>
       </div>

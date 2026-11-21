@@ -31,7 +31,7 @@ export function Button({ variant = "outline", size = "md", icon, kbd, className,
     <button
       type={type ?? "button"}
       className={cn(
-        "inline-flex select-none items-center justify-center whitespace-nowrap rounded-full font-semibold tracking-[-0.005em]",
+        "tap inline-flex select-none items-center justify-center whitespace-nowrap rounded-full font-semibold tracking-[-0.005em]",
         "transition-[transform,background-color,opacity] duration-100 active:scale-[0.96] disabled:opacity-45 disabled:active:scale-100",
         VARIANT[variant], SIZE[size], className,
       )}
@@ -57,7 +57,7 @@ export function Chip({ selected, icon, tone = "default", className, children, ty
       type={type ?? "button"}
       aria-pressed={selected}
       className={cn(
-        "inline-flex h-9 select-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13.5px] font-medium",
+        "tap inline-flex h-9 select-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13.5px] font-medium",
         "transition-[transform,background-color,border-color,color] duration-100 active:scale-[0.95] disabled:opacity-45",
         selected
           ? "border-ink bg-ink text-paper"

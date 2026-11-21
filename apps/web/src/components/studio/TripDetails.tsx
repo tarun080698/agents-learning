@@ -27,7 +27,7 @@ function useIsDesk(): boolean | null {
   return desk;
 }
 
-const INPUT = "h-10 min-w-0 rounded-xl border border-line-strong bg-paper/60 px-3 text-[14.5px] outline-none transition-colors focus:border-ink";
+const INPUT = "h-11 min-w-0 rounded-xl border border-line-strong bg-paper/60 px-3 text-[14.5px] outline-none transition-colors focus:border-ink desk:h-10";
 
 function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
   return (
@@ -42,7 +42,7 @@ function Field({ label, hint, children, htmlFor }: { label: string; hint?: React
 }
 
 function Stepper({ label, value, min, max, onChange, testId }: { label: string; value: number; min: number; max: number; onChange: (n: number) => void; testId: string }) {
-  const btn = "grid size-8 place-items-center rounded-full border border-line-strong text-ink transition-[transform,border-color] duration-100 hover:border-ink active:scale-90 disabled:opacity-35 disabled:active:scale-100";
+  const btn = "tap grid size-8 place-items-center rounded-full border border-line-strong text-ink transition-[transform,border-color] duration-100 hover:border-ink active:scale-90 disabled:opacity-35 disabled:active:scale-100";
   return (
     <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-paper/40 py-1 pl-3 pr-1" data-testid={testId}>
       <span className="truncate text-[13.5px] text-ink-2">{label}</span>
@@ -61,7 +61,7 @@ function Segmented<T extends string>({ value, options, onChange, name }: { value
       {options.map((o) => (
         <button
           key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)} data-value={o.value}
-          className={cn("h-8 truncate rounded-lg px-2 text-[12.5px] font-semibold transition-colors duration-100", value === o.value ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-ink-2 hover:text-ink")}
+          className={cn("h-11 truncate rounded-lg px-2 text-[12.5px] font-semibold desk:h-8 transition-colors duration-100", value === o.value ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.12)]" : "text-ink-2 hover:text-ink")}
         >
           {o.label}
         </button>
@@ -226,7 +226,7 @@ export function TripDetails({ open, brief, focus, onClose, onSave, saving, ancho
     >
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-display text-[23px] leading-none">Trip details</h2>
-        <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Close" className="tap grid size-8 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={16} /></button>
       </div>
       <DetailsForm brief={brief} focus={focus} onSave={onSave} onCancel={onClose} saving={saving} note={note} />
     </div>

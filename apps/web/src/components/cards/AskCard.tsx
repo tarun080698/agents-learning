@@ -7,6 +7,7 @@ import { originPatch } from "@/lib/airports";
 import { cn } from "@/lib/cn";
 import { addDays, dateRange } from "@/lib/format";
 import { Button, Chip } from "../ui/Button";
+import { useEscape } from "@/lib/useEscape";
 import { DateRange } from "../ui/DateRange";
 import { AirportSuggestions } from "../studio/AirportField";
 import { useStudio } from "../studio/context";
@@ -84,7 +85,7 @@ function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDo
     <div className="mt-2 rounded-2xl border border-line bg-paper/60 p-3 anim-rise" data-testid="assumption-editor">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[12.5px] text-ink-2">Change <b className="font-semibold text-ink">{assumption.label}</b> <span className="text-ink-3">({SOURCE_NOTE[assumption.source]})</span></span>
-        <button type="button" onClick={onDone} aria-label="Close" className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={14} /></button>
+        <button type="button" onClick={onDone} aria-label="Close" className="tap grid size-7 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-ink"><X size={14} /></button>
       </div>
       {presets ? (
         <div className="mb-2 flex flex-wrap gap-2">
@@ -126,6 +127,8 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
   const [editing, setEditing] = useState<string | null>(null);
   const [calendarFor, setCalendarFor] = useState<string | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
+  // Escape closes the calendar first, then the assumption editor.
+  useEscape(calendarFor != null || editing != null, () => { if (calendarFor != null) setCalendarFor(null); else setEditing(null); });
 
   if (collapsed) {
     const value = payload.questions.map((q) => (q.answer ? prettyAnswer(q, q.answer) : null)).filter(Boolean).join(" · ") || "Answered";
@@ -151,7 +154,7 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
                 key={a.field} type="button" onClick={() => setEditing(editing === a.field ? null : a.field)}
                 aria-expanded={editing === a.field} data-assumption={a.field}
                 className={cn(
-                  "group inline-flex h-9 items-center gap-2 rounded-full border border-dashed px-3.5 text-[13.5px] font-medium transition-[transform,border-color,background-color] duration-100 active:scale-95",
+                  "tap group inline-flex h-9 items-center gap-2 rounded-full border border-dashed px-3.5 text-[13.5px] font-medium transition-[transform,border-color,background-color] duration-100 active:scale-95",
                   editing === a.field ? "border-ink bg-sunken" : "border-line-strong hover:border-ink",
                 )}
               >

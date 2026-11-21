@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { ROLE_LABEL, flightHeadline, flightNote, optionPhoto, optionSummary, optionsFor, slotById } from "@/lib/cards";
 import { dayOffset, hours, localTime, money, plural } from "@/lib/format";
 import { useCardKeys } from "@/lib/useCardKeys";
+import { useEscape } from "@/lib/useEscape";
 import { Freshness, SourcesDisclosure } from "../ui/Bits";
 import { Button, Chip } from "../ui/Button";
 import { Photo } from "../ui/Photo";
@@ -205,6 +206,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
   };
 
   const isActive = activeCardId === card.id && !done && rejecting == null;
+  useEscape(rejecting != null, () => { setRejecting(null); setReason(""); });
   const pickAvailable = live.some((o) => o.id === payload.pickId);
   useCardKeys(isActive, {
     "1": live[0] ? () => choose(live[0]!.id) : undefined,
@@ -237,7 +239,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
       eyebrow={label}
       busy={busyNote(card.id)}
       aside={options.length > 1 ? (
-        <button type="button" onClick={() => setCompare((v) => !v)} aria-pressed={compare} className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink">
+        <button type="button" onClick={() => setCompare((v) => !v)} aria-pressed={compare} className="tap inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink">
           {compare ? <LayoutGrid size={13} aria-hidden /> : <Columns3 size={13} aria-hidden />}{compare ? "Cards" : "Compare"}
         </button>
       ) : null}
@@ -307,11 +309,11 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                     : o.data.kind === "flights" ? <FlightVisual data={o.data} />
                     : <Photo src={null} alt="" seed={o.title} className="absolute inset-0" />}
                   {o.role ? (
-                    <span className={cn("absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10.5px] font-bold uppercase tracking-wider", isPick ? "bg-accent text-accent-ink" : "bg-black/45 text-white backdrop-blur-sm")}>
+                    <span className={cn("absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10.5px] font-bold uppercase tracking-wider", isPick ? "bg-accent text-accent-ink" : "bg-black/60 text-white backdrop-blur-sm")}>
                       {ROLE_LABEL[o.role]}
                     </span>
                   ) : null}
-                  {isChosen ? <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-ok text-white anim-pin"><Check size={15} strokeWidth={3} /></span> : null}
+                  {isChosen ? <span className="absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-ok text-paper anim-pin"><Check size={15} strokeWidth={3} /></span> : null}
                   {index >= 0 && !done ? <kbd className="absolute bottom-2 right-2 hidden border-white/40 bg-black/40 text-white backdrop-blur-sm desk:block">{index + 1}</kbd> : null}
                 </button>
                 <div className="flex min-w-0 flex-1 flex-col p-3 desk:p-3.5">
@@ -335,7 +337,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                       <Button size="sm" variant={isPick ? "primary" : "outline"} disabled={done} onClick={() => choose(o.id)} className="flex-1 desk:flex-none" data-choose={o.id}>
                         {isChosen ? "Chosen" : "Choose"}
                       </Button>
-                      <button type="button" disabled={done} onClick={() => { setRejecting(o.id); setReason(""); }} className="ml-auto inline-flex h-8 items-center gap-1 rounded-full px-2 text-[12px] text-ink-3 hover:bg-sunken hover:text-ink disabled:opacity-40" data-reject={o.id}>
+                      <button type="button" disabled={done} onClick={() => { setRejecting(o.id); setReason(""); }} className="tap ml-auto inline-flex h-8 items-center gap-1 rounded-full px-2 text-[12px] text-ink-3 hover:bg-sunken hover:text-ink disabled:opacity-40" data-reject={o.id}>
                         <X size={12} aria-hidden />Not this
                       </button>
                     </div>

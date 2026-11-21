@@ -17,7 +17,7 @@ export function Freshness({ freshness, at, className }: { freshness: Price["fres
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] font-semibold", f.cls, className)} title={when ? `${f.label}, ${when}` : f.label} data-freshness={freshness}>
       <span className="size-1.5 rounded-full bg-current" aria-hidden />
       {f.label}
-      {when ? <span className="font-normal opacity-80">· {when}</span> : null}
+      {when ? <span className="font-normal">· {when}</span> : null}
     </span>
   );
 }
@@ -40,7 +40,7 @@ export function Sources({ sources, className }: { sources: Source[]; className?:
     <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3", className)}>
       <span className="eyebrow !text-[9.5px]">Sources</span>
       {sources.filter((s, i) => sources.findIndex((x) => x.url === s.url) === i).slice(0, 3).map((s) => (
-        <a key={s.url} href={s.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline decoration-line-strong underline-offset-2 hover:text-ink" title={s.title}>
+        <a key={s.url} href={s.url} target="_blank" rel="noreferrer noopener" className="tap inline-flex items-center gap-1 underline decoration-line-strong underline-offset-2 hover:text-ink" title={s.title}>
           {host(s.url)} <ExternalLink size={10} aria-hidden />
         </a>
       ))}
@@ -59,14 +59,14 @@ export function SourcesDisclosure({ sources, className }: { sources: Source[]; c
   if (unique.length === 0) return null;
   return (
     <details className={cn("group/src min-w-0 text-[12px]", className)} data-testid="sources">
-      <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-full pr-1.5 font-medium text-ink-3 outline-offset-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+      <summary className="tap inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-full pr-1.5 font-medium text-ink-3 outline-offset-2 hover:text-ink [&::-webkit-details-marker]:hidden">
         Sources <span className="tnum">· {unique.length}</span>
         <ChevronDown size={12} className="transition-transform group-open/src:rotate-180" aria-hidden />
       </summary>
-      <ul className="mt-1 space-y-1 border-l border-line pl-2.5">
+      <ul className="mt-1 border-l border-line pl-2.5 desk:space-y-1">
         {unique.slice(0, 6).map((s) => (
           <li key={s.href} className="min-w-0">
-            <a href={s.href} target="_blank" rel="noreferrer noopener" className="group/link flex min-w-0 items-baseline gap-1.5 leading-snug text-ink-2 hover:text-ink" title={s.title}>
+            <a href={s.href} target="_blank" rel="noreferrer noopener" className="group/link flex min-w-0 items-baseline gap-1.5 leading-snug text-ink-2 hover:text-ink max-desk:min-h-11 max-desk:items-center" title={s.title}>
               <span className="min-w-0 truncate underline decoration-line-strong underline-offset-2">{s.title?.trim() || host(s.url)}</span>
               <span className="shrink-0 text-[10.5px] text-ink-3">{host(s.url)}</span>
               <ExternalLink size={10} className="shrink-0 self-center text-ink-3" aria-hidden />

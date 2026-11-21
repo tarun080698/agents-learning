@@ -12,11 +12,11 @@ export function Mark({ size = 26, className }: { size?: number; className?: stri
   );
 }
 
-export function Logo({ href = "/", compact, className }: { href?: string; compact?: boolean; className?: string }) {
+export function Logo({ href = "/", compact, className, wordmarkClassName }: { href?: string; compact?: boolean; className?: string; /** e.g. hide the name on narrow screens where a nav sits beside it */ wordmarkClassName?: string }) {
   return (
-    <Link href={href} className={cn("inline-flex items-center gap-2 rounded-lg", className)} aria-label="Trip Studio home">
+    <Link href={href} className={cn("inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg", compact && "tap", className)} aria-label="Trip Studio home">
       <Mark />
-      {compact ? null : <span className="display text-[22px] leading-none">Trip Studio</span>}
+      {compact ? null : <span className={cn("display text-[22px] leading-none", wordmarkClassName)}>Trip Studio</span>}
     </Link>
   );
 }

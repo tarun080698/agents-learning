@@ -9,7 +9,7 @@ import { flightHeadline, flightNote } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
 import { useHydrated } from "@/lib/useHydrated";
-import { dateRange, dayColor, dayOffset, hours, localTime, money, plural, shortDate, weekday } from "@/lib/format";
+import { dateRange, dayColor, dayOffset, hours, localTime, money, plural, shortDate, shortTitle, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import { ChecklistRows, DiningList } from "../cards/DetailCards";
 import { BudgetTable } from "../cards/ReviewCard";
@@ -74,7 +74,7 @@ export function StaySummary({ stay, nights }: { stay: StayData; nights: number |
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="font-display text-[24px] tnum">{money(stay.price.amount, stay.price.currency)}</span><span className="text-[12.5px] text-ink-3">{stay.price.basis === "per_night" ? "/ night" : "total"}</span>
           <Freshness freshness={stay.price.freshness} at={stay.price.checkedAt} />
-          {stay.bookingUrl ? <a href={stay.bookingUrl} target="_blank" rel="noreferrer noopener" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper">Book <ExternalLink size={12} aria-hidden /></a> : null}
+          {stay.bookingUrl ? <a href={stay.bookingUrl} target="_blank" rel="noreferrer noopener" className="tap ml-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper">Book <ExternalLink size={12} aria-hidden /></a> : null}
         </div>
       </div>
     </article>
@@ -92,8 +92,8 @@ export function ItineraryDays({ model, onHover }: { model: DossierModel; onHover
       {model.days.map((day) => (
         <li key={day.index} className="rounded-[22px] border border-line bg-surface p-4 shadow-card desk:p-5" onMouseEnter={() => onHover?.({ dayIndex: day.index })} onMouseLeave={() => onHover?.({})} data-day={day.index}>
           <div className="mb-3.5 flex items-center gap-3.5">
-            <span className="grid size-12 shrink-0 place-items-center rounded-2xl text-white" style={{ background: dayColor(day.index) }}>
-              <span className="font-mono text-[9px] uppercase leading-none tracking-wider opacity-90">{weekday(day.date)}</span>
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl text-day-ink" style={{ background: dayColor(day.index) }}>
+              <span className="font-mono text-[9px] font-medium uppercase leading-none tracking-wider">{weekday(day.date)}</span>
               <span className="font-display text-[23px] leading-none">{day.index + 1}</span>
             </span>
             <div className="min-w-0">
@@ -162,14 +162,14 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-[1180px] items-center justify-between px-4 py-3 desk:px-8">
           <Logo />
-          <Link href={backHref} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink"><ArrowLeft size={15} aria-hidden />Back to the Studio</Link>
+          <Link href={backHref} className="tap inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink"><ArrowLeft size={15} aria-hidden />Back to the Studio</Link>
         </div>
         <div className="mx-auto max-w-[1180px] px-4 pb-6 pt-6 desk:px-8 desk:pb-8 desk:pt-10">
           <div className="flex flex-wrap items-center gap-2">
             <Pill tone="ok"><Check size={12} aria-hidden />Ready · v{dossier.version}</Pill>
             {dossier.lockedAt ? <span className="text-[12.5px] text-ink-3">Locked {shortDate(dossier.lockedAt)}</span> : null}
           </div>
-          <h1 className="mt-3 font-display text-[52px] leading-[0.98] tracking-[-0.02em] desk:text-[84px]" data-testid="dossier-title">{dossier.title}</h1>
+          <h1 className="mt-3 font-display text-[52px] leading-[0.98] tracking-[-0.02em] desk:text-[84px]" data-testid="dossier-title">{shortTitle(dossier.title, dateRange(b.dates.start, b.dates.end))}</h1>
           <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-ink-2">
             <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden />{dateRange(b.dates.start, b.dates.end) || "Dates to confirm"}</span>
             <span>{people === 1 ? "Solo" : plural(people, "traveler")}</span>
@@ -229,7 +229,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
                     <div className="text-[15px] font-semibold">{l.label}</div>
                     {l.deadline ? <div className="mt-0.5 text-[12.5px] text-warn">Book by {shortDate(l.deadline)}</div> : <div className="mt-0.5 text-[12.5px] text-ink-3">No deadline</div>}
                   </div>
-                  <a href={l.url} target="_blank" rel="noreferrer noopener" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper">Open <ArrowRight size={13} aria-hidden /></a>
+                  <a href={l.url} target="_blank" rel="noreferrer noopener" className="tap inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper">Open <ArrowRight size={13} aria-hidden /></a>
                 </li>
               ))}
             </ul>

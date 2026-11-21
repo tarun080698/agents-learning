@@ -27,7 +27,7 @@ export function AirportSuggestions({ query, current, selected, onPick, className
             <button
               type="button" onClick={() => onPick(a)} aria-pressed={on} data-airport={a.code} title={`${a.name}, ${a.city}`}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] transition-[transform,border-color,background-color] duration-100 active:scale-95",
+                "tap inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] transition-[transform,border-color,background-color] duration-100 active:scale-95",
                 on ? "border-ink bg-ink text-paper" : "border-line-strong bg-surface text-ink hover:border-ink",
               )}
             >

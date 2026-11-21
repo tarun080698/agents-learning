@@ -3,8 +3,9 @@
 import type { Card, CrewStatus } from "@trip/protocol";
 import { ArrowDown } from "lucide-react";
 import { motion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
+import { scrollBehavior } from "@/lib/format";
 import { CardView } from "../cards/CardView";
 import { Avatar, crewRoster } from "./Crew";
 
@@ -42,6 +43,22 @@ export function TypingRow({ crew, fallback }: { crew: CrewStatus[]; fallback: st
   );
 }
 
+/**
+ * One card in the lane. Memoized on the card object: views keep a card's identity while its content is
+ * unchanged (see `shareStructure`), so a new view re-renders only the cards that actually differ.
+ */
+const LaneItem = memo(function LaneItem({ card, live }: { card: Card; live: boolean }) {
+  return (
+    <motion.div
+      id={`card-${card.id}`} tabIndex={-1} className="rounded-[22px] outline-offset-4"
+      initial={live ? { opacity: 0, y: 12 } : false} animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+    >
+      <CardView card={card} />
+    </motion.div>
+  );
+});
+
 export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: {
   feed: Card[]; crew: CrewStatus[]; thinking: boolean; thinkingText: string; isLive: (id: string) => boolean; className?: string;
 }) {
@@ -54,7 +71,7 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
   const toBottom = useCallback((smooth: boolean) => {
     const el = scroller.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? scrollBehavior() : "auto" });
   }, []);
 
   const onScroll = useCallback(() => {
@@ -84,7 +101,7 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
     requestAnimationFrame(() => {
       const first = el.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(fresh[0]!.id)}"]`);
       const tall = first ? el.scrollHeight - first.offsetTop > el.clientHeight - 24 : false;
-      if (first && tall) el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: "smooth" });
+      if (first && tall) el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: scrollBehavior() });
       else toBottom(true);
     });
   }, [feed, toBottom]);
@@ -95,18 +112,10 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
   }, [thinking, toBottom]);
 
   return (
-    <div className={cn("relative min-h-0", className)}>
-      <div ref={scroller} onScroll={onScroll} className="scroll-thin h-full overflow-y-auto overscroll-contain" data-testid="lane" tabIndex={-1}>
+    <main className={cn("relative min-h-0", className)} aria-label="Conversation with the Concierge">
+      <div ref={scroller} onScroll={onScroll} className="scroll-thin h-full overflow-y-auto overscroll-contain" data-testid="lane" id="lane" tabIndex={-1}>
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3.5 px-3 pb-6 pt-4 desk:gap-4 desk:px-6 desk:pt-6" role="log" aria-label="Conversation">
-          {feed.map((card) => (
-            <motion.div
-              key={card.id} id={`card-${card.id}`}
-              initial={isLive(card.id) ? { opacity: 0, y: 12 } : false} animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <CardView card={card} />
-            </motion.div>
-          ))}
+          {feed.map((card) => <LaneItem key={card.id} card={card} live={isLive(card.id)} />)}
           {thinking ? <TypingRow crew={crew} fallback={thinkingText} /> : null}
         </div>
       </div>
@@ -119,6 +128,6 @@ export function Lane({ feed, crew, thinking, thinkingText, isLive, className }: 
           <ArrowDown size={14} aria-hidden />{unseen === 1 ? "1 new" : `${unseen} new`}
         </button>
       ) : null}
-    </div>
+    </main>
   );
 }

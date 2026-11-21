@@ -168,3 +168,16 @@ export function dayColor(index: number | null | undefined): string {
 export function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "trip";
 }
+
+/** "Central Vietnam · Feb 22–26" reads as "Central Vietnam" wherever the dates are shown right beside it. */
+export function shortTitle(title: string, dates: string | null | undefined): string {
+  if (!dates) return title;
+  const suffix = ` · ${dates}`;
+  return title.length > suffix.length && title.endsWith(suffix) ? title.slice(0, -suffix.length) : title;
+}
+
+/** "smooth" unless the visitor asked for reduced motion: script-driven scrolling is not covered by the CSS rule. */
+export function scrollBehavior(): ScrollBehavior {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "auto";
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}

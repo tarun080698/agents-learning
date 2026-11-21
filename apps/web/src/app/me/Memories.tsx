@@ -102,7 +102,7 @@ export function Memories() {
                         </span>
                       </div>
                     </div>
-                    <button type="button" onClick={() => void forget(m)} aria-label={`Forget: ${m.label}`} className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-bad-soft hover:text-bad" data-testid="forget"><Trash2 size={16} /></button>
+                    <button type="button" onClick={() => void forget(m)} aria-label={`Forget: ${m.label}`} className="tap grid size-10 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-bad-soft hover:text-bad" data-testid="forget"><Trash2 size={16} /></button>
                   </li>
                 );
               })}

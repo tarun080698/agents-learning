@@ -45,7 +45,7 @@ export function TripDossier({ tripId }: { tripId: string }) {
         {state.kind === "loading" ? <p className="text-ink-2" role="status">Putting your dossier together</p> : null}
         {state.kind === "not-locked" ? (<><h1 className="display text-[36px]">Not locked yet</h1><p className="mt-2 text-ink-2">The dossier appears the moment you lock the plan.</p></>) : null}
         {state.kind === "error" ? (<><h1 className="display text-[36px]">That did not load</h1><p className="mt-2 text-ink-2">Your trip is safe. Try again in a moment.</p></>) : null}
-        {state.kind !== "loading" ? <Link href={`/trips/${tripId}`} className="mt-5 inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Back to the Studio</Link> : null}
+        {state.kind !== "loading" ? <Link href={`/trips/${tripId}`} className="tap mt-5 inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Back to the Studio</Link> : null}
       </div>
     </div>
   );

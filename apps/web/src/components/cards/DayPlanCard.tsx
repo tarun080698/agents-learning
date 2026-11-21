@@ -37,7 +37,7 @@ export function DayTimeline({ day }: { day: Pick<DayPlan, "index" | "items"> }) 
             <span className="pt-[3px] text-right font-mono text-[11.5px] tnum text-ink-2">{it.start}</span>
             <span className="relative flex justify-center" aria-hidden>
               {!last ? <span className="absolute bottom-[-12px] top-[22px] w-px" style={{ background: color, opacity: 0.45 }} /> : null}
-              <span className={cn("relative z-10 grid size-[22px] place-items-center rounded-full", it.type === "anchor" ? "text-white" : "bg-surface")} style={it.type === "anchor" ? { background: color } : { boxShadow: `inset 0 0 0 1.5px ${color}`, color }}>
+              <span className={cn("relative z-10 grid size-[22px] place-items-center rounded-full", it.type === "anchor" ? "text-day-ink" : "bg-surface")} style={it.type === "anchor" ? { background: color } : { boxShadow: `inset 0 0 0 1.5px ${color}`, color }}>
                 <Icon size={11} strokeWidth={2.2} />
               </span>
             </span>
@@ -124,7 +124,7 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
   return (
     <CardShell
       eyebrow={title} busy={busyNote(card.id)}
-      aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : <span className="text-[12px] text-ink-3">{plural(payload.days.length, "day")}</span>}
+      aside={collapsed ? <button type="button" onClick={() => setExpanded(false)} className="tap h-7 rounded-full px-2.5 text-[12px] font-semibold text-ink-2 hover:bg-sunken">Hide</button> : <span className="text-[12px] text-ink-3">{plural(payload.days.length, "day")}</span>}
     >
       <ul className="space-y-1.5">
         {payload.days.map((day) => {
@@ -137,8 +137,8 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
               className={cn("overflow-hidden rounded-2xl border transition-colors duration-150", open ? "border-line-strong bg-paper/50" : "border-line hover:border-line-strong")}
             >
               <button type="button" onClick={() => setOpenDay(open ? null : day.index)} aria-expanded={open} onFocus={() => setHighlight({ dayIndex: day.index })} onBlur={() => setHighlight({})} className="flex w-full items-center gap-3 px-3 py-2.5 text-left outline-offset-[-2px]">
-                <span className="grid h-10 w-11 shrink-0 place-items-center rounded-xl text-white" style={{ background: color }}>
-                  <span className="font-mono text-[9px] uppercase leading-none tracking-wider opacity-90">{weekday(day.date)}</span>
+                <span className="grid h-10 w-11 shrink-0 place-items-center rounded-xl text-day-ink" style={{ background: color }}>
+                  <span className="font-mono text-[9px] font-medium uppercase leading-none tracking-wider">{weekday(day.date)}</span>
                   <span className="font-display text-[19px] leading-none">{day.index + 1}</span>
                 </span>
                 <span className="min-w-0 flex-1">

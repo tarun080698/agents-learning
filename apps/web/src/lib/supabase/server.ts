@@ -21,14 +21,21 @@ export async function supabaseServer(): Promise<SupabaseClient> {
   });
 }
 
-/** The signed-in user's id, or null. Verified against the auth server, never trusted from the cookie alone. */
-export async function getUserId(): Promise<string | null> {
+export interface SessionUser { id: string; email: string | null; isGuest: boolean }
+
+/** The signed-in user, or null. Verified against the auth server, never trusted from the cookie alone. */
+export async function getSessionUser(): Promise<SessionUser | null> {
   try {
     const supabase = await supabaseServer();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) return null;
-    return data.user.id;
+    return { id: data.user.id, email: data.user.email ?? null, isGuest: Boolean(data.user.is_anonymous) };
   } catch {
     return null;
   }
+}
+
+/** The signed-in user's id, or null. */
+export async function getUserId(): Promise<string | null> {
+  return (await getSessionUser())?.id ?? null;
 }

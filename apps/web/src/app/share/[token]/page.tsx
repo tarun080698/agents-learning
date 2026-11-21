@@ -35,7 +35,7 @@ export default async function Page({ params }: { params: Promise<{ token: string
           <Logo className="mb-6" />
           <h1 className="display text-[36px]">This link does not lead anywhere</h1>
           <p className="mt-2 text-ink-2">The trip may have been unshared, or the link is incomplete.</p>
-          <Link href="/" className="mt-5 inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Plan a trip of your own</Link>
+          <Link href="/" className="tap mt-5 inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Plan a trip of your own</Link>
         </div>
       </div>
     );

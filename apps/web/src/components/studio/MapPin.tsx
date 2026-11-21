@@ -28,7 +28,7 @@ export function MapPinView({ pin, highlighted, dimmed, labelSide = "right" }: { 
             <span className={cn("size-[7px] rounded-full", highlighted ? "bg-accent-ink" : "bg-ink")} />
           </span>
         ) : pin.role === "dining" ? (
-          <span className="grid size-[18px] place-items-center rounded-full border-2 border-surface text-white shadow-[0_1px_3px_rgb(0_0_0/0.3)]" style={{ background: color }}><UtensilsCrossed size={9} strokeWidth={2.6} /></span>
+          <span className="grid size-[18px] place-items-center rounded-full border-2 border-surface text-day-ink shadow-[0_1px_3px_rgb(0_0_0/0.3)]" style={{ background: color }}><UtensilsCrossed size={9} strokeWidth={2.6} /></span>
         ) : (
           <span className="block size-[13px] rounded-full border-2 border-surface shadow-[0_1px_3px_rgb(0_0_0/0.3)]" style={{ background: color }} />
         )}

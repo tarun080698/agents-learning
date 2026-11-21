@@ -30,7 +30,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={api}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+84px)] z-[80] flex flex-col items-center gap-2 px-4 desk:bottom-6" data-testid="toasts">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+148px)] z-[80] flex flex-col items-center gap-2 px-4 desk:bottom-6" data-testid="toasts">
         <AnimatePresence>
           {items.map((t) => (
             <motion.div
@@ -46,7 +46,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 {t.tone === "error" ? <AlertTriangle size={15} /> : <Check size={15} />}
               </span>
               <span className="min-w-0">{t.text}</span>
-              <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss" className="grid size-6 shrink-0 place-items-center rounded-full opacity-70 hover:opacity-100">
+              <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss" className="tap grid size-6 shrink-0 place-items-center rounded-full opacity-70 hover:opacity-100">
                 <X size={13} />
               </button>
             </motion.div>

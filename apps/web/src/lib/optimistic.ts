@@ -202,5 +202,48 @@ export function applyOptimistic(server: TripView, pending: PendingAction[]): Tri
       /* an optimistic patch must never break rendering; the next server view corrects it */
     }
   }
-  return view;
+  // The clone gave everything a new identity; hand back the server's own objects for whatever the patches left alone,
+  // so a tap re-renders the card it touched and not the whole lane.
+  return shareStructure(server, view);
+}
+
+/**
+ * Carries object identity over from the previous view wherever content is unchanged: a card, an option, a slot
+ * or a whole section that serializes the same keeps its old reference. Memoized components and effect
+ * dependencies then see "nothing changed" for everything a refetch did not touch.
+ */
+export function shareStructure(prev: TripView | null, next: TripView): TripView {
+  if (!prev) return next;
+  const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const keepList = <T extends object>(before: T[], after: T[], key: (x: T) => string): T[] => {
+    const byKey = new Map(before.map((x) => [key(x), x]));
+    let changed = before.length !== after.length;
+    const out = after.map((x, i) => {
+      const old = byKey.get(key(x));
+      const kept = old && same(old, x) ? old : x;
+      if (kept !== before[i]) changed = true;
+      return kept;
+    });
+    return changed ? out : before;
+  };
+  const options: TripView["options"] = {};
+  let optionsChanged = Object.keys(prev.options).length !== Object.keys(next.options).length;
+  for (const [id, o] of Object.entries(next.options)) {
+    const old = prev.options[id];
+    const kept = old && same(old, o) ? old : o;
+    if (kept !== old) optionsChanged = true;
+    options[id] = kept;
+  }
+  return {
+    ...next,
+    trip: same(prev.trip, next.trip) ? prev.trip : next.trip,
+    slots: keepList(prev.slots, next.slots, (s) => s.slotId),
+    feed: keepList(prev.feed, next.feed, (c) => c.id),
+    options: optionsChanged ? options : prev.options,
+    crew: same(prev.crew, next.crew) ? prev.crew : next.crew,
+    budget: same(prev.budget, next.budget) ? prev.budget : next.budget,
+    taste: same(prev.taste, next.taste) ? prev.taste : next.taste,
+    map: same(prev.map, next.map) ? prev.map : next.map,
+    progress: same(prev.progress, next.progress) ? prev.progress : next.progress,
+  };
 }

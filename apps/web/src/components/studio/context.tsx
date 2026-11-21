@@ -19,7 +19,7 @@ export interface StudioApi {
   activeCardId: string | null;
   /** The most recently answered card: the one a plain "Undo" would take back. */
   lastAnsweredId: string | null;
-  highlight: Highlight;
+  /** Points the map at an option or a day. Cards only ever set this; reading it lives with the map, so hovering does not re-render the lane. */
   setHighlight: (h: Highlight) => void;
   /** Cards that arrived after the page loaded (they animate in; restored ones do not). */
   isLive: (cardId: string) => boolean;

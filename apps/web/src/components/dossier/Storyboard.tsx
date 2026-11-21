@@ -5,7 +5,7 @@ import { ArrowRight, UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { dossierMap, readDossier } from "@/lib/dossier";
-import { dateRange, dayColor, money, plural, shortDate, weekday } from "@/lib/format";
+import { dateRange, dayColor, money, plural, shortDate, shortTitle, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import type { Highlight } from "../studio/context";
 import { MapPanel } from "../studio/MapPanel";
@@ -35,7 +35,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
         </div>
         <div className="mx-auto w-full max-w-[1080px] px-5 pb-10 desk:px-8 desk:pb-14">
           <p className="font-mono text-[12px] uppercase tracking-[0.18em] opacity-80">{[dateRange(b.dates.start, b.dates.end), people === 1 ? "Solo" : plural(people, "traveler"), plural(model.days.length, "day")].filter(Boolean).join(" · ")}</p>
-          <h1 className="mt-3 font-display text-[64px] leading-[0.94] tracking-[-0.02em] desk:text-[124px]" data-testid="share-title">{dossier.title}</h1>
+          <h1 className="mt-3 font-display text-[64px] leading-[0.94] tracking-[-0.02em] desk:text-[124px]" data-testid="share-title">{shortTitle(dossier.title, dateRange(b.dates.start, b.dates.end))}</h1>
           {model.route ? (
             <ol className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 text-[15px]">
               {model.route.bases.map((base, i) => (

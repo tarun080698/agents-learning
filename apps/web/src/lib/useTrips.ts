@@ -4,9 +4,12 @@ import { TripSummary } from "@trip/protocol";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 
-const Body = z.object({ trips: z.array(TripSummary) });
+const Extra = z.object({ photo: z.string().nullable(), total: z.number().nullable(), currency: z.string().nullable(), final: z.boolean() });
+export type TripExtra = z.infer<typeof Extra>;
+// Extras are decoration: a list with missing or malformed extras still renders.
+const Body = z.object({ trips: z.array(TripSummary), extras: z.record(z.string(), Extra).optional().catch(undefined) });
 
-export type TripsState = { kind: "loading" } | { kind: "ready"; trips: TripSummary[] } | { kind: "unauthorized" } | { kind: "error" };
+export type TripsState = { kind: "loading" } | { kind: "ready"; trips: TripSummary[]; extras: Record<string, TripExtra> } | { kind: "unauthorized" } | { kind: "error" };
 
 export function useTrips(enabled: boolean): TripsState {
   const [state, setState] = useState<TripsState>({ kind: "loading" });
@@ -20,7 +23,7 @@ export function useTrips(enabled: boolean): TripsState {
         if (res.status === 401) { setState({ kind: "unauthorized" }); return; }
         if (!res.ok) { setState({ kind: "error" }); return; }
         const parsed = Body.safeParse(await res.json());
-        setState(parsed.success ? { kind: "ready", trips: parsed.data.trips } : { kind: "error" });
+        setState(parsed.success ? { kind: "ready", trips: parsed.data.trips, extras: parsed.data.extras ?? {} } : { kind: "error" });
       } catch { if (!cancelled) setState({ kind: "error" }); }
     })();
     return () => { cancelled = true; };

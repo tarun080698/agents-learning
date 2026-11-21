@@ -107,7 +107,7 @@ export function LoginForm() {
 
           <p className="mt-6 text-center text-[14px] text-ink-2">
             {mode === "in" ? "New here?" : "Already have an account?"}{" "}
-            <button type="button" onClick={() => { setMode(mode === "in" ? "up" : "in"); setError(null); }} className="font-semibold text-ink underline decoration-line-strong underline-offset-[3px]" data-testid="toggle-mode">{mode === "in" ? "Create an account" : "Sign in"}</button>
+            <button type="button" onClick={() => { setMode(mode === "in" ? "up" : "in"); setError(null); }} className="tap font-semibold text-ink underline decoration-line-strong underline-offset-[3px]" data-testid="toggle-mode">{mode === "in" ? "Create an account" : "Sign in"}</button>
           </p>
         </div>
       </main>
