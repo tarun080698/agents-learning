@@ -1,4 +1,4 @@
-import { cuisineOf, headCost, matchMeals, type MealSlot } from "@trip/knowledge";
+import { cuisineOf, headCost, matchAllMeals, mealSlotsOf, type MealSlot } from "@trip/knowledge";
 import type { DayPlan, DiningCandidate, DiningPick } from "@trip/protocol";
 import { defaultTravelMinutes } from "./geo";
 
@@ -19,23 +19,10 @@ export interface Rematch { pool: DiningCandidate[]; budget: "low" | "mid" | "hig
 export function tablesFor(days: DayPlan[], picks: DiningPick[], re?: Rematch): DiningPick[] {
   const kept = reachablePicks(days, picks);
   if (!re || re.pool.length === 0) return kept;
-  const slots: MealSlot[] = [];
-  for (const d of named(days, kept)) {
-    const items = settleDay(d.items);
-    items.forEach((it, k) => {
-      if (it.type !== "meal" || it.placeId || it.title.includes("·") || !/^(lunch|dinner)$/i.test(it.title.trim())) return;
-      const at = (x: DayPlan["items"][number] | undefined): { lat: number; lng: number } | null => (x && x.lat != null && x.lng != null ? { lat: x.lat, lng: x.lng } : null);
-      const prev = items.slice(0, k).reverse().find((x) => at(x) !== null && x.type !== "arrival");
-      const next = items.slice(k + 1).find((x) => at(x) !== null && x.type !== "departure");
-      const home = items.find((x) => x.type === "transfer" && at(x) !== null) ?? days.flatMap((x) => x.items).find((x) => x.type === "transfer" && at(x) !== null);
-      slots.push({
-        dayIndex: d.index, meal: /^dinner/i.test(it.title) ? "dinner" : "lunch", weekday: new Date(`${d.date}T12:00:00Z`).getUTCDay(), startMin: toMin(it.start),
-        from: at(prev) ?? at(home), to: at(next), gapBefore: prev ? Math.max(20, toMin(it.start) - toMin(prev.end)) : null, gapAfter: next ? Math.max(20, toMin(next.start) - toMin(it.end)) : null,
-      });
-    });
-  }
+  const settled = named(days, kept).map((d) => ({ ...d, items: settleDay(d.items) }));
+  const slots: MealSlot[] = mealSlotsOf(settled);
   if (slots.length === 0) return kept;
-  const found = matchMeals(slots, re.pool, { budget: re.budget, dietary: re.dietary, taken: kept.map((p) => p.placeId ?? "").filter(Boolean), minutes: (km) => (km < 1.2 ? Math.max(3, Math.round((km / 5) * 60)) : Math.round((km / (km <= 8 ? 22 : 35)) * 60 + 10)) });
+  const found = matchAllMeals(slots, re.pool, { budget: re.budget, dietary: re.dietary, taken: kept.map((p) => p.placeId ?? "").filter(Boolean), minutes: (km) => (km < 1.2 ? Math.max(3, Math.round((km / 5) * 60)) : Math.round((km / (km <= 8 ? 22 : 35)) * 60 + 10)) });
   const extra: DiningPick[] = found.map((m) => {
     const each = headCost(m.table.priceLevel, re.tier, re.budget);
     const level = (m.table.priceLevel ?? 2) <= 1 ? "$" as const : (m.table.priceLevel ?? 2) === 2 ? "$$" as const : "$$$" as const;

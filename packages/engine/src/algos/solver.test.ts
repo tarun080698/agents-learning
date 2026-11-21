@@ -425,4 +425,19 @@ describe("solveDays: local search", () => {
       expect(allStops(improved).length).toBeGreaterThanOrEqual(allStops(greedy).length);
     }
   });
+
+  it("names what is inside a long stop, and holds one that names nothing to two and a half hours", () => {
+    const mySon = activities.find((a) => a.id === "my-son")!;
+    const shown = solveDays(solveArgs()).days.flatMap((d) => d.items).find((i) => i.activityId === "my-son")!;
+    expect(shown.waypoints?.map((w) => w.name)).toEqual(["Tower groups B, C and D", "Tower group G"]);
+    expect(toMin(shown.end) - toMin(shown.start)).toBe(180);
+    expect(shown.description).toBeTruthy();
+    // The same stop with nothing named inside it is not given three hours; a class keeps its running time.
+    const bare = solveDays(solveArgs({ activities: activities.map((a) => (a.id === "my-son" ? { ...mySon, waypoints: undefined } : a)) })).days.flatMap((d) => d.items);
+    const held = bare.find((i) => i.activityId === "my-son")!;
+    expect(toMin(held.end) - toMin(held.start)).toBe(150);
+    expect(held.waypoints).toBeUndefined();
+    const cls = bare.find((i) => i.activityId === "cooking-class");
+    if (cls) expect(toMin(cls.end) - toMin(cls.start)).toBe(180);
+  });
 });

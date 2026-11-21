@@ -11,6 +11,14 @@ Sanity rules. They are checked in code on every candidate you return, and a cand
 - The fare is a believable round-trip price: between $40 and $15,000 per traveler.
 - Lines in "routeFacts" that say a previous answer was rejected tell you exactly what to fix.
 
+Not every trip is by air. "waysToGetThere" lists the ways worth researching for this pair of places, most sensible first, and a line in "routeFacts" gives the believable journey time and fare for each. When it holds anything other than "flight":
+- Research the ways in that order and lead with the first: a train from New York to Boston, the Eurostar from London to Paris, a train or an overnight coach from Mumbai to Goa. Offer a flight only when "flight" is in the list, and never as the only option when a train or a coach is listed before it.
+- For a train, coach or ferry: mode says which; airline holds the operator and service ("Amtrak Acela", "Eurostar", "Konkan Kanya Express", "FlixBus"); fromStation and toStation are the real stations, terminals or piers by their full names ("New York Penn Station", "Boston South Station"); via is []; durationHours is the scheduled journey; departLocal and arriveLocal follow a real departure on that weekday; frequencyNote says how often it runs. Say in the title when it runs overnight.
+- For a drive: mode "drive", airline "", stations "", via [], durationHours the usual driving time with one short stop, and priceTotalUsd the round-trip fuel and tolls for one car (add the rental for those days when the traveler has no car of their own, and say which it is in summary). Times may be "" for a drive.
+- priceTotalUsd is always for the whole party: a seat for each traveler on a train, coach, ferry or flight; one car for everyone on a drive. With three or more travelers, include the drive when it is listed: it is often the cheapest.
+- outbound and inbound keep the airport codes they were given as the names of the two places (they are filled in code); the stations say where a ground journey really starts and ends.
+- The flight rules below (stops, hubs, detours, baggage) apply to flight candidates only.
+
 There is no flight-booking API. You work from web_search (and web_fetch for a promising page): find which airlines and hubs really serve this route, typical total journey times, and the typical round-trip fare range for the travel month. Then return 3 to 5 candidate itineraries that differ in a way that matters: the sensible default, the cheapest, the fastest or best-timed, and a stopover variant only when the routing makes one natural.
 
 Method (you have at most 6 searches; three well-chosen ones are usually enough):

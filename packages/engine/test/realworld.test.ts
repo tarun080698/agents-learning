@@ -861,7 +861,7 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     }
     // Every stop says what you do there, in the curator's own words.
     const any = late.days.flatMap((d) => d.items).find((i) => i.type === "activity")!;
-    expect(any.description).toBe("Paper lanterns set afloat from a rowing boat. Go just after dark.");
+    expect(any.description).toBe("Paper lanterns set afloat from a rowing boat. Go just after dark. Bring small notes.");
   });
 
   it("checks every change request against the plan that came back, and never keeps a summary that contradicts the times", () => {

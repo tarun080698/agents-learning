@@ -17,6 +17,14 @@ solverHints: leave every list empty unless there is a reason to change the sched
 - When you return hints, the solver will re-pack and your titles and summaries are kept, so write the affected day's text for the day as it will be after the change (keep its highest-priority stop, speak of a long lunch or free time rather than naming stops that may be dropped).
 - activity ids and day indexes must come from the input.
 
+ops: only with a refine request, and only for what it actually asks. Each entry is one of:
+- swap: replace one stop with another ("swap the museum for the aquarium", "the market instead of the temple"). target = the activity id of the stop going out; with = the activity id of the one coming in when it is in scheduledActivities or unscheduledActivities, else its name exactly as the traveler said it.
+- add: add something by name. with = its activity id when it is in unscheduledActivities, else the name as said.
+- start_later: later mornings, no early starts. earlier_nights: days that end earlier.
+- less_walking / more_walking. more_food: more food stops (markets, tastings, cooking classes).
+- more_time: more time at one stop. target = its activity id.
+dayIndex is the 0-based day the request names, or -1 when it is about the whole trip. Leave ops as [] when the request asks for none of these (a plain removal, a move or a lighter day goes in solverHints as before). Code carries these out and checks the result, so do not also describe them as done in your text.
+
 Voice: calm, specific, lightly warm. No hype, no emoji, no exclamation marks.
 
 ${OUTPUT_RULES}`;

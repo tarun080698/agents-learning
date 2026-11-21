@@ -5,6 +5,7 @@ import type {
 } from "@trip/protocol";
 import { algos } from "./algos";
 import { iso, isoOrNull, jsonb, queueName, type Tx } from "./db";
+import { rememberTravel } from "./algos/geo";
 import { FLAG_DEFAULTS, loadFlags, tripFlags, type Flags } from "./flags";
 
 /* ------------------------------------------------------------------ */
@@ -82,8 +83,27 @@ export interface SlotMeta {
   refines?: number;
   sharpAsked?: boolean;
 }
-export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[]; /** The most stops a day may hold after the traveler asked for it to be lighter (one fewer than it had). */ maxStops?: Record<string, number> }
-export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
+export interface SolverHints {
+  energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[];
+  /** The most stops a day may hold after the traveler asked for it to be lighter (one fewer than it had). */
+  maxStops?: Record<string, number>;
+  /** "Start later": the first stop of an ordinary day, minutes from midnight. */
+  dayStartMin?: number;
+  /** "Earlier nights": nothing the planner chose ends after this minute. */
+  dayEndMin?: number;
+  /** "Less walking" / "more walking": the longest leg made on foot, in km. */
+  walkMaxKm?: number;
+  /** "More time at X": minutes on site, by activity id. */
+  durations?: Record<string, number>;
+  /* ---- for one refine only (never kept) ---- */
+  /** What could not be done and is already known when the request is read ("X is not on the plan"). */
+  said?: string[];
+  /** What the plan that comes back is checked for. */
+  expect?: { added?: string[]; walking?: "less" | "more"; food?: number; longer?: Record<string, number> };
+  /** Things asked for by name that are not in the researched pool: looked up before the days are rebuilt. */
+  find?: { name: string; dayIndex: number | null }[];
+}
+export interface DaysMeta { /** A refine is waiting for something the traveler named to be looked up. */ finding?: { key: string; name: string; dayIndex: number | null; baseId: string } | null; /** What that look-up found: the activity, and the words the traveler used for it. */ found?: { id: string; name: string } | null; /** The schedule has been re-timed with measured road minutes. */ measured?: boolean; hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
 export interface HistoryEntry { seq: number; slotId: string; cardId: string | null; optionId: string | null }
 
 export interface Meta {
@@ -108,6 +128,8 @@ export interface Meta {
   acked: string[];
   /** Measured road minutes between an airport and a stay, keyed by `transferKey`. Filled in real mode when stays arrive. */
   transfers: Record<string, number>;
+  /** Measured road minutes between stops of the day plan, keyed by `pairKey` (filled in real mode when the days are composed). */
+  travel?: Record<string, number>;
   /** Whether this trip's research came from demo agents (set from the first finished task; a trip never mixes the two silently). */
   mock?: boolean | null;
   /** Exchange rate for showing amounts in the traveler's home currency (looked up by the host, never inside a tick). */
@@ -134,6 +156,8 @@ export interface Meta {
   debrief?: { offered: boolean; done: boolean; returnedAt?: string | null; keeperKey?: string | null };
   /** The status the trip had before it was archived. */
   archivedFrom?: TripStatus | null;
+  /** The optional budget question has been put (it is asked once per trip, answered or not). */
+  budgetAsked?: boolean;
   /** The vibe board has been served (it is shown once). */
   vibeShown?: boolean;
 }
@@ -350,6 +374,8 @@ export async function loadState(tx: Tx, tripId: string): Promise<TripState | nul
     : algos.initialTaste(memories.map((m) => ({ key: m.key, value: m.value })));
 
   const s = new TripState(trip, hydrateMeta(t.next_action), taste);
+  // Road minutes measured for this trip are facts about the map: the travel model reads them wherever the plan is built or shown.
+  rememberTravel(s.meta.travel);
   s.flags = tripFlags(await loadFlags(tx), t.flags);
   s.memories = memories;
   s.slots = slotRows.map((r) => ({

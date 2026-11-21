@@ -16,7 +16,7 @@ export interface Persona {
   /** Who this is, for the judge: one paragraph a travel planner would want to know. */
   profile: string;
   /** What the traveler says when an ask card wants it. */
-  answers: { dates: string; origin: string; nights: string; destination: string };
+  answers: { dates: string; origin: string; nights: string; destination: string; /** The optional budget question: a chip value ("skip"), or an amount for the whole trip ("$2,500"). Unset = the middle range offered. */ budget?: string };
   /** Duel answers: +1 picks the side that raises the trait, -1 the side that lowers it. Unlisted traits are skipped. */
   taste: Partial<Record<Trait, 1 | -1>>;
   policy: {
@@ -163,6 +163,36 @@ export const PERSONAS: Persona[] = [
       domestic: false, longHaul: false, passport: "GB", entryAirports: ["FCO", "CIA", "BCN", "GRO"], exitAirports: ["FCO", "CIA", "BCN", "GRO"],
       bases: { min: 1, max: 2, mustInclude: [] }, nightlyUsd: [60, 450], farePerPersonUsd: [60, 800], dietary: ["vegetarian"], earliestDepartureHour: 8,
       leakWords: others("Barcelona"),
+    },
+  },
+  {
+    id: "boston-train",
+    label: "Short hop where the train beats the plane",
+    prompt: "New York to Boston for a weekend in April, the two of us, no car",
+    profile: "A couple from Manhattan going to Boston Friday to Sunday in April 2027 without a car. Nobody flies this: the sensible way is the train from Penn Station to South Station (Acela or Northeast Regional, about four hours), with the coach as the cheap option. A good plan arrives at a station in town, not an airport, and gets around on the T and on foot.",
+    answers: { dates: "2027-04-09..2027-04-11", origin: "New York", nights: "2", destination: "Boston", budget: "$1,400" },
+    taste: { walkability: 1, culture: 1, food_adventure: 1, pace: -1, nature: -1 },
+    policy: { choose: {}, refine: null, delegate: "stay", acceptDiscovery: true },
+    truth: {
+      originAirports: ["JFK", "LGA", "EWR"], destination: /boston/i, start: "2027-04-09", end: "2027-04-11", nights: [2, 2], adults: 2, children: 0,
+      domestic: true, longHaul: false, passport: "US", entryAirports: ["BOS"], exitAirports: ["BOS"],
+      bases: { min: 1, max: 1, mustInclude: [/boston/i] }, nightlyUsd: [120, 520], farePerPersonUsd: [30, 420], dietary: [], earliestDepartureHour: null,
+      leakWords: others(),
+    },
+  },
+  {
+    id: "goa-family-ground",
+    label: "Family of four where a car or a train beats four fares",
+    prompt: "Mumbai to Goa for 4 nights in January with our two kids (6 and 9), mid budget, we would rather not fly",
+    profile: "A Mumbai family of four (two adults, children of 6 and 9) spending four nights in Goa in January 2027 on a mid budget, who would rather not fly. The real choices are the train (Vande Bharat or the Konkan Kanya overnight), an overnight sleeper coach, or driving the 580 km; four seats against one car matters, and so does door-to-door time with children. In Goa a family this size wants a pre-booked car, not scooters.",
+    answers: { dates: "2027-01-15..2027-01-19", origin: "BOM", nights: "4", destination: "Goa", budget: "skip" },
+    taste: { beach: 1, pace: -1, comfort: 1, nightlife: -1, crowds: -1 },
+    policy: { choose: { flights: "best_value" }, refine: null, delegate: "dining", acceptDiscovery: true },
+    truth: {
+      originAirports: ["BOM"], destination: /goa/i, start: "2027-01-15", end: "2027-01-19", nights: [4, 4], adults: 2, children: 2,
+      domestic: true, longHaul: false, passport: "IN", entryAirports: ["GOI", "GOX"], exitAirports: ["GOI", "GOX"],
+      bases: { min: 1, max: 2, mustInclude: [] }, nightlyUsd: [25, 320], farePerPersonUsd: [8, 380], dietary: [], earliestDepartureHour: null,
+      leakWords: others("Goa"),
     },
   },
 ];

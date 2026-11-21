@@ -1,4 +1,4 @@
-import { AIRPORTS, ROUTE_CHECK_PREFIX, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts, maxStopsFor } from "@trip/knowledge";
+import { AIRPORTS, ROUTE_CHECK_PREFIX, candidateModes, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts, maxStopsFor, modeBand, modeOf, type TravelMode } from "@trip/knowledge";
 import type { AgentInput, AgentOutput, FlightData } from "@trip/protocol";
 import { z } from "zod";
 import { agentLoop, userContent, type RunCtx } from "../claude";
@@ -9,10 +9,16 @@ import { fxRateTool } from "../shared/tools";
 import { SourceLedger, WireSource } from "../shared/wire";
 import { SYSTEM } from "./prompt";
 
-const Leg = z.object({ via: z.array(z.string()), departLocal: z.string(), arriveLocal: z.string(), durationHours: z.number(), airline: z.string() });
+const Leg = z.object({
+  mode: z.enum(["flight", "train", "coach", "drive", "ferry"]).describe("How this direction is travelled."),
+  via: z.array(z.string()), departLocal: z.string(), arriveLocal: z.string(), durationHours: z.number(),
+  airline: z.string().describe("The airline for a flight; for a train, coach or ferry the operator and service (\"Amtrak Acela\", \"Eurostar\", \"FlixBus\"); \"\" for a drive."),
+  fromStation: z.string().describe("Station, terminal or pier it leaves from, by its full name; \"\" for a flight or a drive."),
+  toStation: z.string().describe("Station, terminal or pier it arrives at; \"\" for a flight or a drive."),
+});
 const Wire = z.object({
   originAirport: z.string().describe("IATA code of the origin airport you priced from: the one given in the input, or the main airport of the origin city when only a city was given."),
-  candidates: z.array(z.object({ title: z.string(), summary: z.string(), outbound: Leg, inbound: Leg, priceTotalUsd: z.number(), baggageNote: z.string(), sources: z.array(WireSource) })),
+  candidates: z.array(z.object({ title: z.string(), summary: z.string(), outbound: Leg, inbound: Leg, priceTotalUsd: z.number(), baggageNote: z.string(), frequencyNote: z.string().describe("For a train, coach or ferry: how often it runs (\"hourly from 06:00 to 21:00\"); \"\" otherwise."), sources: z.array(WireSource) })),
 });
 type Candidate = AgentOutput<"flight_scout">["candidates"][number];
 
@@ -63,6 +69,15 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     if (!a || !b) return null;
     const km = distanceKm(a, b);
     if (km < 50) return null;
+    const mode = modeOf(l);
+    if (mode !== "flight") {
+      // Train, coach, car or ferry: the mode must be one that serves this pair, and its time believable for it.
+      if (!ways.includes(mode)) return `${label}: ${mode} is not a way people travel this route (research ${ways.join(", ")})`;
+      const band = modeBand(mode, km, AIRPORTS[entry]?.country ?? null);
+      if (l.durationHours !== null && (l.durationHours < band.minHours * 0.9 || l.durationHours > band.maxHours * 1.1)) return `${label}: ${l.durationHours} h by ${mode} is outside ${band.minHours}-${band.maxHours} h for ${Math.round(km)} km`;
+      if (mode !== "drive" && (!l.airline || !l.fromStation || !l.toStation)) return `${label}: a ${mode} needs its operator (in "airline") and both station or terminal names`;
+      return null;
+    }
     if (l.stops > maxStopsFor(km)) return `${label}: ${l.stops} stops on a ${Math.round(km)} km route (at most ${maxStopsFor(km)})`;
     for (const code of l.via) {
       const hub = AIRPORTS[code];
@@ -77,7 +92,7 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
   /** When both times are given, the duration is what they say (time difference counted), as long as that is believable. */
   const settle = (l: FlightData["outbound"], a: { lat: number; lng: number } | null, b: { lat: number; lng: number } | null): FlightData["outbound"] => {
     const tzA = tzOf(l.from, a), tzB = tzOf(l.to, b);
-    if (!l.departLocal || !l.arriveLocal || tzA === null || tzB === null || !a || !b) return l;
+    if (modeOf(l) !== "flight" || !l.departLocal || !l.arriveLocal || tzA === null || tzB === null || !a || !b) return l;
     const elapsed = (ms(l.arriveLocal) - ms(l.departLocal)) / 3_600_000 - (tzB - tzA);
     const band = durationBand(distanceKm(a, b), l.stops);
     if (elapsed >= band.min - 1 && elapsed <= band.max + 1 && (l.durationHours === null || Math.abs(elapsed - l.durationHours) > 0.15)) return { ...l, durationHours: Math.round(Math.min(band.max, Math.max(band.min, elapsed)) * 10) / 10 };
@@ -86,6 +101,8 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
   /** Same date rules as the engine: land on the first day, leave on the last, with times on both directions. */
   const dateProblem = (o: FlightData["outbound"], i: FlightData["outbound"]): string | null => {
     if (!start || !end) return null;
+    // A drive leaves when the traveler likes; when it gives no times the day plan assumes a morning start.
+    if (modeOf(o) === "drive" && modeOf(i) === "drive" && (!o.departLocal || !i.departLocal)) return null;
     if (!o.departLocal || !o.arriveLocal || !i.departLocal || !i.arriveLocal) return "departLocal and arriveLocal are required for both directions (YYYY-MM-DDTHH:MM, local time)";
     const landed = diffDays(start, o.arriveLocal.slice(0, 10));
     if (landed !== 0 && !(landed === 1 && o.arriveLocal.slice(11, 16) <= "02:00")) return `outbound lands on ${o.arriveLocal.slice(0, 10)} but must land on ${start}; move the departure by ${-landed} day(s)`;
@@ -94,11 +111,23 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     if (o.departLocal > o.arriveLocal && diffDays(o.departLocal.slice(0, 10), o.arriveLocal.slice(0, 10)) < 0) return "outbound arrives before it departs";
     return null;
   };
+  // The ways worth researching for this pair, most sensible first (a flight alone when the distance or the sea says so).
+  const ways: TravelMode[] = here && there ? candidateModes({ km: distanceKm(here, there), originCountry: AIRPORTS[origin]?.country ?? null, destCountry: AIRPORTS[entry]?.country ?? null, originAirport: origin, destAirport: entry }) : ["flight"];
   let varietyAsked = false;
   const cabinOnly = /carry[- ]?on|cabin bag|hand (luggage|baggage)|no checked/i.test(`${brief.rawPrompt} ${brief.hard.mustDo.join(" ")} ${brief.hard.avoid.join(" ")} ${wishes.join(" ")}`);
   ctx.note(`searching ${origin || brief.origin?.city || "home"} to ${entry}${start ? ` around ${start}` : ""}`);
 
-  const leg = (l: z.infer<typeof Leg>, nominalFrom: string, nominalTo: string): FlightData["outbound"] => {
+  const leg = (l: z.infer<typeof Leg>, nominalFrom: string, nominalTo: string, frequency = ""): FlightData["outbound"] => {
+    if (l.mode !== "flight") {
+      // The codes stand for the two cities whatever the mode; the stations say where the journey really starts and ends.
+      const depart = LOCAL.test(l.departLocal) ? l.departLocal.slice(0, 16) : null, arrive = LOCAL.test(l.arriveLocal) ? l.arriveLocal.slice(0, 16) : null;
+      const operator = l.mode === "drive" ? null : l.airline.replace(/\s+/g, " ").trim() || null;
+      return {
+        from: nominalFrom, to: nominalTo, stops: 0, via: [], departLocal: depart, arriveLocal: arrive, durationHours: l.durationHours > 0 && l.durationHours < 80 ? Math.round(l.durationHours * 10) / 10 : null,
+        airline: operator, mode: l.mode, operator, fromStation: l.fromStation.trim() || null, toStation: l.toStation.trim() || null, frequencyNote: frequency.trim() || null,
+        overnight: !!depart && !!arrive && depart.slice(0, 10) < arrive.slice(0, 10) && l.durationHours >= 6,
+      };
+    }
     // A remark such as "(nonstop from Mopa GOX, not GOI)" says which airport the flight really uses: the leg carries
     // that airport, and the carrier's name is left as a name.
     const { airline, from, to } = readCarrier(l.airline, nominalFrom, nominalTo);
@@ -113,7 +142,7 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
   return agentLoop({
     agent: "flight_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 5, tools: [fxRateTool], onUrls: (urls) => ledger.addWeb(urls),
     content: userContent({
-      originAirport: origin || null, originCity: brief.origin?.city ?? null, arrivalAirport: entry, departureAirport: exit,
+      originAirport: origin || null, originCity: brief.origin?.city ?? null, arrivalAirport: entry, departureAirport: exit, waysToGetThere: ways,
       destination: brief.destination?.query ?? null, firstBase: route.bases[0]?.name ?? null, lastBase: route.bases[route.bases.length - 1]?.name ?? null,
       landOn: start, returnOn: end, landOnWeekday: start ? weekdayName(start) : null, returnOnWeekday: end ? weekdayName(end) : null, nights: brief.nights, travelers: brief.travelers, budgetLevel: brief.budget.level,
       request: brief.rawPrompt, avoid: brief.hard.avoid, mustDo: brief.hard.mustDo,
@@ -135,19 +164,21 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
       for (const c of w.candidates) {
         const sources = ledger.stamp(c.sources, { strict: ledger.sawWebResults });
         if (sources.length === 0 || !(c.priceTotalUsd > 0)) continue;
-        const outbound = settle(leg(c.outbound, from, entry), home, there), inbound = settle(leg(c.inbound, exit, from), back, home);
+        const outbound = settle(leg(c.outbound, from, entry, c.frequencyNote), home, there), inbound = settle(leg(c.inbound, exit, from, c.frequencyNote), back, home);
+        const mode: TravelMode = modeOf(outbound);
+        const ground = mode !== "flight" || modeOf(inbound) !== "flight";
         const problem = legProblem(outbound, home, there, "outbound") ?? legProblem(inbound, back, home, "return") ?? dateProblem(outbound, inbound);
         if (problem) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" ${problem}`);
           continue;
         }
-        const vague = [outbound.airline, inbound.airline].find((a) => !a || /^(varies|various|mixed|multiple|several|any|unknown|cheapest)\b/i.test(a));
+        const vague = mode === "drive" && modeOf(inbound) === "drive" ? undefined : [outbound.airline, inbound.airline].find((a) => !a || /^(varies|various|mixed|multiple|several|any|unknown|cheapest)\b/i.test(a));
         if (vague !== undefined) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" names no airline for one direction; give the carrier that flies it`);
           continue;
         }
         // "Carry-on only" is a question about the fare: an itinerary that does not say what cabin bag it includes has not answered it.
-        if (cabinOnly && !c.baggageNote.trim()) {
+        if (cabinOnly && !ground && !c.baggageNote.trim()) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" has no baggageNote: the traveler flies carry-on only, so say what cabin bag this fare on this airline includes (size or weight) and what it costs if it is extra`);
           continue;
         }
@@ -160,13 +191,17 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
         const carriers = outbound.airline === inbound.airline ? outbound.airline ?? "" : `${outbound.airline} / ${inbound.airline}`;
         // A flight that uses another airport of the same city says so where the traveler chooses it.
         const other = [outbound.to !== entry ? `into ${outbound.to}` : "", inbound.from !== exit ? `back from ${inbound.from}` : ""].filter(Boolean).join(", ");
-        const summary = `${shape(outbound) === shape(inbound) ? shape(outbound) : `${shape(outbound)} out, ${shape(inbound).toLowerCase()} back`} · ${carriers}${other ? ` · ${other}` : ""}`.slice(0, 80);
+        const hrs = outbound.durationHours != null ? ` · ${outbound.durationHours} h` : "";
+        const Mode = `${mode[0]?.toUpperCase()}${mode.slice(1)}`;
+        const summary = (ground
+          ? `${mode === modeOf(inbound) ? Mode : `${Mode} out, ${modeOf(inbound)} back`}${mode === "drive" ? "" : ` · ${carriers}`}${hrs}${outbound.overnight ? " · overnight" : ""}`
+          : `${shape(outbound) === shape(inbound) ? shape(outbound) : `${shape(outbound)} out, ${shape(inbound).toLowerCase()} back`} · ${carriers}${other ? ` · ${other}` : ""}`).slice(0, 80);
         const data: FlightData = {
           kind: "flights", summary, outbound, inbound,
           price: { amount: Math.round(c.priceTotalUsd), currency: "USD", basis: "total", freshness: "estimate", checkedAt: ctx.now },
           baggageNote: c.baggageNote.trim() || null,
         };
-        let id = `flight-${from}-${entry}-${slug([...outbound.via, outbound.airline ?? "direct"].join("-")) || "option"}`.toLowerCase();
+        let id = `${ground ? mode : "flight"}-${from}-${entry}-${slug([...outbound.via, outbound.airline ?? (ground ? "own-car" : "direct")].join("-")) || "option"}`.toLowerCase();
         for (let n = 2; ids.has(id); n++) id = `${id.replace(/-\d+$/, "")}-${n}`;
         ids.add(id);
         // The label says when it leaves each way, read off the times themselves so it can never contradict them.

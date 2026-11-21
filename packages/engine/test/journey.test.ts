@@ -32,7 +32,10 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(types(v)).toEqual(["user_message", "message", "ask"]);
     const ask = primary(v, "ask");
     expect(ask.payload.assumptions.map((a) => a.label)).toEqual(["Solo", "From JFK", "Mid budget"]);
-    expect(ask.payload.questions.map((q) => q.id)).toEqual(["dates"]);
+    expect(ask.payload.questions.map((q) => q.id)).toEqual(["dates", "budget"]);
+    // The budget rides along as an optional second question: concrete whole-trip ranges for this trip, and a way out.
+    expect(ask.payload.questions[1]?.chips.map((c) => c.value)).toEqual(["under:1700", "range:1700-3500", "range:3500-5500", "skip"]);
+    expect(ask.payload.questions[1]?.chips[0]?.label).toBe("Under $1,700");
     expect(ask.payload.questions[0]?.input).toBe("date_range");
     expect(ask.payload.questions[0]?.chips).toHaveLength(6);
     // Shapes and their season notes are written for the travel month, so the strategist waits for the dates answer.
@@ -232,7 +235,12 @@ describe("guided journey: Vietnam, 4 nights", () => {
     await act(tripId, { type: "accept", cardId: dining.id });
     v = await view(tripId);
     const checklist = primary(v, "checklist");
-    expect(checklist.payload.items.map((i) => i.id)).toEqual(["e-visa", "esim", "money", "insurance"]);
+    // The officer's own items, then a "getting around" line for each base it said nothing about, sized to the party.
+    expect(checklist.payload.items.map((i) => i.id)).toEqual(["e-visa", "esim", "money", "insurance", "getting-around-hoi-an", "getting-around-da-nang"]);
+    const around = checklist.payload.items.find((i) => i.id === "getting-around-hoi-an");
+    expect(around).toMatchObject({ category: "transport", title: "Getting around Hoi An", choices: [] });
+    expect(around?.detail).toMatch(/Grab/);
+    expect(around?.sources.length).toBeGreaterThan(0);
     expect(checklist.payload.items[0]?.deadline).toBe("2027-02-15");
     expect(v.feed.some((c) => c.payload.type === "notice" && c.payload.title === "Clear of Tet")).toBe(true);
     await act(tripId, { type: "checklist_set", cardId: checklist.id, itemId: "e-visa", choice: "remind" });
@@ -240,7 +248,7 @@ describe("guided journey: Vietnam, 4 nights", () => {
     await act(tripId, { type: "checklist_set", cardId: checklist.id, itemId: "insurance", choice: "skip" });
     await act(tripId, { type: "accept", cardId: checklist.id });
     v = await view(tripId);
-    expect(lastOf(v, "checklist")?.payload.items.map((i) => i.choice)).toEqual(["remind", "add", null, "skip"]);
+    expect(lastOf(v, "checklist")?.payload.items.map((i) => i.choice)).toEqual(["remind", "add", null, "skip", null, null]);
     expect(v.budget.lines.find((l) => l.slotId === "logistics")?.amount).toBe(21 + 25); // the eSIM they added, and the e-visa nobody travels without
     // The final check started while the dining list and the before-you-go list were still on offer (assuming they
     // would be accepted as they were), so the review is there the moment the last card is accepted: no wait.

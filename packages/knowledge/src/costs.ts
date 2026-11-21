@@ -45,3 +45,94 @@ export function currencyOf(countryIso: string | null | undefined): string | null
   if (EURO.includes(c)) return "EUR";
   return CURRENCY[c] ?? null;
 }
+
+/* ------------------------------------------------------------------ */
+/* What a whole trip costs, roughly, before anything is researched      */
+/* ------------------------------------------------------------------ */
+
+/** A believable round-trip economy fare per person for the distance travelled, by budget level (USD). */
+export function fareAllowance(km: number | null, level: Level): number {
+  const base = km === null ? 1200 : km < 500 ? 120 : km < 1_500 ? 260 : km < 4_500 ? 520 : km < 9_000 ? 900 : km < 12_000 ? 1_250 : 1_600;
+  return Math.round(base * (level === "low" ? 0.75 : level === "high" ? 2 : 1));
+}
+
+/** A room for two per night, and what one traveler spends in a day on food, getting around and things to do. */
+const ROOM: Record<CostTier, Record<Level, number>> = {
+  low: { low: 25, mid: 60, high: 170 },
+  medium: { low: 70, mid: 130, high: 300 },
+  high: { low: 110, mid: 220, high: 450 },
+};
+const DAILY: Record<CostTier, Record<Level, number>> = {
+  low: { low: 25, mid: 45, high: 100 },
+  medium: { low: 45, mid: 80, high: 170 },
+  high: { low: 70, mid: 140, high: 280 },
+};
+
+export interface TripWhere { km?: number | null; country?: string | null; children?: number }
+
+/**
+ * What a trip of this length, party and level costs in all: a fare allowance for the distance plus a nightly spend
+ * for the destination's cost level, per traveler (children at 60%), rounded to $100 under $2,000 and to $500 above.
+ * Without the country it falls back to a long-haul, mid-cost assumption.
+ */
+export function tripCostEstimate(nights: number, adults: number, level: Level, where: TripWhere = {}): number {
+  const people = Math.max(adults, 1) + Math.max(0, where.children ?? 0) * 0.6;
+  let raw: number;
+  if (where.country) {
+    const tier = costTier(where.country);
+    const kids = Math.max(0, where.children ?? 0);
+    // One room per two adults; children share it, at a family-room premium.
+    const rooms = Math.max(1, Math.ceil(Math.max(adults, 1) / 2)) * (kids > 0 ? 1.4 : 1);
+    raw = fareAllowance(where.km ?? null, level) * people + nights * (ROOM[tier][level] * rooms + DAILY[tier][level] * people);
+  } else {
+    const perNight = level === "low" ? 110 : level === "high" ? 450 : 200;
+    raw = (fareAllowance(null, level) + nights * perNight) * people;
+  }
+  const step = raw < 2_000 ? 100 : 500;
+  return Math.max(300, Math.round(raw / step) * step);
+}
+
+const nice = (n: number): number => {
+  const step = n < 1_000 ? 50 : n < 3_000 ? 100 : n < 10_000 ? 500 : 1_000;
+  return Math.max(step, Math.round(n / step) * step);
+};
+
+/**
+ * The three whole-trip amounts the budget question offers for this trip (USD, all travelers): under `lean`,
+ * `lean` to `mid`, `mid` to `top`. They sit between what the trip costs at each budget level, so every chip
+ * means something for this distance, length, party and destination.
+ */
+export function budgetSteps(nights: number, adults: number, where: TripWhere = {}): { lean: number; mid: number; top: number } {
+  const low = tripCostEstimate(nights, adults, "low", where);
+  const mid = tripCostEstimate(nights, adults, "mid", where);
+  const high = tripCostEstimate(nights, adults, "high", where);
+  const lean = nice((low + mid) / 2);
+  const middle = Math.max(nice((mid + high) / 2), lean + nice(lean * 0.2));
+  const top = Math.max(nice(high * 1.25), middle + nice(middle * 0.2));
+  return { lean, mid: middle, top };
+}
+
+/** The budget level a whole-trip cap amounts to for this trip. */
+export function levelForCap(cap: number, nights: number, adults: number, where: TripWhere = {}): Level {
+  const steps = budgetSteps(nights, adults, where);
+  return cap <= steps.lean ? "low" : cap <= steps.mid ? "mid" : "high";
+}
+
+/**
+ * The nightly band when the traveler gave a whole-trip amount: what is left of it for rooms once the fare and the
+ * daily spend are set aside, kept inside what the destination's own bands allow (never below the lean floor, never
+ * above one and a half times the level's ceiling).
+ */
+export function nightlyBandForCap(cap: number, nights: number, level: Level, party: { adults: number; children: number }, where: TripWhere = {}): { min: number; max: number } {
+  const band = nightlyBand(where.country ?? null, level, party);
+  const n = Math.max(1, nights);
+  const tier = costTier(where.country ?? null);
+  const people = Math.max(party.adults, 1) + Math.max(0, party.children) * 0.6;
+  const rooms = Math.max(1, Math.ceil(Math.max(party.adults, 1) / 2));
+  const left = cap - fareAllowance(where.km ?? null, level) * people - DAILY[tier][level] * people * n;
+  const each = left / (n * rooms);
+  if (!Number.isFinite(each)) return band;
+  const floor = nightlyBand(where.country ?? null, "low", party).min;
+  const max = Math.round(Math.max(floor * 1.5, band.min * 1.15, Math.min(each, band.max * 1.5)));
+  return { min: Math.round(Math.min(band.min, max * 0.5)), max };
+}

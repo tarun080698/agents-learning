@@ -1,11 +1,12 @@
-import { currencyOf, findPack } from "@trip/knowledge";
+import { budgetSteps, currencyOf, findPack, levelForCap, locatePlace, type TripWhere } from "@trip/knowledge";
 import { Brief } from "@trip/protocol";
 import type { Blocker } from "@trip/protocol";
-import { AIRPORTS, cleanPlaceName, reconcileOrigin } from "./airports";
+import { AIRPORTS, cleanPlaceName, distanceKm, reconcileOrigin } from "./airports";
 import { addDays, diffDays, fmtRange, monthChips, monthFromHint, todayIso, rangeChips } from "./dates";
 import { EngineError } from "./errors";
-import { decide, emitCard, isSettled, retireCard, type CardInput } from "./ops";
-import type { TripState } from "./state";
+import { displayOf } from "./fx";
+import { decide, emitCard, isDecided, isSettled, retireCard, type CardInput } from "./ops";
+import type { Meta, TripState } from "./state";
 
 const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
 /** "US" -> "United States". Falls back to the code itself. */
@@ -106,6 +107,139 @@ export function mergeBrief(brief: Brief, patch: Record<string, unknown>): Brief 
   return normalizeBrief(merged.data, d && d.end != null ? "dates" : "nights");
 }
 
+/* ------------------------------------------------------------------ */
+/* The budget question (optional, never a blocker)                      */
+/* ------------------------------------------------------------------ */
+
+export const BUDGET_Q = "budget";
+export const BUDGET_SKIP = "skip";
+
+/** True when the traveler said what they want to spend: in the request ("on a budget", "$2,000", "luxury"), from memory, or by answering. */
+export const budgetStated = (b: Brief): boolean => b.assumptions.some((x) => x.field === "budget" && (x.source === "stated" || x.source === "memory"));
+
+/** How far the trip is and where it goes, as far as the brief says: what the cost model needs. */
+export function tripWhere(brief: Brief): TripWhere {
+  const origin = brief.origin?.airport ? AIRPORTS[brief.origin.airport.toUpperCase()] ?? null : brief.origin?.city ? locatePlace(brief.origin.city) : null;
+  const q = brief.destination?.query ?? "";
+  let dest: { lat: number; lng: number; country: string | null } | null = q ? locatePlace(q) : null;
+  if (!dest && q) {
+    let pack: ReturnType<typeof findPack> = null;
+    try { pack = findPack(q); } catch { pack = null; }
+    const gate = pack?.airports[0];
+    const ap = gate ? AIRPORTS[gate.iata.toUpperCase()] : undefined;
+    if (gate) dest = { lat: gate.lat, lng: gate.lng, country: ap?.country ?? null };
+  }
+  return { km: origin && dest ? distanceKm(origin, dest) : null, country: dest?.country ?? null, children: brief.travelers.children };
+}
+
+const SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", INR: "₹", JPY: "¥", AUD: "A$", CAD: "C$", SGD: "S$" };
+/** "$1,500", "€1,400", "1,500 CHF". */
+export function amountLabel(n: number, currency: string): string {
+  const v = Math.round(n).toLocaleString("en-US");
+  const sym = SYMBOL[currency.toUpperCase()];
+  return sym ? `${sym}${v}` : `${v} ${currency.toUpperCase()}`;
+}
+/** A converted amount rounded the way a person would say it (two significant figures, three above 10,000). */
+const round2 = (n: number): number => {
+  if (!(n > 0)) return 0;
+  const mag = 10 ** Math.max(0, Math.floor(Math.log10(n)) - (n >= 10_000 ? 2 : 1));
+  return Math.round(n / mag) * mag;
+};
+
+/** The three whole-trip amounts for this trip, in the trip's own currency (USD). */
+export function budgetRanges(brief: Brief): { lean: number; mid: number; top: number } {
+  return budgetSteps(brief.nights != null && brief.nights > 0 ? brief.nights : 4, brief.travelers.adults, tripWhere(brief));
+}
+
+/**
+ * The budget question for this trip: three concrete whole-trip ranges computed from distance, nights, party and the
+ * destination's cost level, plus "no limit / not sure". Values are in the trip's currency; with a display currency
+ * and a rate the labels are written in that currency.
+ */
+export function budgetQuestion(brief: Brief, fx: Meta["fx"] = null): AskQuestion {
+  const r = budgetRanges(brief);
+  const d = displayOf(brief.budget, fx ?? null);
+  const cur = d ? d.currency : brief.budget.currency || "USD";
+  const people = brief.travelers.adults + brief.travelers.children;
+  const who = people <= 1 ? "everything included" : `all ${people} travelers`;
+  const values = [`under:${r.lean}`, `range:${r.lean}-${r.mid}`, `range:${r.mid}-${r.top}`, BUDGET_SKIP];
+  return {
+    id: BUDGET_Q,
+    prompt: `Roughly what should the whole trip cost, ${who}? (optional, in ${cur})`,
+    input: "chips",
+    chips: values.map((value) => ({ value, label: budgetChipLabel(value, brief, fx) })),
+    answer: null,
+  };
+}
+
+/** The words on a budget chip, in the currency the traveler sees: "Under $800", "$800–1,500", "No limit / not sure". */
+export function budgetChipLabel(value: string, brief: Brief, fx: Meta["fx"] = null): string {
+  const d = displayOf(brief.budget, fx ?? null);
+  const cur = d ? d.currency : brief.budget.currency || "USD";
+  const show = (usd: number): number => (d ? round2(usd * d.rate) : usd);
+  const under = /^under:(\d+(?:\.\d+)?)$/.exec(value);
+  if (under) return `Under ${amountLabel(show(Number(under[1])), cur)}`;
+  const range = /^range:(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(value);
+  if (range) return `${amountLabel(show(Number(range[1])), cur)}–${Math.round(show(Number(range[2]))).toLocaleString("en-US")}`;
+  return "No limit / not sure";
+}
+
+/**
+ * Reads a budget answer: a chip ("under:800", "range:800-1500", "skip") or a free amount ("2000", "$2,500", "2k",
+ * "€1,800", "1500 eur"). A bare number is in the currency the chips were shown in. Returns the cap in the trip's
+ * currency, null for "skip", or undefined when it cannot be read.
+ */
+export function parseBudgetAnswer(raw: string, brief: Brief, fx: Meta["fx"] = null): { cap: number } | null | undefined {
+  const v = raw.trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === BUDGET_SKIP || /^(no limit|not sure|no idea|none|unsure|don'?t know|whatever|flexible)\b/.test(v)) return null;
+  const under = /^under:(\d+(?:\.\d+)?)$/.exec(v);
+  if (under) return { cap: Number(under[1]) };
+  const range = /^range:(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(v);
+  if (range) return { cap: Number(range[2]) };
+  const base = (brief.budget.currency || "USD").toUpperCase();
+  const d = displayOf(brief.budget, fx ?? null);
+  const m = /(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/.exec(v);
+  if (!m) return undefined;
+  const n = Number((m[1] ?? "").replace(/,/g, "")) * (m[2] ? 1000 : 1);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  // The currency the traveler named, when they named one; otherwise the one the chips were shown in.
+  const code = /\b([a-z]{3})\b/.exec(v.replace(/\b(and|for|the|all|max|cap|per|not|but|say)\b/g, ""))?.[1]?.toUpperCase();
+  const named = v.includes("€") || /\beuros?\b/.test(v) ? "EUR" : v.includes("£") || /\b(pounds?|quid)\b/.test(v) ? "GBP" : v.includes("₹") || /\brupees?\b/.test(v) ? "INR"
+    : v.includes("¥") || /\byen\b/.test(v) ? "JPY" : v.includes("$") || /\b(dollars?|bucks)\b/.test(v) ? "USD" : code && (code === base || code === d?.currency || SYMBOL[code]) ? code : undefined;
+  const inCurrency = named ?? d?.currency ?? base;
+  let cap = n;
+  if (inCurrency !== base) {
+    if (!d || d.currency !== inCurrency) return undefined; // a currency there is no rate for
+    cap = n / d.rate;
+  }
+  if (cap < 50) return undefined;
+  return { cap: Math.round(cap) };
+}
+
+/** The brief patch and the assumption chip for a budget answer; for "skip" only the chip changes (it says it is assumed). */
+export function budgetPatch(brief: Brief, answer: { cap: number } | null): { patch: Record<string, unknown>; assumption: Brief["assumptions"][number] } {
+  if (!answer) {
+    const level = brief.budget.level;
+    const word = level === "low" ? "Low" : level === "high" ? "High" : "Mid";
+    return { patch: {}, assumption: { field: "budget", label: `${word} budget (assumed)`, confidence: 0.5, source: "default" } };
+  }
+  const level = levelForCap(answer.cap, brief.nights != null && brief.nights > 0 ? brief.nights : 4, brief.travelers.adults, tripWhere(brief));
+  return { patch: { budget: { level, cap: answer.cap } }, assumption: { field: "budget", label: `Under ${amountLabel(answer.cap, brief.budget.currency || "USD")}`, confidence: 1, source: "stated" } };
+}
+
+/** Whether the optional budget question should be put now: once per trip, before the route is chosen, and only when the budget is a guess. */
+export function wantsBudgetAsk(s: TripState): boolean {
+  if (!s.flags["ask.budget"] || s.meta.budgetAsked || s.meta.flags.express) return false;
+  if (budgetStated(s.trip.brief) || isDecided(s.slot("route"))) return false;
+  return !!s.trip.brief.destination?.query;
+}
+
+/** True while a budget question is on the table unanswered: price-led research waits for it rather than being redone. */
+export function budgetAskOpen(s: TripState): boolean {
+  return s.cards.some((c) => c.payload.type === "ask" && (c.state === "candidate" || c.state === "shown") && c.payload.questions.some((q) => q.id === BUDGET_Q && q.answer == null));
+}
+
 /** What still blocks research, in asking order. Computed in code from the brief itself. */
 export function computeBlockers(brief: Brief): Blocker[] {
   const out: Blocker[] = [];
@@ -137,20 +271,36 @@ export function updateBlockers(s: TripState): void {
   if (!slot) return;
   const missing = computeBlockers(s.trip.brief);
   const live = s.cards.filter((c) => c.payload.type === "ask" && (c.state === "candidate" || c.state === "shown"));
+  // A card that only asks the (optional) budget stays until it is answered or skipped; it blocks nothing.
+  const budgetOnly = (c: (typeof live)[number]): boolean => c.payload.type === "ask" && c.payload.questions.length === 1 && c.payload.questions[0]?.id === BUDGET_Q && c.payload.questions[0]?.answer == null;
   if (missing.length === 0) {
     for (const c of live) {
+      if (budgetOnly(c)) continue;
       if (c.state === "candidate") retireCard(s, c);
       else { c.state = "answered"; }
     }
     if (!isSettled(slot)) decide(s, slot, { optionId: null, by: s.actor.kind === "user" ? "user" : "delegated", reason: s.actor.kind === "user" ? null : "Everything needed was in your message.", quiet: true });
+    // Nothing else to ask: the budget is the one (optional) question, put before the route card.
+    if (wantsBudgetAsk(s) && !live.some(budgetOnly)) {
+      s.meta.budgetAsked = true;
+      emitCard(s, { type: "ask", title: "One optional question", assumptions: s.trip.brief.assumptions, questions: [budgetQuestion(s.trip.brief, s.meta.fx)] }, { slotId: "brief", score: { readiness: 1, leverage: 1 } });
+      s.event("budget.asked", { alone: true });
+    }
     return;
   }
   if (isSettled(slot)) { slot.status = "options_ready"; slot.decision = null; }
   else if (slot.status !== "options_ready") slot.status = "options_ready";
   const asked = new Set(live.flatMap((c) => (c.payload.type === "ask" ? c.payload.questions.filter((q) => q.answer == null).map((q) => q.id) : [])));
   const toAsk = missing.filter((m) => !asked.has(m));
-  if (live.length === 0 && toAsk.length > 0) {
-    emitCard(s, { type: "ask", title: s.trip.brief.assumptions.length > 0 ? "Assumed · tap to change" : null, assumptions: s.trip.brief.assumptions, questions: toAsk.slice(0, 2).map((b) => question(b, s.trip.brief)) }, { slotId: "brief", score: { readiness: 1, leverage: 1 } });
+  if (live.filter((c) => !budgetOnly(c)).length === 0 && toAsk.length > 0) {
+    const questions = toAsk.slice(0, 2).map((b) => question(b, s.trip.brief));
+    // Two questions at most. With the origin known the budget rides along with the dates; otherwise it follows on its own card.
+    if (questions.length < 2 && !missing.includes("origin") && !missing.includes("destination") && wantsBudgetAsk(s) && !live.some(budgetOnly)) {
+      s.meta.budgetAsked = true;
+      questions.push(budgetQuestion(s.trip.brief, s.meta.fx));
+      s.event("budget.asked", { alone: false });
+    }
+    emitCard(s, { type: "ask", title: s.trip.brief.assumptions.length > 0 ? "Assumed · tap to change" : null, assumptions: s.trip.brief.assumptions, questions }, { slotId: "brief", score: { readiness: 1, leverage: 1 } });
   }
 }
 

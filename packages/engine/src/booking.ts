@@ -39,7 +39,7 @@ export function bookableTargets(s: TripState): Target[] {
     const start = ymd(flights.outbound.departLocal);
     const end = ymd(flights.inbound.departLocal);
     out.push({
-      slotId: "flights", itemId: null, kind: "flight", label: "Flights", required: true, booked: !!attachedFor(s, "flights", null),
+      slotId: "flights", itemId: null, kind: "flight", label: ({ flight: "Flights", train: "Train tickets", coach: "Coach tickets", ferry: "Ferry tickets", drive: "The drive" } as const)[flights.outbound.mode ?? "flight"], required: (flights.outbound.mode ?? "flight") !== "drive", booked: !!attachedFor(s, "flights", null),
       detail: `${flights.outbound.from} ⇄ ${flights.outbound.to}${start ? ` · ${fmtDay(start)}${end ? ` – ${fmtDay(end)}` : ""}` : ""}`,
       plan: { start, end, from: flights.outbound.from, to: flights.outbound.to, name: flights.outbound.airline },
     });

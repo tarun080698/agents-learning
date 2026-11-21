@@ -99,5 +99,11 @@ export const mock: MockFn<"food_scout"> = (input) => {
 
   const booking = picks.filter((p) => p.needsBooking).length;
   const summary = `${picks.length} place${picks.length === 1 ? "" : "s"} woven into your days, all on your route. ${booking === 0 ? "None need booking ahead." : `${booking} need${booking === 1 ? "s" : ""} booking ahead.`}${vegOnly ? " All vegetarian-friendly." : ""}`;
-  return { output: { picks, summary }, notes: ["matching dishes to each day's route", "checking which tables need booking"] };
+  // The pack's own dishes for the bases this trip visits, each with the pick it is eaten at (null when none serves it).
+  const baseNames = route.bases.map((b) => b.name.toLowerCase().split(" (")[0]!);
+  const signatureDishes = (pack?.dishes ?? []).filter((d) => baseNames.some((n) => d.where.toLowerCase().includes(n))).slice(0, 6).map((d) => {
+    const word = d.name.toLowerCase().split(" (")[0]!.split(" and ")[0]!;
+    return { dish: d.name, placeId: picks.find((p) => (p.dish ?? "").toLowerCase().includes(word))?.id ?? null, note: d.note };
+  });
+  return { output: { picks, summary, ...(signatureDishes.length > 0 ? { signatureDishes } : {}) }, notes: ["matching dishes to each day's route", "checking which tables need booking"] };
 };

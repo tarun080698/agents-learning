@@ -111,3 +111,39 @@ describe("mock trip: the Vietnam walkthrough against the real ranker", () => {
     }
   });
 });
+
+describe("mock trips that are not by air", () => {
+  const ctxOf = (t: Awaited<ReturnType<typeof planTo>>) => flightCheckContext(t.brief, t.route);
+  const modeOf = (c: { data: { outbound: { mode?: string } } }): string => c.data.outbound.mode ?? "flight";
+
+  it("New York to Boston leads with the train, offers the coach and the car, and every way passes the engine's checks", async () => {
+    const t = await planTo("New York to Boston for a weekend", { start: "2027-03-12", end: "2027-03-14" });
+    expect(t.route.entryAirport).toBe("BOS");
+    expect(t.flights.candidates.map(modeOf).slice(0, 3)).toEqual(["train", "coach", "drive"]);
+    const train = t.flights.candidates[0]!;
+    expect(train.title).toMatch(/^Train .*Demo data/);
+    expect(train.data.outbound).toMatchObject({ from: "JFK", to: "BOS", stops: 0, via: [] });
+    expect(train.data.outbound.toStation).toMatch(/Boston station/);
+    expect(train.data.outbound.durationHours).toBeGreaterThan(3);
+    expect(train.data.outbound.durationHours).toBeLessThan(6);
+    for (const c of t.flights.candidates) expect(checkFlight(c.data, ctxOf(t)), `${c.title}`).toEqual({ ok: true, reasons: [] });
+    // The first and last day are built around a station, not an airport.
+    const days = algos.solveDays({ startDate: "2027-03-12", route: t.route, flights: train.data, stays: [], activities: [], anchors: [], pace: "moderate" }).days;
+    expect(days[0]?.items[0]?.title).toMatch(/^Arrive at Boston station/);
+    expect(days[days.length - 1]?.items.some((i) => /airport/i.test(i.title))).toBe(false);
+  });
+
+  it("Mumbai to Goa offers the overnight train and coach beside the flight, the ground options cheaper for the party", async () => {
+    const t = await planTo("Mumbai to Goa for 3 nights, two of us", { start: "2027-03-12", end: "2027-03-15" });
+    expect(t.brief.origin?.airport).toBe("BOM");
+    const modes = t.flights.candidates.map(modeOf);
+    expect(modes).toEqual(expect.arrayContaining(["train", "coach", "flight"]));
+    for (const c of t.flights.candidates) expect(checkFlight(c.data, ctxOf(t)), `${c.title}`).toEqual({ ok: true, reasons: [] });
+    const price = (m: string): number => t.flights.candidates.find((c) => modeOf(c) === m)!.data.price.amount;
+    expect(price("coach")).toBeLessThan(price("flight"));
+    expect(price("train")).toBeLessThan(price("flight"));
+    const train = t.flights.candidates.find((c) => modeOf(c) === "train")!;
+    expect(train.data.outbound.overnight).toBe(true);
+    expect(train.data.outbound.arriveLocal?.slice(0, 10)).toBe("2027-03-12");
+  });
+});

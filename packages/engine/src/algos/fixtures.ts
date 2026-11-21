@@ -145,7 +145,7 @@ const act = (o: Record<string, unknown>): Activity => Activity.parse({ blurb: ""
 export const LANTERN_BOAT_ID = "lantern-boat";
 export const DRAGON_BRIDGE_ID = "dragon-bridge";
 export const activities: Activity[] = [
-  act({ id: "my-son", baseId: "hoi-an", name: "My Son Sanctuary", lat: 15.764, lng: 108.124, durationMin: 180, bestTime: "morning", openHours: { open: "06:00", close: "17:00" }, price: usd(6, "per_person"), priority: 0.9, energy: 0.7, traitTags: { culture: 0.9 } }),
+  act({ id: "my-son", baseId: "hoi-an", name: "My Son Sanctuary", waypoints: [{ name: "Tower groups B, C and D", note: "The best-preserved towers." }, { name: "Tower group G", note: "Restored brickwork on a rise." }], lat: 15.764, lng: 108.124, durationMin: 180, bestTime: "morning", openHours: { open: "06:00", close: "17:00" }, price: usd(6, "per_person"), priority: 0.9, energy: 0.7, traitTags: { culture: 0.9 } }),
   act({ id: "old-town-walk", baseId: "hoi-an", name: "Old Town walk and Japanese Bridge", lat: 15.8772, lng: 108.326, durationMin: 120, bestTime: "any", price: usd(5, "per_person"), priority: 0.85, energy: 0.4 }),
   act({ id: "cooking-class", baseId: "hoi-an", name: "Tra Que cooking class", lat: 15.902, lng: 108.34, durationMin: 180, bestTime: "morning", openHours: { open: "08:00", close: "14:00" }, price: usd(35, "per_person"), needsBooking: true, priority: 0.7, energy: 0.5, indoor: true }),
   act({ id: "basket-boats", baseId: "hoi-an", name: "Cam Thanh basket boats", lat: 15.873, lng: 108.364, durationMin: 90, bestTime: "afternoon", openHours: { open: "07:00", close: "17:30" }, price: usd(8, "per_person"), priority: 0.65, energy: 0.4 }),

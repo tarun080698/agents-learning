@@ -197,7 +197,7 @@ function issuesOf(error: z.ZodError): string {
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Parses the model's JSON, applies the wire schema, converts to the protocol shape and validates with AGENT_IO[agent].out. */
-function parseOutput<A extends AgentId, W extends z.ZodType>(agent: A, message: BetaMessage, wire: W, toOutput: (data: z.infer<W>) => unknown): Parsed<AgentOutput<A>> {
+function parseOutput<A extends AgentId, W extends z.ZodType>(agent: A, message: BetaMessage, wire: W, toOutput: (data: z.infer<W>) => unknown, partial = false): Parsed<AgentOutput<A>> {
   if (message.stop_reason === "max_tokens") return { ok: false, error: "The answer was cut off before the JSON was complete. Return a shorter, complete JSON object." };
   const text = finalText(message);
   if (!text) return { ok: false, error: "There was no JSON answer in the reply." };
@@ -215,6 +215,8 @@ function parseOutput<A extends AgentId, W extends z.ZodType>(agent: A, message: 
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+  // A step inside an agent's run (its answer is not the agent's output yet) is checked by its own wire schema only.
+  if (partial) return { ok: true, value: converted as AgentOutput<A> };
   const out = AGENT_IO[agent].out.safeParse(converted);
   if (!out.success) return { ok: false, error: issuesOf(out.error) };
   return { ok: true, value: out.data as AgentOutput<A> };
@@ -246,6 +248,8 @@ export interface StructuredCallOptions<A extends AgentId, W extends z.ZodType> {
   maxTokens?: number;
   /** When given, the first attempt is streamed and this sees the text so far (the JSON as it is being written). */
   onText?: (snapshot: string) => void;
+  /** A step inside a longer run: `toOutput` returns that step's own result, which is not held to the agent's output contract. */
+  partial?: boolean;
 }
 
 export async function structuredCall<A extends AgentId, W extends z.ZodType>(o: StructuredCallOptions<A, W>): Promise<AgentOutput<A>> {
@@ -261,7 +265,7 @@ export async function structuredCall<A extends AgentId, W extends z.ZodType>(o: 
       : await claude.create({ ...base, messages: [...messages] }, { signal: o.run.signal });
     meterResponse(o.run.meter, meta.model, message);
     checkStop(o.agent, o.run.signal, message);
-    const parsed = parseOutput(o.agent, message, o.wire, o.toOutput);
+    const parsed = parseOutput(o.agent, message, o.wire, o.toOutput, o.partial);
     if (parsed.ok) return parsed.value;
     if (attempt === 1) throw new AgentOutputError(o.agent, parsed.error.slice(0, 600));
     o.run.note("fixing the format of the answer");

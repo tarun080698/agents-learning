@@ -7,7 +7,9 @@ import { EngineError } from "./errors";
 import { isActive, say } from "./ops";
 import { transferKey } from "./days";
 import { fxNeeded, lookupFx } from "./fx";
-import { getFxLookup, getTransferMeasure, isMock } from "./mode";
+import { WALK_MAX_KM, haversineKm, pairKey, rememberTravel } from "./algos/geo";
+import { loadFlags } from "./flags";
+import { getDayTravel, getFxLookup, getTransferMeasure, isMock } from "./mode";
 import { applyFailure, applyResult } from "./results";
 import { tick } from "./tick";
 
@@ -95,6 +97,52 @@ async function measureTransfers(out: AgentOutput<"strategist">): Promise<Record<
   return found;
 }
 
+/** The points of one day that need a road time: every located stop that is further than a walk from another one (eight at most). */
+export function dayPoints(items: { lat: number | null; lng: number | null; type: string }[]): { lat: number; lng: number }[] {
+  const seen = new Set<string>();
+  const pts: { lat: number; lng: number }[] = [];
+  for (const i of items) {
+    if (i.lat == null || i.lng == null || (i.lat === 0 && i.lng === 0) || i.type === "arrival" || i.type === "departure") continue;
+    const k = `${i.lat.toFixed(4)},${i.lng.toFixed(4)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    pts.push({ lat: i.lat, lng: i.lng });
+  }
+  const far = pts.filter((p) => pts.some((q) => q !== p && haversineKm(p, q) >= WALK_MAX_KM));
+  return far.slice(0, 8);
+}
+
+/**
+ * Measured road minutes between the stops of each day of the schedule the Composer was given, looked up before the
+ * tick (never inside it): one matrix per day, skipping days that are all on foot and pairs already measured.
+ * Anything that cannot be measured is left to the distance estimate.
+ */
+async function measureDays(db: Db, tripId: string): Promise<Record<string, number>> {
+  const measure = getDayTravel();
+  if (!measure || isMock()) return {};
+  try {
+    if (!(await loadFlags(db))["days.measured_travel"]) return {};
+    const rows = await db`select next_action->'days'->'schedule' as schedule, next_action->'travel' as travel from trips where id = ${tripId}`;
+    const schedule = (rows[0]?.schedule ?? []) as { items: { lat: number | null; lng: number | null; type: string }[] }[];
+    const known = (rows[0]?.travel ?? {}) as Record<string, number>;
+    const found: Record<string, number> = {};
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6_000));
+    await Promise.all((Array.isArray(schedule) ? schedule : []).map(async (day) => {
+      const pts = dayPoints(day.items ?? []);
+      if (pts.length < 2 || pts.every((a) => pts.every((b) => a === b || known[pairKey(a, b)] !== undefined))) return;
+      const matrix = await Promise.race([measure(pts).catch(() => null), timeout]);
+      if (!matrix) return;
+      pts.forEach((a, i) => pts.forEach((b, j) => {
+        const m = matrix[i]?.[j];
+        if (i !== j && typeof m === "number" && Number.isFinite(m) && m > 0 && m < 600) found[pairKey(a, b)] = Math.round(m);
+      }));
+    }));
+    return found;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * The rate for showing the trip in the traveler's home currency, looked up before the tick (never inside it) and only
  * when the trip wants one and has none yet (or has one for another currency). Null = nothing to change.
@@ -124,6 +172,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
   const output: unknown = parsed.data;
   const transfers = ref.agent === "strategist" ? await measureTransfers(output as AgentOutput<"strategist">) : {};
   const fx = await displayRate(db, ref.tripId);
+  const travel = ref.agent === "composer" ? await measureDays(db, ref.tripId) : {};
   try {
     await tick(db, ref.tripId, { kind: "agent", id: ref.agent }, (s) => {
       const task = s.task(args.taskId);
@@ -138,6 +187,7 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
       const model = typeof args.usage?.model === "string" ? args.usage.model : null;
       if (model) s.meta.mock = (s.meta.mock ?? false) || /^mock\b/i.test(model);
       Object.assign(s.meta.transfers, transfers);
+      if (Object.keys(travel).length > 0) { s.meta.travel = { ...(s.meta.travel ?? {}), ...travel }; rememberTravel(travel); }
       if (fx) s.meta.fx = fx;
       s.event("task.done", { taskId: task.id, agent: task.agent, slotId: task.slotId });
       applyResult(s, task, output);

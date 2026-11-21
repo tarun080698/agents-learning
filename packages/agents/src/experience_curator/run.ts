@@ -1,5 +1,5 @@
 import { Activity, type AgentInput, type AgentOutput, type Source } from "@trip/protocol";
-import { distanceKm } from "@trip/knowledge";
+import { MIN_WAYPOINTS, cleanWaypoints, describeStop, distanceKm, isGenericStop, isNamedThing, needsWaypoints, type Waypoint } from "@trip/knowledge";
 import { photoUrl, places, summarizeOpening, type PlaceLite } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
@@ -14,7 +14,10 @@ const BestTime = z.enum(["sunrise", "morning", "midday", "afternoon", "sunset", 
 const Wire = z.object({
   ranked: z.array(z.object({ id: z.string(), priority: z.number() })),
   additions: z.array(z.object({
-    placeId: z.string(), baseId: z.string(), blurb: z.string(), durationMin: z.number(), bestTime: BestTime, openDays: z.array(z.number()), openTime: z.string(), closeTime: z.string(),
+    placeId: z.string(), baseId: z.string(), blurb: z.string(),
+    doHere: z.string().describe('What the traveler does there: "<specific things to see, eat or try>; allow <time>. Tip: <one practical tip>." 25 to 50 words, never the name again, no praise.'),
+    waypoints: z.array(z.object({ name: z.string(), note: z.string() })).describe("2 to 4 named places inside a walk, neighbourhood, beach, market, park, museum with sections or any stop over 2.5 hours, in visiting order; [] for a short single sight."),
+    durationMin: z.number(), bestTime: BestTime, openDays: z.array(z.number()), openTime: z.string(), closeTime: z.string(),
     operatesOnTripDates: z.boolean().describe("false when it does not run in the travel month (seasonal cruises, ski lifts, outdoor pools, festivals outside their dates)"),
     priceUsd: z.number(), needsBooking: z.boolean(), priority: z.number(), energy: z.number(), indoor: z.boolean(), traitTags: WireTags, sources: z.array(WireSource),
   })),
@@ -69,9 +72,73 @@ export function sightActivity(place: PlaceLite, base: { id: string; lat: number;
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * Named places close to a stop, taken from what this run's Places searches returned: the fallback when the model gave
+ * a walk, a market or a long stop no waypoints of its own. Sights first, nearest first; each with a line from its
+ * own listing. Empty when fewer than two qualify.
+ */
+export function nearbyWaypoints(stop: { name: string; lat: number; lng: number; placeId?: string | null }, found: PlaceLite[], radiusKm = 0.8): Waypoint[] {
+  const label = (p: PlaceLite): string => {
+    const first = (p.editorialSummary ?? "").trim().match(/^(.+?[.!?])(\s|$)/)?.[1] ?? (p.editorialSummary ?? "").trim();
+    if (first.length >= 12 && first.length <= 140) return first;
+    const kind = p.types.find((t) => SIGHT.has(t) || /temple|church|shrine|mosque|bridge|garden|gallery|market|beach|viewpoint|monument|square|plaza/.test(t))?.replace(/_/g, " ");
+    return `${kind ? `${kind[0]?.toUpperCase()}${kind.slice(1)}` : "A stop on the way"}${p.rating ? `, rated ${p.rating}` : ""}: a few minutes is enough.`;
+  };
+  const usable = found
+    .filter((p) => p.placeId !== stop.placeId && (!p.businessStatus || p.businessStatus === "OPERATIONAL") && (p.rating ?? 0) >= 4 && !NOT_A_VISIT.test(p.name) && !p.types.some((t) => NOT_A_SIGHT.has(t)))
+    .filter((p) => isNamedThing(p.name, stop.name) && distanceKm(stop, p) <= radiusKm)
+    .sort((a, b) => Number(b.types.some((t) => SIGHT.has(t))) - Number(a.types.some((t) => SIGHT.has(t))) || distanceKm(stop, a) - distanceKm(stop, b) || a.placeId.localeCompare(b.placeId));
+  const picked = cleanWaypoints(usable.slice(0, 6).map((p) => ({ name: p.name, note: label(p) })), stop.name).slice(0, 3);
+  return picked.length >= MIN_WAYPOINTS ? picked : [];
+}
+
+/**
+ * Every activity leaves with a description that says what you do there (the written one when it passes the checks,
+ * else one built from the listing) and, where the stop is a walk or a long one, named waypoints (the model's own when
+ * they are real names, else the nearest named places this run found). A generic walk that still names nothing is dropped.
+ */
+export function polish(activities: Activity[], found: PlaceLite[], written: Map<string, { doHere: string; waypoints: Waypoint[] }> = new Map()): Activity[] {
+  const byId = new Map(found.map((p) => [p.placeId, p] as const));
+  const out: Activity[] = [];
+  for (const a of activities) {
+    const place = a.placeId ? byId.get(a.placeId) : undefined;
+    const w = written.get(a.id);
+    const description = describeStop({ name: a.name, description: w?.doHere ?? a.description ?? null, blurb: a.blurb, summary: place?.editorialSummary ?? null, types: place?.types ?? [], durationMin: a.durationMin, needsBooking: a.needsBooking });
+    let waypoints = cleanWaypoints(w?.waypoints ?? a.waypoints ?? [], a.name);
+    if (waypoints.length < MIN_WAYPOINTS) waypoints = needsWaypoints(a) && !(a.lat === 0 && a.lng === 0) ? nearbyWaypoints(a, found, isGenericStop(a.name) ? 1 : 0.8) : [];
+    if (waypoints.length < MIN_WAYPOINTS && isGenericStop(a.name)) continue;
+    const { waypoints: _old, ...rest } = a;
+    out.push({ ...rest, description, ...(waypoints.length >= MIN_WAYPOINTS ? { waypoints } : {}) });
+  }
+  // One entry per thing: a short stop that is already a waypoint of a bigger one in the same place is not also a stop of its own.
+  const inside = (x: Activity): boolean => x.durationMin <= 45 && out.some((y) => y.id !== x.id && y.baseId === x.baseId && y.priority >= x.priority && (y.waypoints ?? []).some((w) => slug(w.name) === slug(x.name)));
+  return out.filter((x) => !inside(x));
+}
+
 export const poolTarget = (nights: number): number => Math.min(12, Math.max(5, Math.ceil((nights + 1) * 2.5)));
 
+/**
+ * One thing the traveler asked for by name, looked up for one base: a single Places search, no model call. Returns
+ * the activities already known there plus the one found (described from its listing), or just the known ones when
+ * nothing that is a place to visit matches.
+ */
+async function findOne(input: AgentInput<"experience_curator">, find: NonNullable<AgentInput<"experience_curator">["find"]>, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
+  const base = input.route.bases.find((b) => b.id === find.baseId) ?? input.route.bases[0]!;
+  const country = input.brief.destination?.country ?? "";
+  ctx.note(`looking up ${find.name} in ${base.name}`);
+  const found = await withRunTools(ctx, () => places.searchText({ query: `${find.name}, ${base.name}${country ? `, ${country}` : ""}`, near: { lat: base.lat, lng: base.lng }, radiusM: 40_000, maxResults: 8 }, { signal: ctx.signal }).catch(() => [] as PlaceLite[]));
+  const wanted = new Set(slug(find.name).split("-").filter((w) => w.length > 2));
+  const overlap = (p: PlaceLite): number => slug(p.name).split("-").filter((w) => wanted.has(w)).length;
+  const usable = found
+    .filter((p) => (!p.businessStatus || p.businessStatus === "OPERATIONAL") && !!p.googleMapsUri && !NOT_A_VISIT.test(p.name) && !p.types.some((t) => NOT_A_SIGHT.has(t)) && !(p.types.some((t) => EATERY.has(t)) && !p.types.some((t) => SIGHT.has(t))))
+    .sort((a, b) => overlap(b) - overlap(a) || (b.reviewCount ?? 0) - (a.reviewCount ?? 0) || a.placeId.localeCompare(b.placeId));
+  const made = usable.map((p) => sightActivity(p, base, ctx.now)).find((a): a is Activity => a !== null && !find.known.some((k) => k.id === a.id || (k.placeId && k.placeId === a.placeId)));
+  const fresh = made ? polish([{ ...made, priority: 0.9 }], found) : [];
+  return { activities: [...find.known, ...fresh] };
+}
+
 export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
+  if (input.find) return findOne(input, input.find, ctx);
   const { route } = input;
   const pack = resolvePack(input.pack, input.brief, route);
   const covered = (pack?.experiences ?? []).filter((e) => route.bases.some((b) => b.id === e.baseId)).length;
@@ -145,7 +212,8 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
       } : undefined,
     ),
     toOutput: (w) => {
-      const activities: Activity[] = [];
+      let activities: Activity[] = [];
+      const written = new Map<string, { doHere: string; waypoints: Waypoint[] }>();
       const seen = new Set<string>();
       for (const r of w.ranked) {
         const e = fromPack.find((x) => x.id === r.id);
@@ -188,6 +256,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
         if (!parsed.success) continue;
         seen.add(id);
         activities.push(parsed.data);
+        written.set(id, { doHere: a.doHere, waypoints: a.waypoints });
       }
       // If the model returned too little, the pack's own top experiences fill the pool rather than failing the slot.
       if (activities.length < 3) {
@@ -217,6 +286,8 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
           activities.push(made);
         }
       }
+      // Descriptions and waypoints are checked (and filled from the listings where the model's were no good) in code.
+      activities = polish(activities, registry.all(), written);
       if (activities.length < 3) throw new Error("Fewer than 3 usable activities. Additions need a placeId that places_search returned in this run and a baseId from the route; ranked ids must be pack experience ids.");
       // The solver can only build good days from a real pool: too few candidates leaves afternoons empty.
       const thin = candidateSights === null ? [] : route.bases.filter((b) => activities.filter((x) => x.baseId === b.id).length < wantedFor(b.nights));

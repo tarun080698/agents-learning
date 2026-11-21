@@ -27,6 +27,15 @@ export function googleSearchUrl(query: string): string {
 function flightLinks(slotId: string, f: FlightData, brief: Brief): BookingLink[] {
   const depart = parseLocal(f.outbound.departLocal)?.date ?? (isIsoDate(brief.dates.start) ? brief.dates.start : null);
   const ret = parseLocal(f.inbound.departLocal)?.date ?? (isIsoDate(brief.dates.end) ? brief.dates.end : null);
+  const mode = f.outbound.mode ?? "flight";
+  // A train, coach or ferry is booked with whoever runs it; a drive needs no ticket.
+  if (mode === "drive") return [];
+  if (mode !== "flight") {
+    const who = f.outbound.operator ?? f.outbound.airline ?? mode;
+    const a = f.outbound.fromStation ?? f.outbound.from;
+    const b = f.outbound.toStation ?? f.outbound.to;
+    return [{ slotId, label: `${who}: ${a} to ${b}`, url: googleSearchUrl(`${who} ${a} to ${b} tickets${depart ? ` ${depart}` : ""}`), deadline: null }];
+  }
   const roundTrip = f.inbound.from === f.outbound.to && f.inbound.to === f.outbound.from;
   if (roundTrip) {
     return [{ slotId, label: `Flights ${f.outbound.from} to ${f.outbound.to}`, url: googleFlightsUrl(f.outbound.from, f.outbound.to, depart, ret), deadline: null }];

@@ -99,7 +99,7 @@ describe("home-currency display", () => {
       await runTasks(tripId, { only: ["intake"] });
       let v = await view(tripId);
       const ask = openPrimary(v)[0];
-      if (ask?.payload.type === "ask") await act(tripId, { type: "answer", cardId: ask.id, answers: Object.fromEntries(ask.payload.questions.filter((q) => q.answer == null).map((q) => [q.id, q.id === "dates" ? "2027-02-22..2027-02-26" : q.id === "origin" ? "BOM" : "4"])) });
+      if (ask?.payload.type === "ask") await act(tripId, { type: "answer", cardId: ask.id, answers: Object.fromEntries(ask.payload.questions.filter((q) => q.answer == null).map((q) => [q.id, q.id === "dates" ? "2027-02-22..2027-02-26" : q.id === "origin" ? "BOM" : q.id === "budget" ? "skip" : "4"])) });
       // The traveler flies from Mumbai: rupees are their currency.
       await act(tripId, { type: "edit_brief", patch: { origin: { city: "Mumbai", airport: "BOM" } }, confirmed: true });
       v = await view(tripId);
@@ -362,5 +362,182 @@ describe("locking over the budget", () => {
     await runTasks(tripId);
     v = await view(tripId);
     expect(v.trip.status).toBe("ready");
+  }, T);
+});
+
+describe("asking for the budget", () => {
+  /** Completes the intake with the fixture's brief changed as given (origin removed, a stated budget, ...). */
+  async function intakeWith(tripId: string, change: (out: ReturnType<typeof intakeFixture>) => ReturnType<typeof intakeFixture>): Promise<void> {
+    const task = (await tasks(tripId, "pending")).find((t) => t.agent === "intake")!;
+    await workerApi.claimTask(db, task.id);
+    await workerApi.completeTask(db, { taskId: task.id, output: change(intakeFixture()) });
+  }
+
+  it("with the origin missing asks origin and dates first, then the budget alone, before the route card; the answer sets level and cap", async () => {
+    const tripId = await newTrip();
+    await intakeWith(tripId, (out) => {
+      const { origin: _origin, ...patch } = out.briefPatch as Record<string, unknown>;
+      return { ...out, briefPatch: patch, assumptions: out.assumptions.filter((a) => a.field !== "origin"), blockers: ["dates", "origin"] };
+    });
+    let v = await view(tripId);
+    const first = primary(v, "ask");
+    expect(first.payload.questions.map((q) => q.id).sort()).toEqual(["dates", "origin"]);
+    await act(tripId, { type: "answer", cardId: first.id, answers: { dates: "2027-02-22..2027-02-26", origin: "JFK" } });
+    v = await view(tripId);
+    expect(slotOf(v, "brief").status).toBe("decided");
+    const second = primary(v, "ask");
+    expect(second.payload.questions.map((q) => q.id)).toEqual(["budget"]);
+    expect(second.payload.questions[0]?.prompt).toMatch(/whole trip/);
+    // Research is not held up by it: the strategist is already out.
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toContain("strategist");
+    await runTasks(tripId, { only: ["strategist"] });
+    // Searches priced by the budget wait for the answer rather than being redone after it.
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).not.toContain("stay_scout");
+    v = await view(tripId);
+    expect(openPrimary(v).map((c) => c.payload.type)).toEqual(["ask"]);
+
+    await act(tripId, { type: "answer", cardId: second.id, answers: { budget: second.payload.questions[0]!.chips[0]!.value } });
+    v = await view(tripId);
+    expect(v.trip.brief.budget).toMatchObject({ level: "low", cap: 1700 });
+    expect(v.trip.brief.assumptions.find((a) => a.field === "budget")).toMatchObject({ label: "Under $1,700", source: "stated" });
+    expect(v.budget.cap).toBe(1700);
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toContain("stay_scout");
+    expect(openPrimary(v).map((c) => c.payload.type)).toEqual(["options"]);
+    // Asked once: nothing brings the question back.
+    expect(v.feed.filter((c) => c.payload.type === "ask" && c.state === "shown")).toHaveLength(0);
+  }, T);
+
+  it("is not asked when the request already states a budget, and a free amount is read as the whole trip's cap", async () => {
+    const stated = await newTrip("Vietnam on a budget, 4 nights");
+    await intakeWith(stated, (out) => ({ ...out, assumptions: out.assumptions.map((a) => (a.field === "budget" ? { ...a, label: "Low budget", source: "stated" as const, confidence: 0.85 } : a)) }));
+    const v1 = await view(stated);
+    expect(primary(v1, "ask").payload.questions.map((q) => q.id)).toEqual(["dates"]);
+
+    const tripId = await newTrip();
+    await runTasks(tripId, { only: ["intake"] });
+    const ask = primary(await view(tripId), "ask");
+    await act(tripId, { type: "answer", cardId: ask.id, answers: { dates: "2027-02-22..2027-02-26", budget: "$2,400" } });
+    const v = await view(tripId);
+    expect(v.trip.brief.budget).toMatchObject({ level: "mid", cap: 2400 });
+    expect(v.trip.brief.assumptions.find((a) => a.field === "budget")?.label).toBe("Under $2,400");
+    const bad = await engine.dispatch(db, { tripId: await newTrip(), userId: USER, action: { type: "answer", cardId: ask.id, answers: { budget: "cheap" } } });
+    expect(bad.ok).toBe(false);
+  }, T);
+
+  it("answering only the dates closes the card and leaves the budget as assumed; express never waits on it", async () => {
+    const tripId = await newTrip();
+    await toDates(tripId);
+    let v = await view(tripId);
+    expect(v.feed.filter((c) => c.payload.type === "ask" && c.state === "shown")).toHaveLength(0);
+    expect(v.trip.brief.assumptions.find((a) => a.field === "budget")).toMatchObject({ label: "Mid budget", source: "default" });
+
+    const other = await newTrip("Vietnam, Feb 22 to 26 2027, flying from JFK");
+    await intakeWith(other, (out) => ({ ...out, briefPatch: { ...out.briefPatch, dates: { start: "2027-02-22", end: "2027-02-26" } }, blockers: [] }));
+    v = await view(other);
+    expect(primary(v, "ask").payload.questions.map((q) => q.id)).toEqual(["budget"]);
+    await act(other, { type: "express" });
+    v = await view(other);
+    expect(v.feed.filter((c) => c.payload.type === "ask" && c.state === "shown")).toHaveLength(0);
+  }, T);
+});
+
+describe("refining the days by operation", () => {
+  /** A fixture journey up to an accepted day plan. */
+  async function toDaysDecided(tripId: string): Promise<void> {
+    const v = await toStaysDecided(tripId);
+    for (const c of v.feed) if (c.payload.type === "notice" && c.state === "shown" && c.payload.choices.length > 0 && c.payload.choice == null) await act(tripId, { type: "notice_choice", cardId: c.id, choice: "keep" });
+    await runTasks(tripId);
+    expect(await acceptOpen(tripId, [])).toBe("day_plan");
+  }
+  const plan = async (tripId: string) => {
+    const v = await view(tripId);
+    const o = v.options[slotOf(v, "days").decision?.optionId ?? ""];
+    if (o?.data.kind !== "days") throw new Error("no decided day plan");
+    return { v, days: o.data.days };
+  };
+  const said = (v: Awaited<ReturnType<typeof view>>): string => v.feed.filter((c) => c.payload.type === "message").map((c) => (c.payload.type === "message" ? c.payload.text : "")).join("\n");
+
+  it("looks up something asked for by name that was not researched, and says so plainly when it cannot be found", async () => {
+    const tripId = await newTrip();
+    await toDaysDecided(tripId);
+    await act(tripId, { type: "refine", slotId: "days", text: "add the Precious Heritage museum to day 2" });
+    // One look-up for one base, before the Composer is asked anything.
+    let pending = await tasks(tripId, "pending");
+    expect(pending.map((t) => t.agent)).toEqual(["experience_curator"]);
+    expect((pending[0]!.input as { find?: { name: string; baseId: string } }).find).toMatchObject({ name: "Precious Heritage museum", baseId: "hoi-an" });
+    await runTasks(tripId); // the fixture curator knows no such place
+    let p = await plan(tripId);
+    expect(slotOf(p.v, "days").status).toBe("decided");
+    expect(said(p.v)).toMatch(/I looked for Precious Heritage museum in Hoi An and could not find it/);
+
+    // Found this time: it joins the pool and lands on the day that was asked for.
+    await act(tripId, { type: "refine", slotId: "days", text: "add the Precious Heritage museum to day 2" });
+    pending = await tasks(tripId, "pending");
+    const find = pending.find((t) => t.agent === "experience_curator")!;
+    const known = (find.input as { find: { known: unknown[] } }).find.known;
+    await workerApi.claimTask(db, find.id);
+    await workerApi.completeTask(db, { taskId: find.id, output: { activities: [...known, { id: "hoi-an-precious-heritage", baseId: "hoi-an", placeId: null, name: "Precious Heritage Art Gallery Museum", blurb: "Portraits of Vietnam's ethnic groups.", lat: 15.8779, lng: 108.3335, durationMin: 60, bestTime: "any", priority: 0.9, energy: 0.2, indoor: true, sources: [{ url: "https://example.org/precious", title: "Precious Heritage", retrievedAt: "2026-11-21T00:00:00Z" }] }] } });
+    await runTasks(tripId);
+    p = await plan(tripId);
+    expect(p.days.find((d) => d.index === 1)?.items.some((i) => i.activityId === "hoi-an-precious-heritage")).toBe(true);
+  }, T);
+
+  it("starts later, ends earlier and gives a stop more time, each checked against the plan that came back", async () => {
+    const tripId = await newTrip();
+    await toDaysDecided(tripId);
+    const before = await plan(tripId);
+    const mySon = before.days.flatMap((d) => d.items).find((i) => i.activityId === "my-son");
+    await act(tripId, { type: "refine", slotId: "days", text: "No early mornings please. Earlier nights too." });
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toEqual(["composer"]);
+    await runTasks(tripId);
+    const after = await plan(tripId);
+    const toMin = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    const told = said(after.v);
+    for (const d of after.days) {
+      const stops = d.items.filter((i) => i.type === "activity" || i.type === "anchor");
+      const first = stops[0];
+      if (first && !d.items.some((i) => i.type === "arrival" || i.type === "departure") && toMin(first.start) < 600) expect(told, `day ${d.index + 1} starts at ${first.start}`).toContain(`day ${d.index + 1} still starts at ${first.start}`);
+      for (const i of stops) if (toMin(i.end) > 20 * 60 + 30) expect(told, `${i.title} ends ${i.end}`).toContain(`${i.title} on day ${d.index + 1} still runs to ${i.end}`);
+    }
+    if (mySon) {
+      await act(tripId, { type: "refine", slotId: "days", text: "more time at My Son" });
+      await runTasks(tripId);
+      const longer = await plan(tripId);
+      const now = longer.days.flatMap((d) => d.items).find((i) => i.activityId === "my-son");
+      const grew = !!now && toMin(now.end) - toMin(now.start) > toMin(mySon.end) - toMin(mySon.start);
+      expect(grew || /My Son[^.]*(could not be given more time|no longer fits?|not on the plan)/.test(said(longer.v)), said(longer.v).split("\n").slice(-3).join(" | ")).toBe(true);
+    }
+  }, T);
+});
+
+describe("measured travel between a day's stops", () => {
+  it("asks the host for one matrix per day when the Composer finishes, stores the pairs and re-times the same stops with them", async () => {
+    const { forgetTravel } = await import("../src/algos/geo");
+    const calls: number[] = [];
+    const was = process.env.MOCK_AGENTS;
+    process.env.MOCK_AGENTS = "false";
+    // Every measured pair takes 47 minutes: recognisable in the plan that comes back.
+    configureEngine({ dayTravel: async (points) => { calls.push(points.length); return points.map((_, i) => points.map((__, j) => (i === j ? 0 : 47))); } });
+    try {
+      const tripId = await newTrip();
+      const v0 = await toStaysDecided(tripId);
+      for (const c of v0.feed) if (c.payload.type === "notice" && c.state === "shown" && c.payload.choices.length > 0 && c.payload.choice == null) await act(tripId, { type: "notice_choice", cardId: c.id, choice: "keep" });
+      await runTasks(tripId);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(Math.max(...calls)).toBeLessThanOrEqual(8);
+      const rows = await db`select next_action->'travel' as travel from trips where id = ${tripId}`;
+      const travel = rows[0]?.travel as Record<string, number>;
+      expect(Object.keys(travel).length).toBeGreaterThan(1);
+      expect(new Set(Object.values(travel))).toEqual(new Set([47]));
+      const v = await view(tripId);
+      const card = v.feed.find((c) => c.payload.type === "day_plan");
+      const legs = card?.payload.type === "day_plan" ? card.payload.days.flatMap((d) => d.items).map((i) => i.travelMinFromPrev) : [];
+      // 47 minutes kerb to kerb is 58 door to door.
+      expect(legs).toContain(58);
+    } finally {
+      configureEngine({ dayTravel: null });
+      if (was === undefined) delete process.env.MOCK_AGENTS; else process.env.MOCK_AGENTS = was;
+      forgetTravel();
+    }
   }, T);
 });

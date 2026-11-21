@@ -5,9 +5,10 @@ import type { ActionType, Assumption, Brief, ImpactPreview } from "@trip/protoco
 import { algos, inputsHash } from "./algos";
 import { resolveOrigin } from "./airports";
 import { markBooked, removeBooking, resolveBooking, submitBooking } from "./booking";
-import { applyBrief, changedFields, mergeBrief, withoutDisplay } from "./brief";
+import { BUDGET_Q, applyBrief, budgetPatch, changedFields, mergeBrief, parseBudgetAnswer, withoutDisplay } from "./brief";
 import { rebuildSlotCard } from "./cards";
-import { composerIn, conciergeIn } from "./context";
+import { allActivities, composerIn, conciergeIn, curatorIn } from "./context";
+import { requestedHints } from "./days";
 import { defaultStartForMonth, fmtDay, fmtRange, monthLabel, parseDatesAnswer, todayIso } from "./dates";
 import { EngineError } from "./errors";
 import { answerDebrief, archiveTrip, startDebrief } from "./lifecycle";
@@ -165,6 +166,7 @@ function onAnswer(s: TripState, a: Of<"answer">): void {
   const patch: Record<string, unknown> = {};
   const answered: [string, string][] = [];
   let monthStart: string | null = null;
+  let budget: ReturnType<typeof budgetPatch> | null = null;
   for (const [qid, raw] of Object.entries(a.answers)) {
     const q = card.payload.questions.find((x) => x.id === qid);
     if (!q) throw new EngineError("unknown_question", `There is no question "${qid}" on that card.`);
@@ -184,11 +186,22 @@ function onAnswer(s: TripState, a: Of<"answer">): void {
       const n = Number.parseInt(value, 10);
       if (!Number.isInteger(n) || n < 1 || n > 60) throw new EngineError("invalid_answer", "Nights should be a number between 1 and 60.");
       patch.nights = n;
+    } else if (qid === BUDGET_Q) {
+      // Optional: a chip, a free amount, or "skip". The amount is for the whole trip and every traveler.
+      const read = parseBudgetAnswer(value, s.trip.brief, s.meta.fx);
+      if (read === undefined) throw new EngineError("invalid_answer", "I couldn't read that amount. Tap a range, or type a number for the whole trip, like 2000.");
+      budget = budgetPatch(s.trip.brief, read);
     }
     answered.push([qid, value]);
   }
   if (answered.length === 0) throw new EngineError("invalid_answer", "No answer given.");
   let next = mergeBrief(s.trip.brief, patch);
+  if (budget) {
+    // The level follows the amount for the trip as it now stands (the same answer may also have set dates or nights).
+    const settled = Object.keys(budget.patch).length > 0 ? budgetPatch(next, parseBudgetAnswer(a.answers[BUDGET_Q] ?? "", next, s.meta.fx) ?? null) : budget;
+    next = mergeBrief(next, settled.patch);
+    next = { ...next, assumptions: [...next.assumptions.filter((x) => x.field !== "budget"), settled.assumption] };
+  }
   if (monthStart && next.dates.start) {
     // A month chip is not a date: the engine picks a default start and says so as an editable assumption.
     const label = next.dates.end ? fmtRange(next.dates.start, next.dates.end) : `From ${fmtDay(next.dates.start)}`;
@@ -201,6 +214,11 @@ function onAnswer(s: TripState, a: Of<"answer">): void {
   }
   if (card.payload.questions.every((q) => q.answer != null)) card.state = "answered";
   applyBrief(s, next);
+  if (budget) {
+    s.event("budget.answered", { cap: next.budget.cap, level: next.budget.level, skipped: Object.keys(budget.patch).length === 0 });
+    // What is already stored and not yet on screen is ranked again for the budget that was just given.
+    rerankPending(s);
+  }
 }
 
 function impactFor(s: TripState, next: Brief, fields: string[], affected: SlotRec[]): ImpactPreview {
@@ -528,14 +546,32 @@ function refineDays(s: TripState, slot: SlotRec, text: string, dayIndex: number 
   slot.inputsHash = hash;
   s.meta.history = s.meta.history.filter((h) => h.slotId !== "days");
   s.meta.days = { hash, schedule: cur.data.days, unused: cur.data.unusedActivityIds, refine: { text, dayIndex }, base: cur.data.days };
-  ensureTask(s, { agent: "composer", slotId: "days", hash, input: composerIn(s, R.data, cur.data.days, { text, dayIndex }), speculative: slot.speculative });
   s.event("slot.refined", { slotId: "days", text, dayIndex });
+  // Something asked for by name that is not among what was researched is looked up first (one search for one base,
+  // no model call); the refine carries on when the answer is back, found or not.
+  const want = requestedHints(text, cur.data.days, allActivities(s), dayIndex).find?.[0];
+  if (want) {
+    const onDay = want.dayIndex ?? dayIndex;
+    const baseId = (onDay != null ? cur.data.days.find((d) => d.index === onDay)?.baseId : null) ?? R.data.bases[0]?.id ?? "";
+    const key = `find:${inputsHash({ name: want.name.toLowerCase(), baseId, hash, n: s.slotMeta("days").constraints.length })}`;
+    s.meta.days.finding = { key, name: want.name, dayIndex: want.dayIndex, baseId };
+    const known = (s.meta.activities?.items ?? []).filter((x) => x.baseId === baseId);
+    ensureTask(s, { agent: "experience_curator", slotId: "days", hash: key, input: { ...curatorIn(s, R.data), find: { name: want.name, baseId, known } }, speculative: slot.speculative });
+    return;
+  }
+  ensureTask(s, { agent: "composer", slotId: "days", hash, input: composerIn(s, R.data, cur.data.days, { text, dayIndex }), speculative: slot.speculative });
 }
 
 function onExpress(s: TripState): void {
   if (s.meta.flags.express) return;
   s.meta.flags.express = true;
   for (const c of s.cards) {
+    // "Plan it for me" does not wait on an optional question: the budget stays as assumed.
+    if ((c.state === "shown" || c.state === "candidate") && c.payload.type === "ask" && c.payload.questions.every((q) => q.id === BUDGET_Q)) {
+      for (const q of c.payload.questions) q.answer = q.answer ?? "skip";
+      if (c.state === "shown") c.state = "answered"; else retireCard(s, c);
+      continue;
+    }
     if (c.state !== "shown") continue;
     if (c.payload.type === "duel" || c.payload.type === "discovery" || c.payload.type === "vibe_board") c.state = "retired";
     else if (c.payload.type === "notice" && c.payload.choices.length > 0 && c.payload.choice == null && c.meta.defaultChoice) {

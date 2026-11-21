@@ -1,5 +1,6 @@
 import type { Brief, FlightData, RouteData } from "@trip/protocol";
 import { AIRPORTS, FLIGHT_RULES, ROUTE_CHECK_PREFIX, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts, maxStopsFor, sameMetro } from "./airports";
+import { MODE_WORD, candidateModes, modeBand, modeOf, type ModeContext, type TravelMode } from "@trip/knowledge";
 import { isMock } from "./mode";
 
 /**
@@ -182,8 +183,92 @@ function checkConcrete(data: FlightData): string[] {
   return reasons;
 }
 
+/** What the mode rules need to know about a pair of endpoints: how far apart, and in which countries. */
+export function modeContext(ctx: FlightCheckContext, which: "out" | "back" = "out"): ModeContext | null {
+  const home = AIRPORTS[up(ctx.originAirport)] ?? null;
+  const code = which === "out" ? up(ctx.entryAirport) : up(ctx.exitAirport);
+  const far = AIRPORTS[code] ?? null;
+  const point = far ?? (which === "out" ? (usable(ctx.entryPoint) ? ctx.entryPoint : null) : usable(ctx.exitPoint) ? ctx.exitPoint : null);
+  if (!home || !point) return null;
+  return { km: distanceKm(home, point), originCountry: home.country, destCountry: far?.country ?? null, originAirport: up(ctx.originAirport), destAirport: code };
+}
+
+/** The ways of getting there worth researching for this trip, most sensible first (a flight when nothing is known). */
+export function modesFor(ctx: FlightCheckContext): TravelMode[] {
+  const c = modeContext(ctx);
+  return c ? candidateModes(c) : ["flight"];
+}
+
+/**
+ * One direction by train, coach, car or ferry, held to what is believable for that mode over that distance: it is a
+ * mode that serves this pair at all, it names who runs it and where it leaves from and arrives, it takes neither
+ * less time than the fastest such journey nor far more than the slowest, and its clock times agree with its duration.
+ */
+function checkGroundLeg(leg: Leg, label: "Outbound" | "Return", mc: ModeContext | null, requireTimes: boolean): string[] {
+  const reasons: string[] = [];
+  const mode = modeOf(leg);
+  if (mode === "flight" || !mc) return reasons;
+  const word = MODE_WORD[mode];
+  if (!candidateModes(mc).includes(mode)) reasons.push(`${label} is by ${word}, which is not a way anyone travels the ${Math.round(mc.km).toLocaleString("en-US")} km between ${mc.originAirport} and ${mc.destAirport}.`);
+  const band = modeBand(mode, mc.km, mc.destCountry ?? mc.originCountry);
+  const hours = leg.durationHours;
+  if (hours !== null && Number.isFinite(hours)) {
+    if (hours <= 0) reasons.push(`${label} has no positive duration.`);
+    else if (hours < band.minHours * 0.9) reasons.push(`${label} by ${word} takes ${h1(hours)} h, faster than any ${word} over ${Math.round(mc.km)} km (at least ${h1(band.minHours)} h).`);
+    else if (hours > band.maxHours * 1.1) reasons.push(`${label} by ${word} takes ${h1(hours)} h; ${Math.round(mc.km)} km by ${word} is about ${h1(band.typicalHours)} h and at most ${h1(band.maxHours)} h.`);
+  } else if (requireTimes) reasons.push(`${label} by ${word} has no duration.`);
+  if (requireTimes && mode !== "drive") {
+    const who = (leg.operator ?? leg.airline ?? "").trim();
+    if (!who || VAGUE_AIRLINE.test(who)) reasons.push(`${label} by ${word} names no operator ("${who || "none"}"); a real option names who runs it.`);
+    if (!(leg.fromStation ?? "").trim() || !(leg.toStation ?? "").trim()) reasons.push(`${label} by ${word} does not say which station or terminal it leaves from and arrives at.`);
+  }
+  const dep = localMs(leg.departLocal);
+  const arr = localMs(leg.arriveLocal);
+  if (dep !== null && arr !== null && hours !== null) {
+    const tzFrom = AIRPORTS[up(leg.from)]?.tz;
+    const tzTo = AIRPORTS[up(leg.to)]?.tz;
+    const elapsed = (arr - dep) / 3_600_000 - (tzFrom !== undefined && tzTo !== undefined ? tzTo - tzFrom : 0);
+    if (Math.abs(elapsed - hours) > Math.max(CLOCK_SLACK_HOURS, hours * 0.25)) reasons.push(`${label} departure and arrival times are ${h1(elapsed)} h apart, but the journey is given as ${h1(hours)} h.`);
+  }
+  return reasons;
+}
+
+/** Train, coach, car or ferry in at least one direction: the same endpoints and dates as a flight, each leg by its own mode's rules. */
+function checkGround(data: FlightData, ctx: FlightCheckContext): FlightVerdict {
+  const reasons: string[] = [];
+  const entry = up(ctx.entryAirport);
+  const exit = up(ctx.exitAirport);
+  const out = data.outbound;
+  const back = data.inbound;
+  // Endpoints are the same places whatever the mode: the codes stand for the city left and the city reached.
+  if (!matchesOrigin(up(out.from), ctx)) reasons.push(`Outbound leaves from ${up(out.from) || "an unnamed place"}, but the trip starts at ${up(ctx.originAirport) || ctx.originCity}.`);
+  if (entry && !matchesAirport(up(out.to), entry)) reasons.push(`Outbound arrives at ${up(out.to) || "an unnamed place"}, but the route arrives at ${entry}.`);
+  if (exit && !matchesAirport(up(back.from), exit)) reasons.push(`Return leaves from ${up(back.from) || "an unnamed place"}, but the route departs from ${exit}.`);
+  const originPoint = AIRPORTS[up(ctx.originAirport)] ?? null;
+  reasons.push(...(modeOf(out) === "flight" ? checkLeg(out, "Outbound", originPoint, ctx.entryPoint ?? null) : checkGroundLeg(out, "Outbound", modeContext(ctx, "out"), !!ctx.requireTimes)));
+  reasons.push(...(modeOf(back) === "flight" ? checkLeg(back, "Return", ctx.exitPoint ?? null, originPoint) : checkGroundLeg(back, "Return", modeContext(ctx, "back"), !!ctx.requireTimes)));
+  // A drive leaves when the traveler likes: its times are optional. Everything else is dated like a flight.
+  const driving = modeOf(out) === "drive" && modeOf(back) === "drive";
+  reasons.push(...checkDates(data, driving ? { ...ctx, requireTimes: false } : ctx));
+  const people = Math.max(1, Math.round(ctx.travelers));
+  const amount = data.price.amount;
+  const mc = modeContext(ctx, "out");
+  const mode = modeOf(out);
+  if (!Number.isFinite(amount) || amount <= 0) reasons.push("The fare is missing or not positive.");
+  else if (mc && mode === modeOf(back) && mode !== "flight") {
+    const band = modeBand(mode, mc.km, mc.destCountry ?? mc.originCountry);
+    // A car is priced once for everyone in it; a seat is priced each.
+    const each = mode === "drive" ? amount : data.price.basis === "per_person" ? amount : amount / people;
+    const unit = mode === "drive" ? "for the car" : "per traveler";
+    if (each < band.minFare * 0.6) reasons.push(`The ${MODE_WORD[mode]} fare works out at $${Math.round(each)} ${unit} for the round trip, below anything real over ${Math.round(mc.km)} km.`);
+    else if (each > band.maxFare * 1.4) reasons.push(`The ${MODE_WORD[mode]} fare works out at $${Math.round(each).toLocaleString("en-US")} ${unit} for the round trip, which is not believable over ${Math.round(mc.km)} km.`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
 /** Every reason this itinerary is not believable for this trip. Empty = show it. */
 export function checkFlight(data: FlightData, ctx: FlightCheckContext): FlightVerdict {
+  if (modeOf(data.outbound) !== "flight" || modeOf(data.inbound) !== "flight") return checkGround(data, ctx);
   const reasons: string[] = [];
   const entry = up(ctx.entryAirport);
   const exit = up(ctx.exitAirport);
@@ -260,6 +345,17 @@ export function flightBriefing(brief: Brief, route: RouteData): string[] {
   if (up(ctx.exitAirport) !== up(ctx.entryAirport)) describe(up(ctx.exitAirport), from, exit, origin);
   if (brief.dates.start && brief.dates.end) {
     lines.push(`${ROUTE_CHECK_PREFIX} the trip's dates are the nights at the destination. The outbound flight must LAND on ${brief.dates.start} local time (leave home a day or two earlier when the journey crosses midnight or the date line) and the return must DEPART on ${brief.dates.end}. Give local departure and arrival times for both directions; an itinerary without them is rejected.`);
+  }
+  const modes = modesFor(ctx);
+  const mc = modeContext(ctx);
+  if (mc && modes.some((m) => m !== "flight")) {
+    const people = Math.max(1, Math.round(ctx.travelers));
+    const each = modes.filter((m): m is Exclude<TravelMode, "flight"> => m !== "flight").map((m) => {
+      const b = modeBand(m, mc.km, mc.destCountry ?? mc.originCountry);
+      return `${m}: about ${b.typicalHours} h each way (believable ${b.minHours}-${b.maxHours} h), round trip $${b.minFare}-$${b.maxFare} ${m === "drive" ? "for the car" : "per traveler"}`;
+    });
+    const lead = modes[0] !== "flight" ? `Lead with ${modes[0]}; ${modes.includes("flight") ? "include a flight only if people really fly this" : "do not offer a flight"}.` : "A flight leads; include one ground option if it is a real alternative.";
+    lines.push(`${ROUTE_CHECK_PREFIX} getting there is not only by air on this route (${Math.round(mc.km).toLocaleString("en-US")} km). Research these ways, most sensible first: ${modes.join(", ")}. ${each.join("; ")}. ${lead} The party is ${people}: seats are priced each, a car once for everyone.`);
   }
   lines.push(`${ROUTE_CHECK_PREFIX} outbound must run ${from} to ${up(ctx.entryAirport)} and the return ${up(ctx.exitAirport)} to ${from} (another airport of the same city is fine). Fares outside $${FLIGHT_RULES.minFareUsd}-$${FLIGHT_RULES.maxFareUsd.toLocaleString("en-US")} per traveler are rejected.`);
   return lines;

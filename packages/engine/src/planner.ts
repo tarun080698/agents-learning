@@ -1,6 +1,7 @@
 import type { AgentId } from "@trip/protocol";
 import { AIRPORTS, distanceKm } from "./airports";
 import { curatorIn, criticIn, discoveryIn, flightScoutIn, foodScoutIn, logisticsIn, packFor, stayScoutIn, strategistIn } from "./context";
+import { budgetAskOpen } from "./brief";
 import { startCompose } from "./days";
 import { cancelTasks, emitCard, isActive, isDecided, isExternal, isLocked, isSettled } from "./ops";
 import { finishReview } from "./results";
@@ -87,9 +88,13 @@ export function plan(s: TripState): void {
   }
   if (!briefOk) return;
 
+  // While the optional budget question is on the table, searches that are priced by it (flights, stays) wait for the
+  // answer or the skip instead of being started and then redone. Everything else carries on.
+  const awaitingBudget = budgetAskOpen(s);
   for (const slotId of ["flights", ...R.data.bases.map((b) => staySlotId(b.id)), "logistics"]) {
     const slot = s.slot(slotId);
     if (!slot || (slot.speculative && !speculate)) continue;
+    if (awaitingBudget && slot.kind !== "logistics") continue;
     const h = needsResearch(s, slot);
     if (!h) continue;
     const kind = kindOf(slotId);

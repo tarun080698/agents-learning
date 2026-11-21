@@ -170,12 +170,12 @@ describe("agentLoop", () => {
     const paused = message([search], { stop_reason: "pause_turn", model: "claude-sonnet-5-5", usage: { input_tokens: 5000, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 }, speed: "standard" } });
     const toolTurn = message([results, { type: "tool_use", id: "tu_1", name: "fx_rate", input: { from: "USD", to: "USD" }, caller: { type: "direct" } }, { type: "tool_use", id: "tu_2", name: "fx_rate", input: { from: "EUR", to: "EUR" }, caller: { type: "direct" } }], { stop_reason: "tool_use", model: "claude-sonnet-5-5" });
     // Lands on the trip's first day and leaves on its last, with times that add up across the 12-hour difference.
-    const leg = { via: ["ICN"], departLocal: "2027-02-21T00:50", arriveLocal: "2027-02-22T10:40", durationHours: 21.8, airline: "Korean Air" };
-    const back = { via: ["ICN"], departLocal: "2027-02-26T12:00", arriveLocal: "2027-02-26T20:40", durationHours: 20.7, airline: "Korean Air" };
+    const leg = { mode: "flight", fromStation: "", toStation: "", via: ["ICN"], departLocal: "2027-02-21T00:50", arriveLocal: "2027-02-22T10:40", durationHours: 21.8, airline: "Korean Air" };
+    const back = { mode: "flight", fromStation: "", toStation: "", via: ["ICN"], departLocal: "2027-02-26T12:00", arriveLocal: "2027-02-26T20:40", durationHours: 20.7, airline: "Korean Air" };
     const final = message([text({
       originAirport: "JFK", candidates: [
-        { title: "1 stop via Seoul", summary: "1 stop via ICN · about 22 h · typical fare", outbound: leg, inbound: back, priceTotalUsd: 1120, baggageNote: "", sources: [{ url: "https://www.example-fares.com/jfk-dad/", title: "JFK to DAD" }] },
-        { title: "Invented", summary: "made up", outbound: leg, inbound: back, priceTotalUsd: 900, baggageNote: "", sources: [{ url: "https://never-seen.example.org/fare", title: "From memory" }] },
+        { title: "1 stop via Seoul", summary: "1 stop via ICN · about 22 h · typical fare", outbound: leg, inbound: back, priceTotalUsd: 1120, baggageNote: "", frequencyNote: "", sources: [{ url: "https://www.example-fares.com/jfk-dad/", title: "JFK to DAD" }] },
+        { title: "Invented", summary: "made up", outbound: leg, inbound: back, priceTotalUsd: 900, baggageNote: "", frequencyNote: "", sources: [{ url: "https://never-seen.example.org/fare", title: "From memory" }] },
       ],
     })], { model: "claude-sonnet-5-5" });
     stream.mockReturnValueOnce(fakeStream(paused, [search])).mockReturnValueOnce(fakeStream(toolTurn)).mockReturnValueOnce(fakeStream(final)).mockReturnValueOnce(fakeStream(final)); // one usable itinerary is not a choice: the scout is asked once for alternatives and may answer that there are none

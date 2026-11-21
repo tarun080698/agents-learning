@@ -164,6 +164,17 @@ export const FlightLeg = z.object({
   arriveLocal: z.string().nullable().default(null),
   durationHours: z.number().nullable().default(null),
   airline: z.string().nullable().default(null),
+  /** Optional: how this leg is travelled. Absent means a flight (every trip planned before modes existed). */
+  mode: z.enum(["flight", "train", "coach", "drive", "ferry"]).optional(),
+  /** Optional: who runs it ("Amtrak Acela", "Eurostar", "Paulo Travels"); for a flight the airline field says it. */
+  operator: z.string().nullable().optional(),
+  /** Optional: the station, terminal or pier the leg leaves from and arrives at ("New York Penn Station", "Boston South Station"). */
+  fromStation: z.string().nullable().optional(),
+  toStation: z.string().nullable().optional(),
+  /** Optional: how often it runs ("hourly from 06:00 to 21:00", "two overnight departures"). */
+  frequencyNote: z.string().nullable().optional(),
+  /** Optional: true when the leg runs through the night. */
+  overnight: z.boolean().optional(),
 });
 export const FlightData = z.object({
   kind: z.literal("flights"),
@@ -172,6 +183,10 @@ export const FlightData = z.object({
   inbound: FlightLeg,
   price: Price, // total for all travelers
   baggageNote: z.string().nullable().default(null),
+  /** Optional: door-to-door hours one way (the ride plus both ends), computed in code so modes can be compared. */
+  doorToDoorHours: z.number().nullable().optional(),
+  /** Optional: a line computed in code about the party and this way of travelling (one car for four, door-to-door time with children). */
+  partyNote: z.string().nullable().optional(),
 });
 export type FlightData = z.infer<typeof FlightData>;
 
@@ -214,6 +229,10 @@ export const Activity = z.object({
   photos: z.array(z.string()).default([]),
   traitTags: TraitTags,
   sources: z.array(Source).default([]),
+  /** Optional: what you do here, specifically: what to see, eat or try, how long it takes and one practical tip. */
+  description: z.string().nullable().optional(),
+  /** Optional: the named places inside a long or open-ended stop (a walk, a neighbourhood, a beach, a market), each with a line. */
+  waypoints: z.array(z.object({ name: z.string(), note: z.string() })).optional(),
 });
 export type Activity = z.infer<typeof Activity>;
 
@@ -234,6 +253,8 @@ export const DayItem = z.object({
   description: z.string().nullable().optional(),
   /** Optional: the named places inside a long stop (a walk, a beach day), each with a line. */
   waypoints: z.array(z.object({ name: z.string(), note: z.string() })).optional(),
+  /** Optional: how the traveler gets here from the item before it. */
+  travelMode: z.enum(["walk", "transit", "ride", "bike"]).nullable().optional(),
 });
 export type DayItem = z.infer<typeof DayItem>;
 
@@ -274,7 +295,10 @@ export const DiningCandidate = z.object({
   tags: z.array(z.string()), hours: z.array(z.object({ day: z.number(), open: z.number(), close: z.number() })).nullable(), mapsUrl: z.string().nullable(), photo: z.string().nullable(),
 });
 export type DiningCandidate = z.infer<typeof DiningCandidate>;
-export const DiningData = z.object({ kind: z.literal("dining"), picks: z.array(DiningPick), /** Optional: every candidate found, so a meal can be re-matched in code when the day changes. */ pool: z.array(DiningCandidate).optional() });
+/** A dish the destination is known for, and where on this trip it is eaten (a pick's placeId; null when no meal could hold it). */
+export const SignatureDish = z.object({ dish: z.string(), placeId: z.string().nullable(), note: z.string() });
+export type SignatureDish = z.infer<typeof SignatureDish>;
+export const DiningData = z.object({ kind: z.literal("dining"), picks: z.array(DiningPick), /** Optional: the signature dishes proposed for this trip and the pick each is eaten at. */ signatureDishes: z.array(SignatureDish).optional(), /** Optional: every candidate found, so a meal can be re-matched in code when the day changes. */ pool: z.array(DiningCandidate).optional() });
 export type DiningData = z.infer<typeof DiningData>;
 
 export const ChecklistItem = z.object({

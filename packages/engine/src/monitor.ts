@@ -115,6 +115,7 @@ export function checkinFindings(a: { now: Date; flights: FlightData | null; code
   if (!a.flights) return [];
   const out: MonitorFinding[] = [];
   for (const [dir, leg] of [["out", a.flights.outbound], ["back", a.flights.inbound]] as const) {
+    if ((leg.mode ?? "flight") !== "flight") continue; // online check-in is a flight's ritual
     const at = departureInstant(leg.departLocal, leg.from);
     if (at == null) continue;
     const hours = (at - a.now.getTime()) / 3_600_000;

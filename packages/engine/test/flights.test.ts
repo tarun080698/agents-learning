@@ -4,6 +4,10 @@ import type { FlightData } from "@trip/protocol";
 import { AIRPORTS, METRO_AIRPORTS, distanceKm, durationBand, flightFacts, nonstopHours } from "../src/airports";
 import { ROUTE_CHECK_PREFIX } from "../src/airports";
 import { checkFlight, flightBriefing, flightCheckContext, screenFlights, type FlightCheckContext } from "../src/flights";
+import { candidateModes, localTransport } from "@trip/knowledge";
+import { algos } from "../src/algos";
+import { faultsOf } from "../src/faults";
+import { withPartyNotes } from "../src/results";
 
 const AT = "2026-11-20T14:02:00.000Z";
 
@@ -180,5 +184,109 @@ describe("screenFlights and the Flight Scout briefing", () => {
     // The dates are spelled out: land on the first day, leave on the last, with times.
     expect(openJaw[2]).toContain(`must LAND on ${brief.dates.start}`);
     expect(openJaw[2]).toContain(`must DEPART on ${brief.dates.end}`);
+  });
+});
+
+describe("getting there is not always a flight", () => {
+  const brief = (origin: { city: string; airport: string }, dest: string, o: Record<string, unknown> = {}) => Brief.parse({ destination: { query: dest }, origin, dates: { start: "2027-03-12", end: "2027-03-14" }, nights: 2, ...o });
+  const route = (name: string, iata: string, lat: number, lng: number): RouteData => ({ kind: "route", name, bases: [{ id: name.toLowerCase(), name, nights: 2, lat, lng, why: "" }], entryAirport: iata, exitAirport: iata, seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+  const boston = route("Boston", "BOS", 42.36, -71.06);
+  const nyc = brief({ city: "New York", airport: "JFK" }, "Boston");
+  const leg = (from: string, to: string, dep: string, arr: string, hours: number, o: Record<string, unknown> = {}) => ({ from, to, stops: 0, via: [], departLocal: dep, arriveLocal: arr, durationHours: hours, airline: null, ...o });
+  const train = (o: Record<string, unknown> = {}, price = 180): FlightData => ({
+    kind: "flights", summary: "Train · Amtrak Acela",
+    outbound: leg("JFK", "BOS", "2027-03-12T08:00", "2027-03-12T11:45", 3.75, { mode: "train", operator: "Amtrak Acela", fromStation: "New York Penn Station", toStation: "Boston South Station", ...o }),
+    inbound: leg("BOS", "JFK", "2027-03-14T17:00", "2027-03-14T20:45", 3.75, { mode: "train", operator: "Amtrak Acela", fromStation: "Boston South Station", toStation: "New York Penn Station", ...o }),
+    price: { amount: price, currency: "USD", basis: "total", freshness: "estimate", checkedAt: "2026-11-21T00:00:00Z" }, baggageNote: null,
+  });
+
+  it("chooses the ways worth researching from distance, country and known corridors", () => {
+    const modes = (a: string, b: string): string[] => { const x = AIRPORTS[a]!, y = AIRPORTS[b]!; return candidateModes({ km: distanceKm(x, y), originCountry: x.country, destCountry: y.country, originAirport: a, destAirport: b }); };
+    expect(modes("JFK", "BOS")).toEqual(["train", "coach", "drive", "flight"]);
+    expect(modes("LHR", "CDG")[0]).toBe("train"); // Eurostar
+    expect(modes("BOM", "GOI")).toEqual(expect.arrayContaining(["train", "coach", "flight"]));
+    expect(modes("JFK", "DAD")).toEqual(["flight"]);
+    expect(modes("JFK", "ORD")).toEqual(["flight"]);
+    expect(modes("ATH", "JTR")).toContain("ferry");
+  });
+
+  it("accepts a real train and holds it to a train's times, names and fares", () => {
+    const ctx = { ...flightCheckContext(nyc, boston), requireTimes: true };
+    expect(checkFlight(train(), ctx)).toEqual({ ok: true, reasons: [] });
+    expect(checkFlight(train({ durationHours: 0.5 }), ctx).reasons.join(" ")).toMatch(/faster than any train/);
+    expect(checkFlight(train({ durationHours: 19 }), ctx).reasons.join(" ")).toMatch(/at most/);
+    expect(checkFlight(train({ operator: "Various" }), ctx).reasons.join(" ")).toMatch(/names no operator/);
+    expect(checkFlight(train({ toStation: null }), ctx).reasons.join(" ")).toMatch(/station or terminal/);
+    expect(checkFlight(train({}, 2), ctx).reasons.join(" ")).toMatch(/below anything real/);
+    expect(checkFlight(train({}, 9000), ctx).reasons.join(" ")).toMatch(/not believable/);
+    // A train across an ocean is not a way anyone travels.
+    const far = { ...flightCheckContext(brief({ city: "New York", airport: "JFK" }, "Vietnam"), route("Da Nang", "DAD", 16.05, 108.2)), requireTimes: true };
+    const silly = train();
+    silly.outbound = { ...silly.outbound, to: "DAD" }; silly.inbound = { ...silly.inbound, from: "DAD" };
+    expect(checkFlight(silly, far).reasons.join(" ")).toMatch(/not a way anyone travels/);
+    // A drive needs no times, no operator and no station; it is priced for the car.
+    const drive: FlightData = { ...train(), summary: "Drive", outbound: leg("JFK", "BOS", null as never, null as never, 4.2, { mode: "drive" }), inbound: leg("BOS", "JFK", null as never, null as never, 4.2, { mode: "drive" }) };
+    drive.price = { ...drive.price, amount: 120 };
+    expect(checkFlight(drive, ctx)).toEqual({ ok: true, reasons: [] });
+  });
+
+  it("tells the scout which ways to research, with the numbers each is held to", () => {
+    const lines = flightBriefing(nyc, boston).join("\n");
+    expect(lines).toMatch(/getting there is not only by air/);
+    expect(lines).toMatch(/Research these ways, most sensible first: train, coach, drive, flight/);
+    expect(lines).toMatch(/Lead with train/);
+    expect(flightBriefing(brief({ city: "New York", airport: "JFK" }, "Vietnam"), route("Da Nang", "DAD", 16.05, 108.2)).join("\n")).not.toMatch(/not only by air/);
+  });
+
+  it("plans the first and last day around a station, with a station's buffers, and around the door for a car", () => {
+    const stay = { kind: "stay" as const, baseId: "boston", placeId: null, name: "Back Bay Inn", area: "Back Bay", lat: 42.35, lng: -71.08, rating: 4.5, reviewCount: 100, price: train().price, walkMinToCenter: 5, facts: [], photos: [], traitTags: {}, bookingUrl: null };
+    const args = { startDate: "2027-03-12", route: boston, stays: [stay], activities: [], anchors: [], pace: "moderate" as const };
+    const byTrain = algos.solveDays({ ...args, flights: train() }).days;
+    const first = byTrain[0]!.items, last = byTrain[byTrain.length - 1]!.items;
+    expect(first[0]).toMatchObject({ type: "arrival", title: "Arrive at Boston South Station", start: "11:45", end: "11:55" });
+    expect(first[1]?.title).toBe("Transfer to Back Bay Inn");
+    const go = last.find((i) => i.id.endsWith("-to-airport"))!;
+    const dep = last.find((i) => i.type === "departure")!;
+    expect(go.title).toBe("Go to Boston South Station");
+    expect(dep.title).toBe("Depart from Boston South Station");
+    // At the station 25 minutes ahead, not two hours.
+    const min = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    expect(17 * 60 - min(go.end)).toBeGreaterThanOrEqual(25);
+    expect(17 * 60 - min(go.end)).toBeLessThanOrEqual(35);
+    expect(faultsOf(byTrain, train(), { start: "2027-03-12", end: "2027-03-14" }, false)).toEqual([]);
+    expect(faultsOf(byTrain, train({ toStation: "Back Bay Station", fromStation: "Back Bay Station" }), { start: "2027-03-12", end: "2027-03-14" }, false).map((f) => f.title)).toEqual(["The day plan uses a different station from your journey"]);
+
+    const car: FlightData = { ...train(), outbound: leg("JFK", "BOS", "2027-03-12T09:00", "2027-03-12T13:15", 4.25, { mode: "drive" }), inbound: leg("BOS", "JFK", "2027-03-14T16:00", "2027-03-14T20:15", 4.25, { mode: "drive" }) };
+    const byCar = algos.solveDays({ ...args, flights: car }).days;
+    expect(byCar[0]!.items[0]).toMatchObject({ title: "Arrive in Boston by car", start: "13:15", end: "13:15" });
+    expect(byCar[0]!.items[1]?.title).toBe("Park and check in at Back Bay Inn");
+    const lastCar = byCar[byCar.length - 1]!.items;
+    expect(lastCar.some((i) => i.id.endsWith("-to-airport"))).toBe(false);
+    expect(lastCar.find((i) => i.type === "departure")).toMatchObject({ title: "Leave Boston by car", start: "16:00" });
+  });
+
+  it("compares modes door to door and says what the size of the party changes", () => {
+    const flight: FlightData = { ...train({}, 0), summary: "Nonstop · Delta", outbound: leg("JFK", "BOS", "2027-03-12T08:00", "2027-03-12T09:20", 1.3, { airline: "Delta" }), inbound: leg("BOS", "JFK", "2027-03-14T17:00", "2027-03-14T18:20", 1.3, { airline: "Delta" }) };
+    flight.price = { ...flight.price, amount: 4 * 190 };
+    const car: FlightData = { ...train(), summary: "Drive", outbound: leg("JFK", "BOS", null as never, null as never, 4.25, { mode: "drive" }), inbound: leg("BOS", "JFK", null as never, null as never, 4.25, { mode: "drive" }) };
+    car.price = { ...car.price, amount: 130 };
+    const family = brief({ city: "New York", airport: "JFK" }, "Boston", { travelers: { adults: 2, children: 2 } });
+    const noted = withPartyNotes([{ id: "t", title: "Train", data: train({}, 4 * 90), sources: [] }, { id: "f", title: "Flight", data: flight, sources: [] }, { id: "c", title: "Drive", data: car, sources: [] }], family);
+    const of = (id: string) => noted.find((c) => c.id === id)!.data as FlightData;
+    expect(of("c").partyNote).toMatch(/One car for all 4: \$130 against \$360 for 4 seats/);
+    expect(of("t").partyNote).toMatch(/4 seats come to \$360; driving is \$130 for everyone/);
+    expect(of("f").partyNote).toMatch(/With children: about 5.5 h door to door each way/);
+    expect(of("t").doorToDoorHours).toBe(5);
+    // Door to door the train is no slower than the plane on this hop, so the cheaper train does not lose on time.
+    const ranked = algos.rankFlights([{ id: "t", title: "Train", data: train({}, 360) }, { id: "f", title: "Flight", data: flight }], { taste: algos.initialTaste([]), brief: family });
+    expect(ranked[0]?.id).toBe("t");
+  });
+
+  it("recommends how to get around a base by the size of the party", () => {
+    expect(localTransport({ name: "Boston" }, "US", { adults: 2, children: 0 })).toMatchObject({ title: "Getting around Boston", rideMode: "transit" });
+    expect(localTransport({ name: "Boston" }, "US", { adults: 2, children: 2 }).detail).toMatch(/pre-book a car or van/);
+    expect(localTransport({ name: "Hoi An" }, "VN", { adults: 2, children: 0 })).toMatchObject({ rideMode: "bike" });
+    expect(localTransport({ name: "Hoi An" }, "VN", { adults: 2, children: 0 }).detail).toMatch(/Grab/);
+    expect(localTransport({ name: "Goa" }, "IN", { adults: 4, children: 0 })).toMatchObject({ rideMode: "ride" });
   });
 });

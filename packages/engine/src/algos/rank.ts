@@ -1,3 +1,4 @@
+import { doorToDoorOverheadHours, modeOf } from "@trip/knowledge";
 import { TRAITS } from "@trip/protocol";
 import type { Brief, FlightData, OptionRole, Price, RouteData, Scores, StayData, TasteProfile, Trait } from "@trip/protocol";
 import type { Algos, Ranked, RankInput } from "../contracts";
@@ -266,7 +267,11 @@ export const rankFlights: Algos["rankFlights"] = (c, ctx) => {
   const prices = cands.map((x) => flightTotal(x.data.price, ctx.brief));
   const min = Math.min(...prices);
   const max = Math.max(...prices);
-  const durations = cands.map((x) => (x.data.outbound.durationHours !== null && x.data.inbound.durationHours !== null ? x.data.outbound.durationHours + x.data.inbound.durationHours : null));
+  // When the candidates are not all the same way of travelling, time is compared door to door: a flight's hours at
+  // the airport and the ride into town count, a car's do not.
+  const mixed = new Set(cands.flatMap((x) => [modeOf(x.data.outbound), modeOf(x.data.inbound)])).size > 1;
+  const ends = (x: (typeof cands)[number]): number => (mixed ? doorToDoorOverheadHours(modeOf(x.data.outbound)) + doorToDoorOverheadHours(modeOf(x.data.inbound)) : 0);
+  const durations = cands.map((x) => (x.data.outbound.durationHours !== null && x.data.inbound.durationHours !== null ? x.data.outbound.durationHours + x.data.inbound.durationHours + ends(x) : null));
   const known = durations.filter((d): d is number => d !== null && d > 0);
   const minDur = known.length > 0 ? Math.min(...known) : null;
   const w = rankWeights(ctx.taste, "flight");

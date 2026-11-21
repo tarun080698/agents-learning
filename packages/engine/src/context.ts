@@ -1,4 +1,4 @@
-import { AIRPORTS, findPack, nightlyBand } from "@trip/knowledge";
+import { AIRPORTS, findPack, nightlyBand, nightlyBandForCap } from "@trip/knowledge";
 import type { AgentInput, Brief, DayPlan, DestinationPack, RouteData, StayData } from "@trip/protocol";
 import { algos } from "./algos";
 import { ROUTE_CHECK_PREFIX } from "./airports";
@@ -85,6 +85,14 @@ export const flightScoutIn = (s: TripState, route: RouteData): AgentInput<"fligh
 /** The nightly band for this trip: by the destination country's cost level, the budget level and the size of the party. */
 export function stayBand(brief: Brief, route: RouteData): { min: number; max: number } {
   const country = AIRPORTS[route.entryAirport.toUpperCase()]?.country ?? null;
+  // An amount the traveler gave for the whole trip sets the band: what is left for rooms after the fare and the days.
+  const cap = brief.budget.cap;
+  if (cap != null && cap > 0 && brief.nights != null && brief.nights > 0 && brief.assumptions.some((x) => x.field === "budget" && x.source === "stated" && /\d/.test(x.label))) {
+    const origin = brief.origin?.airport ? AIRPORTS[brief.origin.airport.toUpperCase()] : undefined;
+    const entry = AIRPORTS[route.entryAirport.toUpperCase()];
+    const km = origin && entry ? Math.hypot((origin.lat - entry.lat) * 111, (origin.lng - entry.lng) * 111 * Math.cos((entry.lat * Math.PI) / 180)) : null;
+    return nightlyBandForCap(cap, brief.nights, brief.budget.level, brief.travelers, { km, country, children: brief.travelers.children });
+  }
   return nightlyBand(country, brief.budget.level, brief.travelers);
 }
 

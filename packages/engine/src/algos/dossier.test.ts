@@ -45,7 +45,10 @@ describe("buildDossier", () => {
     const named = merged.flatMap((day) => day.items).filter((i) => i.type === "meal" && i.title.includes(" · "));
     expect(named.length).toBeGreaterThan(0);
     for (const m of named) expect(m).toMatchObject({ cost: null });
-    expect(merged.map((day) => day.items.map((i) => [i.id, i.start, i.end]))).toEqual(solved.days.map((day) => day.items.map((i) => [i.id, i.start, i.end])));
+    // Naming the tables never moves a stop: every stop keeps its hours (a ride may be set in front of the meal eaten at its far end).
+    const stops = (days: typeof merged): unknown => days.map((day) => day.items.filter((i) => i.type !== "meal" && !/^Ride /.test(i.title)).map((i) => [i.id, i.start, i.end]));
+    expect(stops(merged)).toEqual(stops(solved.days));
+    expect(merged.map((day) => day.items.map((i) => i.id).sort())).toEqual(solved.days.map((day) => day.items.map((i) => i.id).sort()));
     expect(d.dining).toHaveLength(3);
     expect((d.logistics as { id: string }[]).map((i) => i.id)).toEqual(["evisa", "esim", "sandals"]); // skipped insurance is gone
   });

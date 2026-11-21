@@ -80,7 +80,8 @@ try {
       const endDate = new Date(Date.parse(`${startDate}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
       for (const q of p.questions) {
         if (q.answer != null) continue;
-        answers[q.id] = q.id === "dates" ? `${startDate}..${endDate}` : q.id === "origin" ? "JFK" : q.id === "nights" ? "4" : "Lisbon";
+        // The optional budget question gets the middle range on offer (a mid budget for this trip).
+        answers[q.id] = q.id === "dates" ? `${startDate}..${endDate}` : q.id === "origin" ? "JFK" : q.id === "nights" ? "4" : q.id === "budget" ? q.chips[1]?.value ?? "skip" : "Lisbon";
       }
       steps.push(`ask ${Object.entries(answers).map(([k, a]) => `${k}=${a}`).join(", ")}`);
       await act({ type: "answer", cardId: card.id, answers });

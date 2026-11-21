@@ -1,3 +1,5 @@
+import { AIRPORTS, doorToDoorOverheadHours, localTransport, modeOf } from "@trip/knowledge";
+import { packFor } from "./context";
 import { Brief, Finding } from "@trip/protocol";
 import type { AgentOutput, OptionData, Source } from "@trip/protocol";
 import { reconcileOrigin } from "./airports";
@@ -7,9 +9,9 @@ import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief
 import { isMonitorPriceTask, onMonitorPrice } from "./monitor";
 import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, currentBudget, diningSummary, fallbackSource } from "./cards";
 import type { Ranked } from "./contracts";
-import { NARRATE, applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
+import { NARRATE, applyComposer, applyFound, criticDaysKey, fallbackNarrative, finishDays } from "./days";
 import { EngineError } from "./errors";
-import { checkFlight, flightCheckContext, screenFlights } from "./flights";
+import { checkFlight, flightCheckContext, modesFor, screenFlights } from "./flights";
 import { clearOptions, decide, emitCard, retireSlotCards, say } from "./ops";
 import { honestRoles, normalizeRoles, rankSlot } from "./ranking";
 import { applyAction } from "./reducer";
@@ -231,10 +233,11 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
       s.event("flights.rejected", { slotId: slot.slotId, kept: screen.kept.length, rejected: screen.rejected.map((r) => ({ title: r.title, reasons: r.reasons.slice(0, 3) })) });
     }
     if (screen.kept.length === 0) return onFlightsUnusable(s, task, slot, [...new Set(screen.rejected.flatMap((r) => r.reasons))]);
-    cands = screen.kept;
+    cands = withPartyNotes(screen.kept, s.trip.brief);
   }
 
-  const ranked = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, cands)), cands);
+  const scored = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, cands)), cands);
+  const ranked = kind === "flights" && R ? modeRoles(scored, cands, modesFor(flightCheckContext(s.trip.brief, R.data)), s.trip.brief) : scored;
   const because = (c: Cand): string => becauseFor(c.data, s.taste);
   const label = s.slotMeta(slot.slotId).label;
   const prior = s.slotMeta(slot.slotId).prior;
@@ -374,6 +377,10 @@ function onFlightsUnusable(s: TripState, task: TaskRec, slot: SlotRec, reasons: 
 }
 
 function onCurator(s: TripState, task: TaskRec, out: AgentOutput<"experience_curator">): void {
+  // A look-up for one named thing (a refine is waiting on it): what is new joins the pool; the pool itself stands.
+  const finding = s.meta.days?.finding;
+  if (finding && task.key === taskKey("experience_curator", "days", finding.key)) return applyFound(s, out.activities);
+  if (task.key.includes(":find:")) return;
   const R = workingRoute(s);
   if (!R) return;
   const key = curatorKey(s, R.data);
@@ -394,9 +401,80 @@ function onDiscovery(s: TripState, task: TaskRec, out: AgentOutput<"discovery_sc
   s.event("discoveries.found", { count: s.meta.discovery.pool.length });
 }
 
-function onLogistics(s: TripState, task: TaskRec, out: AgentOutput<"logistics_officer">): void {
+/**
+ * What the size of the party means for each way of getting there, worked out in code: door-to-door hours so a train
+ * and a flight can be compared honestly, one car against a seat each for three or more, and how long the journey is
+ * with children along.
+ */
+export function withPartyNotes<C extends { id: string; title: string; data: OptionData; sources: Source[] }>(cands: C[], brief: Brief): C[] {
+  const people = Math.max(1, brief.travelers.adults + brief.travelers.children);
+  const totalOf = (d: Extract<OptionData, { kind: "flights" }>): number => (d.price.basis === "per_person" ? d.price.amount * people : d.price.amount);
+  const all = cands.flatMap((c) => (c.data.kind === "flights" ? [c.data] : []));
+  const car = all.filter((d) => modeOf(d.outbound) === "drive").sort((a, b) => totalOf(a) - totalOf(b))[0];
+  const seats = all.filter((d) => modeOf(d.outbound) !== "drive").sort((a, b) => totalOf(a) - totalOf(b))[0];
+  return cands.map((c) => {
+    if (c.data.kind !== "flights") return c;
+    const d = c.data;
+    const mode = modeOf(d.outbound);
+    const hours = d.outbound.durationHours != null ? Math.round((d.outbound.durationHours + doorToDoorOverheadHours(mode)) * 2) / 2 : null;
+    const notes: string[] = [];
+    if (people >= 3 && mode === "drive" && seats) notes.push(totalOf(d) < totalOf(seats) ? `One car for all ${people}: ${money(totalOf(d))} against ${money(totalOf(seats))} for ${people} seats.` : `One car for all ${people}, door to door, at ${money(totalOf(d))}.`);
+    else if (people >= 3 && mode !== "drive" && car && totalOf(car) < totalOf(d)) notes.push(`${people} seats come to ${money(totalOf(d))}; driving is ${money(totalOf(car))} for everyone.`);
+    if (brief.travelers.children > 0 && hours != null) notes.push(`With children: about ${hours} h door to door each way${mode === "flight" ? ", most of it queues and waiting" : mode === "drive" ? ", with stops when you choose" : ", with room to move about"}.`);
+    return { ...c, data: { ...d, doorToDoorHours: hours, ...(notes.length > 0 ? { partyNote: notes.join(" ") } : {}) } };
+  });
+}
+
+/**
+ * Roles when getting there is not only by air. The best fit is the best-scored option of the most sensible way for
+ * this pair (the train before the plane from New York to Boston); the best value is the cheapest for the whole party
+ * among the rest, when it really is cheaper (one car for four, the coach for one); the wildcard is the fastest door
+ * to door of what is left, by a different way. With only flights on the table the ranking stands as it is.
+ */
+export function modeRoles(ranked: Ranked[], cands: { id: string; data: OptionData }[], modes: string[], brief: Brief): Ranked[] {
+  const data = new Map(cands.flatMap((c) => (c.data.kind === "flights" ? [[c.id, c.data] as const] : [])));
+  const modeOfId = (id: string): string => modeOf(data.get(id)?.outbound);
+  if (!ranked.some((r) => modeOfId(r.id) !== "flight")) return ranked;
+  const people = Math.max(1, brief.travelers.adults + brief.travelers.children);
+  const total = (id: string): number => { const d = data.get(id); return d ? (d.price.basis === "per_person" ? d.price.amount * people : d.price.amount) : Number.POSITIVE_INFINITY; };
+  const door = (id: string): number => { const d = data.get(id); return d && d.outbound.durationHours != null ? d.outbound.durationHours + doorToDoorOverheadHours(modeOf(d.outbound)) : Number.POSITIVE_INFINITY; };
+  const first = modes.find((m) => ranked.some((r) => modeOfId(r.id) === m));
+  const fit = ranked.find((r) => modeOfId(r.id) === first) ?? ranked[0];
+  if (!fit) return ranked;
+  const rest = ranked.filter((r) => r.id !== fit.id);
+  const value = [...rest].filter((r) => total(r.id) < total(fit.id) * 0.97).sort((a, b) => total(a.id) - total(b.id) || b.scores.total - a.scores.total)[0];
+  const left = rest.filter((r) => r.id !== value?.id);
+  const other = left.filter((r) => modeOfId(r.id) !== modeOfId(fit.id) && modeOfId(r.id) !== (value ? modeOfId(value.id) : ""));
+  const wild = [...(other.length > 0 ? other : left)].sort((a, b) => door(a.id) - door(b.id) || b.scores.total - a.scores.total)[0];
+  const role = (r: Ranked): Ranked["role"] => (r.id === fit.id ? "best_fit" : r.id === value?.id ? "best_value" : r.id === wild?.id ? "wildcard" : null);
+  return [fit, ...(value ? [value] : []), ...(wild ? [wild] : []), ...ranked.filter((r) => r.id !== fit.id && r.id !== value?.id && r.id !== wild?.id)].map((r) => ({ ...r, role: role(r) }));
+}
+
+/** A short "getting around" line for each base the checklist says nothing about, sized to the party (code and pack, no model). */
+function gettingAround(s: TripState, items: AgentOutput<"logistics_officer">["items"]): AgentOutput<"logistics_officer">["items"] {
+  const R = workingRoute(s);
+  if (!R) return items;
+  const pack = packFor(s.trip.brief);
+  const country = AIRPORTS[R.data.entryAirport.trim().toUpperCase()]?.country ?? null;
+  const out = [...items];
+  for (const b of R.data.bases) {
+    const word = b.name.toLowerCase().split(/[ (,]/)[0] ?? b.name.toLowerCase();
+    const covered = out.some((i) => i.category === "transport" && /getting around|get around|metro|subway|transit|ride-?hail|taxi|tuk|scooter|bike|bus pass|walkable|on foot/i.test(`${i.title} ${i.detail}`) && (R.data.bases.length === 1 || `${i.title} ${i.detail}`.toLowerCase().includes(word)));
+    if (covered) continue;
+    const t = localTransport(b, country, s.trip.brief.travelers, { transportApps: pack?.practical.transportApps });
+    const packSources = (pack?.sources ?? []).filter((x) => x.title.toLowerCase().includes(word)).slice(0, 1);
+    out.push({
+      id: `getting-around-${b.id}`, category: "transport", title: t.title, detail: t.detail, deadline: null, cost: null, choices: [], choice: null,
+      sources: packSources.length > 0 ? packSources : [{ url: `https://en.wikivoyage.org/wiki/${encodeURIComponent(b.name.replace(/\s*\(.*\)/, "").trim().replace(/ /g, "_"))}#Get_around`, title: `${b.name}: getting around (Wikivoyage)`, retrievedAt: s.clock() }],
+    });
+  }
+  return out;
+}
+
+function onLogistics(s: TripState, task: TaskRec, given: AgentOutput<"logistics_officer">): void {
   const slot = s.slot("logistics");
   if (!isCurrent(task, slot)) return;
+  const out = { ...given, items: gettingAround(s, given.items) };
   const prior = s.slotMeta("logistics").prior;
   const old = s.option(prior?.optionId);
   const sources: Source[] = [];
@@ -441,7 +519,7 @@ function onFood(s: TripState, task: TaskRec, out: AgentOutput<"food_scout">): vo
   const wasStale = slot.status === "stale" && !!prior;
   clearOptions(s, "dining", { remove: false, includeChosen: true });
   const opt: OptionRec = {
-    id: s.uuid(), slotId: "dining", role: "best_fit", title: `${out.picks.length} places to eat`, because: out.summary || null, data: { kind: "dining", picks: out.picks, ...(out.pool && out.pool.length > 0 ? { pool: out.pool } : {}) },
+    id: s.uuid(), slotId: "dining", role: "best_fit", title: `${out.picks.length} places to eat`, because: out.summary || null, data: { kind: "dining", picks: out.picks, ...(out.pool && out.pool.length > 0 ? { pool: out.pool } : {}), ...(out.signatureDishes && out.signatureDishes.length > 0 ? { signatureDishes: out.signatureDishes } : {}) },
     scores: null, sources, status: "proposed", rejection: null, runId: task.runId, srcId: null, ord: Math.max(-1, ...s.options.map((o) => o.ord)) + 1, createdAt: s.clock(),
   };
   s.options.push(opt);
@@ -561,6 +639,11 @@ export function applyFailure(s: TripState, task: TaskRec, error: string): void {
       if (isMonitorPriceTask(s, task)) return onMonitorPrice(s, task, null);
       const slot = task.slotId ? s.slot(task.slotId) : undefined;
       if (!slot) return;
+      if (task.agent === "experience_curator" && task.key.includes(":find:")) {
+        // The look-up failed: the refine carries on without it and says so.
+        if (s.meta.days?.finding && task.key === taskKey("experience_curator", "days", s.meta.days.finding.key)) applyFound(s, []);
+        return;
+      }
       if (task.agent === "experience_curator") {
         const R = workingRoute(s);
         if (!R || task.key !== taskKey("experience_curator", "days", curatorKey(s, R.data))) return;

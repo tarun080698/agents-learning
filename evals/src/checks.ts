@@ -1,5 +1,5 @@
-import { AIRPORTS, checkFlight, flightCheckContext } from "@trip/engine";
-import { sameMetro } from "@trip/knowledge";
+import { AIRPORTS, checkFlight, flightCheckContext, parseOps, requestedHints, unmet } from "@trip/engine";
+import { descriptionOk, isGenericStop, lacksWaypoints, sameMetro } from "@trip/knowledge";
 import { Dossier } from "@trip/protocol";
 import type { Activity, ChecklistItem, DayPlan, DiningPick, FlightData, RouteData, StayData, TripOption, TripView } from "@trip/protocol";
 import type { Persona } from "./personas";
@@ -494,8 +494,37 @@ export function runChecks(input: CheckInput): CheckResult[] {
     const allStops = days.flatMap((d) => d.items.filter(isStop).map((it) => ({ d, it })));
     const blank = allStops.filter(({ it }) => !(it.description ?? "").trim());
     add("days.stops_say_what_you_do", "major", blank.length === 0, blank.length ? `${blank.length} of ${allStops.length} stops have no line on what you do there: ${short(blank.map(({ d, it }) => `day ${d.index + 1} ${it.title}`))}` : "every stop says what you do there");
-    const long = allStops.filter(({ it }) => toMin(it.end) - toMin(it.start) > 150 && (it.waypoints ?? []).length < 2);
-    add("days.long_stops_have_waypoints", "minor", long.length === 0, long.length ? `stops over 2.5 h with no named waypoints: ${short(long.map(({ d, it }) => `day ${d.index + 1} ${it.title} (${toMin(it.end) - toMin(it.start)} min)`))}` : "no long stop is left as one block");
+    // 14a. What the description says is specific: not the name again, not praise with nothing in it.
+    const thin = allStops.filter(({ it }) => (it.description ?? "").trim() !== "" && !descriptionOk(it.title, it.description));
+    add("days.description_quality", "major", thin.length <= Math.floor(allStops.length * 0.1), thin.length ? `${thin.length} of ${allStops.length} stops have a description that says nothing specific (the name again, or empty praise): ${short(thin.map(({ d, it }) => `day ${d.index + 1} ${it.title}: "${(it.description ?? "").slice(0, 70)}"`))}` : "every description says what to see or do, how long and a tip");
+    // 14b. No bare "walk" or "explore": a generic stop, or one over 2.5 h, names two to four places inside it.
+    const bareWalks = allStops.filter(({ it }) => isGenericStop(it.title) && lacksWaypoints({ title: it.title, minutes: toMin(it.end) - toMin(it.start), waypoints: it.waypoints }));
+    add("days.no_generic_unwaypointed", "major", bareWalks.length === 0, bareWalks.length ? `generic stops with no named waypoints: ${short(bareWalks.map(({ d, it }) => `day ${d.index + 1} ${it.title}`))}` : "no stop is a bare walk, stroll or \"explore\"");
+    const long = allStops.filter(({ it }) => !isGenericStop(it.title) && lacksWaypoints({ title: it.title, minutes: toMin(it.end) - toMin(it.start), waypoints: it.waypoints }));
+    add("days.long_stops_have_waypoints", "major", long.length === 0, long.length ? `stops over 2.5 h with no named waypoints: ${short(long.map(({ d, it }) => `day ${d.index + 1} ${it.title} (${toMin(it.end) - toMin(it.start)} min)`))}` : "no long stop is left as one block");
+    // 14c. Each thing asked of the days by name (swap, add, later starts, earlier nights, walking, food, more time) is
+    // either true of the plan or was said plainly not to be possible.
+    const notDone: string[] = [];
+    let opsAsked = 0;
+    const t0 = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
+    const saidAfter = (ms: number): string => view.feed.filter((c) => c.payload.type === "message" && c.shownAt && Number.isFinite(t0) && Date.parse(c.shownAt) - t0 >= ms - 500).map((c) => (c.payload.type === "message" ? c.payload.text : "")).join("\n");
+    for (const st of input.steps ?? []) {
+      if (st.kind !== "refine" || !/^days\b/.test(st.detail)) continue;
+      const text = /"([\s\S]*)"/.exec(st.detail)?.[1] ?? st.detail;
+      if (parseOps(text).length === 0) continue;
+      opsAsked += 1;
+      const shown = view.feed.filter((c) => c.payload.type === "day_plan" && c.shownAt && Number.isFinite(t0) && Date.parse(c.shownAt) - t0 <= st.atMs + 500);
+      const card = shown[shown.length - 1];
+      if (!card || card.payload.type !== "day_plan") continue;
+      const asked = requestedHints(text, card.payload.days, input.activities);
+      const told = saidAfter(st.atMs);
+      for (const miss of unmet(asked, card.payload.days, days, input.activities)) {
+        // Honest is enough: what could not be done counts as handled when the traveler was told so.
+        if (!told.includes(miss.slice(0, 40)) && !/could not find it|I could not do all of that/.test(told)) notDone.push(`"${text.slice(0, 60)}": ${miss}`);
+      }
+      for (const f of asked.find ?? []) if (!/looked for|could not find/.test(told) && !days.some((d) => d.items.some((i) => i.type === "activity" && i.title.toLowerCase().split(/\s+/).some((w) => w.length > 3 && f.name.toLowerCase().includes(w))))) notDone.push(`"${text.slice(0, 60)}": ${f.name} was asked for and is neither on the plan nor explained`);
+    }
+    add("days.refine_ops_honoured", "major", notDone.length === 0, notDone.length ? short(notDone) : opsAsked ? `${opsAsked} change request${opsAsked === 1 ? "" : "s"} carried out or explained` : "no swap, add, timing or walking change was asked for");
     const mealItems = days.flatMap((d) => d.items.filter((it) => it.type === "meal" && /^(lunch|dinner)/i.test(it.title)).map((it) => ({ ...it, dayIndex: d.index })));
     const picked = (it: { dayIndex: number; title: string }): boolean => dining.some((x) => x.dayIndex === it.dayIndex && x.meal === (/^dinner/i.test(it.title) ? "dinner" : "lunch"));
     const placeless = mealItems.filter((it) => /your pick/i.test(it.title) || (!it.placeId && !it.title.includes("·") && !picked(it)));
@@ -540,7 +569,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
     const ungrounded: string[] = [];
     const offDay: string[] = [];
     const meat: string[] = [];
-    const diningOpt = chosen(view, "dining");
+    const diningSig = chosen(view, "dining");
     for (const p of dining) {
       const day = days.find((d) => d.index === p.dayIndex);
       if (!day) { offDay.push(`${p.name} is on day ${p.dayIndex + 1}, which does not exist`); continue; }
@@ -549,7 +578,7 @@ export function runChecks(input: CheckInput): CheckResult[] {
         const d = km(base, p);
         if (d > 80) far.push(`${p.name} is ${Math.round(d)} km from ${base.name}`);
       }
-      if (!p.placeId && !p.sources.some((s) => isWeb(s.url)) && !(diningOpt?.sources ?? []).some((s) => isWeb(s.url))) ungrounded.push(p.name);
+      if (!p.placeId && !p.sources.some((s) => isWeb(s.url)) && !(diningSig?.sources ?? []).some((s) => isWeb(s.url))) ungrounded.push(p.name);
       if (t.dietary.includes("vegetarian") && MEAT.test(`${p.dish ?? ""}`)) meat.push(`${p.name}: ${p.dish}`);
     }
     const unfilled: string[] = [];
@@ -566,6 +595,17 @@ export function runChecks(input: CheckInput): CheckResult[] {
     const dear = dining.filter((p) => (p.estCost ?? 0) / people > (brief.budget.level === "low" ? 60 : 250));
     add("dining.estimates_sane", "major", dear.length === 0, dear.length ? `meal estimates out of range for a ${brief.budget.level}-budget trip: ${short(dear.map((p) => `${p.name} $${Math.round((p.estCost ?? 0) / people)} each`))}` : "meal estimates are in a believable range per person");
     add("dining.covers_every_meal", "major", unfilled.length === 0, unfilled.length ? `meals on the day plan with no place chosen: ${short(unfilled, 6)}` : "every lunch and dinner on the day plan has a place");
+    // The destination's signature dishes are each eaten at least once, as far as there are meals for them.
+    const diningOpt = chosen(view, "dining");
+    const sigs = diningOpt && diningOpt.data.kind === "dining" ? diningOpt.data.signatureDishes ?? null : null;
+    if (sigs === null) add("dining.signature_dishes", "minor", false, "no signature dishes were proposed for this trip (planned before the matcher covered them, or the proposal failed)");
+    else {
+      const meals = dining.filter((x) => x.meal === "lunch" || x.meal === "dinner").length;
+      const due = sigs.slice(0, Math.max(1, Math.min(sigs.length, meals)));
+      const eaten = (d: { dish: string; placeId: string | null }): boolean => dining.some((x) => (d.placeId != null && (x.placeId === d.placeId || x.id === d.placeId)) || (x.dish ?? "").toLowerCase().includes(d.dish.toLowerCase().split(" (")[0] ?? d.dish.toLowerCase()));
+      const missed = due.filter((d) => !eaten(d));
+      add("dining.signature_dishes", "major", sigs.length > 0 && missed.length <= Math.floor(due.length / 3), sigs.length === 0 ? "the list of signature dishes is empty" : missed.length ? `not on any table: ${missed.map((d) => d.dish).join(", ")} (of ${due.map((d) => d.dish).join(", ")})` : `each of ${due.map((d) => d.dish).join(", ")} is eaten at least once`);
+    }
     const ids = dining.map((p) => p.id);
     const dupIds = ids.filter((id, idx) => ids.indexOf(id) !== idx);
     add("dining.unique_ids", "major", dupIds.length === 0, dupIds.length ? `duplicate ids: ${[...new Set(dupIds)].join(", ")}` : "dining ids are unique");

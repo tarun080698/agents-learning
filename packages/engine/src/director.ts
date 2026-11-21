@@ -59,6 +59,7 @@ function preMessage(s: TripState, c: CardRec): string | null {
   const p = c.payload;
   switch (p.type) {
     case "ask":
+      if (p.questions.length === 1 && p.questions[0]?.id === "budget") return "One optional question while I sketch the routes: a rough budget lets me pitch the stays right. Skip it if you'd rather not say.";
       return s.cards.some((x) => x.payload.type === "ask" && x.state === "answered") ? "One more thing I need before I can search properly." : null;
     case "options": {
       // Sentence one names the pick, sentence two is its reason, exactly as ranked or as the strategist put it.
@@ -69,7 +70,7 @@ function preMessage(s: TripState, c: CardRec): string | null {
         const nights = s.trip.brief.nights;
         return `${plural(p.optionIds.length, "way")} to spend ${nights != null ? plural(nights, "night") : "this trip"}; my pick is ${pick}. ${why}`.trim();
       }
-      if (kind === "flights") return `Flights are in; my pick is ${pick}. ${why}`.trim();
+      if (kind === "flights") return `${s.slotMeta(p.slotId).label === "Getting there" ? "Ways to get there" : "Flights"} are in; my pick is ${pick}. ${why}`.trim();
       const base = workingRoute(s)?.data.bases.find((b) => `${STAY}${b.id}` === p.slotId)?.name;
       return `Stays${base ? ` in ${base}` : ""} are ready; my pick is ${pick}. ${why}`.trim();
     }
@@ -152,9 +153,10 @@ function chapterAck(s: TripState): void {
   const open = (slotId: string): boolean => { const x = s.slot(slotId); return !!x && !isSettled(x) && x.status !== "failed"; };
   let key: string;
   let line: string;
-  if (open("flights")) { key = "flights"; line = `${workingRoute(s)?.data.name ?? "That route"} it is. I'm lining up flights and stays now.`; }
-  else if (stays.some((x) => open(x.slotId))) { key = "stays"; line = "Flights are set. Stays are next."; }
-  else if (open("days")) { key = "days"; line = "Flights and beds are set. I'm composing your days around them."; }
+  const ground = s.slotMeta("flights").label === "Getting there";
+  if (open("flights")) { key = "flights"; line = `${workingRoute(s)?.data.name ?? "That route"} it is. I'm lining up ${ground ? "how to get there" : "flights"} and stays now.`; }
+  else if (stays.some((x) => open(x.slotId))) { key = "stays"; line = `${ground ? "Getting there is" : "Flights are"} set. Stays are next.`; }
+  else if (open("days")) { key = "days"; line = `${ground ? "The journey" : "Flights"} and beds are set. I'm composing your days around them.`; }
   else if (open("dining") || open("logistics")) { key = "details"; line = "Days are set. Food and the before-you-go list are next."; }
   else { key = "review"; line = "That's every decision made. One last check before you lock."; }
   // Passing a chapter without a wait uses up its acknowledgement too.

@@ -16,6 +16,8 @@ export interface Flags {
   "monitor.enabled": boolean;
   "monitor.price_recheck": boolean;
   "critic.final_review": boolean;
+  "ask.budget": boolean;
+  "days.measured_travel": boolean;
 }
 export type FlagKey = keyof Flags;
 
@@ -29,6 +31,8 @@ export const FLAG_DEFAULTS: Flags = {
   "monitor.enabled": true,
   "monitor.price_recheck": false,
   "critic.final_review": true,
+  "ask.budget": true,
+  "days.measured_travel": true,
 };
 
 export type FlagSpec =
@@ -42,16 +46,18 @@ export const FLAG_SPECS: readonly FlagSpec[] = [
   { key: "duels.max", kind: "number", group: "Engagement", label: "Duels per trip", help: "The most duels one trip is served (0 to 5).", min: 0, max: 5 },
   { key: "duels.style", kind: "choice", group: "Engagement", label: "Taste question style", help: "Duels one at a time, or one photo grid to tap.", options: [{ value: "duel", label: "Duels" }, { value: "vibe_board", label: "Vibe board" }] },
   { key: "discoveries.enabled", kind: "boolean", group: "Engagement", label: "Discoveries", help: "Timely finds from the Discovery Scout, one per chapter." },
+  { key: "ask.budget", kind: "boolean", group: "Engagement", label: "Ask for the budget", help: "One optional question with whole-trip ranges for this trip, unless the request already states a budget." },
   { key: "express.offer_after_delegations", kind: "number", group: "Engagement", label: "Offer Express after", help: "\"You pick\" taps in a row before \"Want me to finish the rest?\" (0 = never).", min: 0, max: 5 },
   { key: "speculation.enabled", kind: "boolean", group: "Speed and cost", label: "Speculative research", help: "Research the likely path before the traveler has chosen it. Faster, costs more." },
   { key: "critic.final_review", kind: "boolean", group: "Speed and cost", label: "Critic's final review", help: "Run the Critic over the whole plan before the lock. Off: code checks only." },
+  { key: "days.measured_travel", kind: "boolean", group: "Speed and cost", label: "Measured travel times", help: "Road minutes between each day's stops from the routing service (one matrix per day of a plan, billed per element). Off: distance estimates.", costs: true },
   { key: "monitor.enabled", kind: "boolean", group: "After the plan", label: "Trip Monitor", help: "Weather, deadlines, check-in and unbooked reminders on locked trips. Costs nothing." },
   { key: "monitor.price_recheck", kind: "boolean", group: "After the plan", label: "Monitor price re-checks", help: "Re-run the scouts for unbooked flights and stays. Each check is a paid agent run.", costs: true },
 ];
 
 /** Journey-shaping flags: a trip keeps the value it was created with. The rest are read live. */
 export const JOURNEY_FLAGS: readonly FlagKey[] = [
-  "duels.enabled", "duels.max", "duels.style", "discoveries.enabled", "speculation.enabled", "express.offer_after_delegations", "critic.final_review",
+  "duels.enabled", "duels.max", "duels.style", "discoveries.enabled", "speculation.enabled", "express.offer_after_delegations", "critic.final_review", "ask.budget",
 ];
 
 const SPEC_BY_KEY = new Map(FLAG_SPECS.map((s) => [s.key, s] as const));

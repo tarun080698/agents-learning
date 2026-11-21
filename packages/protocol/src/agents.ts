@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Action } from "./actions";
-import { DiningCandidate,
+import { DiningCandidate, SignatureDish,
   Activity, Assumption, Base, Blocker, Booking, Brief, ChecklistItem, DayPlan, DiningPick, Finding, FlightData,
   LatLng, Price, RouteData, Source, StayData, TasteProfile, Trait, TraitTags,
 } from "./domain";
@@ -59,11 +59,15 @@ export const StayScoutOut = z.object({
   areaNote: z.string(), // why this neighbourhood
 });
 
-export const ExperienceCuratorIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, pack: z.unknown().nullable() });
+export const ExperienceCuratorIn = z.object({
+  brief: Brief, taste: TasteProfile, route: RouteData, pack: z.unknown().nullable(),
+  /** Optional: look up one thing the traveler named for one base, and return it with the activities already known there. No model call. */
+  find: z.object({ name: z.string(), baseId: z.string(), known: z.array(Activity).default([]) }).nullable().optional(),
+});
 export const ExperienceCuratorOut = z.object({ activities: z.array(Activity).min(3) });
 
 export const FoodScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, days: z.array(DayPlan) });
-export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string(), pool: z.array(DiningCandidate).optional() });
+export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string(), pool: z.array(DiningCandidate).optional(), /** Optional: the destination's signature dishes and the picked place each is eaten at (null when no meal could hold it). */ signatureDishes: z.array(SignatureDish).optional() });
 
 export const LogisticsOfficerIn = z.object({ brief: Brief, route: RouteData });
 export const LogisticsOfficerOut = z.object({
@@ -82,6 +86,15 @@ export type Discovery = z.infer<typeof Discovery>;
 export const DiscoveryScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData });
 export const DiscoveryScoutOut = z.object({ discoveries: z.array(Discovery).max(3) });
 
+/** One thing a refine of the day plan asks for. `target` and `with` are activity ids or names; `dayIndex` is 0-based. */
+export const RefineOp = z.object({
+  op: z.enum(["swap", "add", "start_later", "earlier_nights", "less_walking", "more_walking", "more_food", "more_time"]),
+  target: z.string().nullable().default(null),
+  with: z.string().nullable().default(null),
+  dayIndex: z.number().int().nullable().default(null),
+});
+export type RefineOp = z.infer<typeof RefineOp>;
+
 /* ---- composer: narrate + adjust the solver's schedule ---- */
 export const ComposerIn = z.object({
   brief: Brief, taste: TasteProfile, route: RouteData,
@@ -98,6 +111,8 @@ export const ComposerOut = z.object({
     drop: z.array(z.string()).default([]), // activity ids
     pin: z.array(z.object({ activityId: z.string(), dayIndex: z.number().int() })).default([]),
   }).nullable().default(null),
+  /** Optional: what a refine request asks for, read by the model when the words are not plain enough for the rules. */
+  ops: z.array(RefineOp).optional(),
 });
 
 /* ---- critic ---- */

@@ -1,3 +1,4 @@
+import { flightCheckContext, modesFor } from "./flights";
 import type { Base, Brief, DaysData, FlightData, RouteData, SlotKind, StayData } from "@trip/protocol";
 import { inputsHash } from "./algos";
 import { addDays, monthFromHint, todayIso } from "./dates";
@@ -5,6 +6,11 @@ import { cancelTasks, isDecided, isExternal, isLocked, isSettled, removeSlot, re
 import type { OptionRec, SlotRec, TripState } from "./state";
 
 export const STAY = "stay:";
+export const GETTING_THERE = "Getting there";
+/** True when this trip can sensibly be made some other way than flying (a train, a coach, the car, a ferry). */
+export function groundInPlay(brief: Brief, route: RouteData): boolean {
+  return modesFor(flightCheckContext(brief, route)).some((m) => m !== "flight");
+}
 export const kindOf = (slotId: string): SlotKind => (slotId.startsWith(STAY) ? "stay" : (slotId as SlotKind));
 export const staySlotId = (baseId: string): string => `${STAY}${baseId}`;
 
@@ -273,6 +279,14 @@ export function reconcile(s: TripState): void {
   if (!s.meta.intakeDone || isLocked(s)) return;
   syncStaySlots(s);
   const R = workingRoute(s);
+  // "Flights" where flying is the only way; "Getting there" as soon as a train, a coach, the car or a ferry is in play.
+  const getting = s.slot("flights");
+  if (getting && R) {
+    const picked = asFlights(likelyOption(s, "flights"));
+    const ground = groundInPlay(s.trip.brief, R.data) || (!!picked && ((picked.outbound.mode ?? "flight") !== "flight" || (picked.inbound.mode ?? "flight") !== "flight"));
+    const label = ground ? GETTING_THERE : "Flights";
+    if (s.slotMeta("flights").label !== label) { s.slotMeta("flights").label = label; getting.label = label; }
+  }
 
   // Discoveries belong to one route + dates; anything else is dropped.
   const dKey = R ? discoveryKey(s, R.data) : null;
@@ -284,7 +298,7 @@ export function reconcile(s: TripState): void {
   }
   // Same for the activity pool: curated for one route and one set of interests.
   const cKey = R ? curatorKey(s, R.data) : null;
-  cancelTasks(s, (t) => t.agent === "experience_curator" && t.key !== `experience_curator:days:${cKey}`);
+  cancelTasks(s, (t) => t.agent === "experience_curator" && t.key !== `experience_curator:days:${cKey}` && !t.key.includes(":find:"));
   if (s.meta.activities && s.meta.activities.key !== cKey) s.meta.activities = null;
 
   for (const slot of [...s.slots]) {

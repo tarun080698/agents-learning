@@ -6,7 +6,7 @@ export { algos, inputsHash } from "./algos";
 export { AIRPORTS, METRO_AIRPORTS, type Airport } from "./airports";
 export { EngineError } from "./errors";
 export { isMock } from "./view";
-export { configureEngine, type FxLookup, type TransferMeasure } from "./mode";
+export { configureEngine, type DayTravelMeasure, type FxLookup, type TransferMeasure } from "./mode";
 export { checkFlight, flightBriefing, flightCheckContext, screenFlights, type FlightCheckContext, type FlightVerdict } from "./flights";
 export { FLAG_DEFAULTS, FLAG_SPECS, JOURNEY_FLAGS, coerceFlags, invalidateFlags, isFlagKey, loadFlags, saveFlag, setFlagOverrides, type FlagKey, type FlagSpec, type Flags } from "./flags";
 export { MONITOR, checkinFindings, deadlineFindings, departureInstant, monitorDue, monitorDueTrips, runMonitor, unbookedFindings, weatherFindings, type MonitorDay, type MonitorFinding, type MonitorResult } from "./monitor";
@@ -15,3 +15,4 @@ export { BOOKING_FILE_MAX_BYTES, bookingFileType, emailText, hydrateBookingInput
 export { nameSimilarity, verifyBooking } from "./booking";
 export { DEBRIEF_ISSUES, debriefProposals, isLockedStatus, statusFor, tripEnd } from "./lifecycle";
 export { listenWorkerSignals, requestWarm, workerChannel } from "./signals";
+export { parseOps, requestedHints, unmet, walkingMinutes } from "./days";

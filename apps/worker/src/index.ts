@@ -49,6 +49,19 @@ async function main(): Promise<void> {
     });
   }
 
+  // Real mode with a Google key: travel between a day's stops is measured too, one matrix per day of the plan
+  // (cached by the routing tool; the `days.measured_travel` flag switches it off). Without it the engine estimates
+  // from distance with a detour factor.
+  if (!isMock() && process.env.GOOGLE_MAPS_API_KEY) {
+    configureEngine({
+      dayTravel: async (points) => {
+        if (points.length < 2) return null;
+        const result = await routes.matrixDetailed(points, points, "DRIVE");
+        return result.source === "estimate" ? null : result.minutes;
+      },
+    });
+  }
+
   // The Trip Monitor reads the forecast for trips about to start (keyless public API, cached). Demo mode: no network.
   if (!isMock()) configureEngine({ forecast: async (lat, lng, start, end) => (await weather.forecast(lat, lng, start, end))?.days ?? null });
 

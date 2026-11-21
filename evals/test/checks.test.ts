@@ -24,7 +24,7 @@ const stay: StayData = {
   price: { amount: 210, currency: "USD", basis: "per_night", freshness: "estimate", checkedAt: AT }, walkMinToCenter: 4, facts: [], photos: ["/api/photo?ref=x"], traitTags: {}, bookingUrl: "https://loophotel.example/",
 };
 const item = (id: string, type: DayPlan["items"][number]["type"], title: string, start: string, end: string, at: { lat: number; lng: number } | null = null): DayPlan["items"][number] =>
-  ({ id, type, title, start, end, activityId: type === "activity" ? id : null, ...(type === "activity" ? { description: `What you do at ${title}.` } : {}), placeId: null, lat: at?.lat ?? null, lng: at?.lng ?? null, travelMinFromPrev: null, note: null, cost: null });
+  ({ id, type, title, start, end, activityId: type === "activity" ? id : null, ...(type === "activity" ? { description: "See the main rooms and the view of the lake from the upper terrace; allow an hour. Tip: go early, before the queues build.", ...(/walk/i.test(title) ? { waypoints: [{ name: "Wrigley Building", note: "Start at the river." }, { name: "Marina City", note: "The corn-cob towers." }] } : {}) } : {}), placeId: null, lat: at?.lat ?? null, lng: at?.lng ?? null, travelMinFromPrev: null, note: null, cost: null });
 const art = { lat: 41.8796, lng: -87.6237 };
 const days: DayPlan[] = [
   { index: 0, date: "2027-03-12", baseId: "loop", title: "Arrival", summary: "", items: [item("a", "arrival", "Arrive at ORD", "09:35", "10:35"), item("t", "transfer", "Transfer", "10:35", "11:25"), item("l0", "meal", "Lunch", "12:00", "13:00"), item("art", "activity", "Art Institute", "13:30", "16:00", art), item("d0", "meal", "Dinner", "18:30", "19:30")] },
@@ -165,6 +165,52 @@ describe("trial checks", () => {
     const lost = build();
     lost.view.feed = [{ id: "f", tripId: "t", slotId: null, state: "answered", payload: { type: "discovery", discoveryId: "d-sunrise", title: "Sunrise walk on the lakefront", detail: "", addLabel: "Add", accepted: true }, score: {}, shownAt: AT, createdAt: AT }] as never;
     expect(failed(lost)).toContain("discovery.accepted_on_plan");
+  });
+
+  it("catch a bare walk, a description that says nothing, a signature dish nobody eats and a change request that was neither done nor explained", () => {
+    // A generic walk with no named waypoints, and a long open-ended stop with none.
+    const bare = days.map((d) => ({ ...d, items: d.items.map((i) => (/walk/i.test(i.title) ? { ...i, waypoints: undefined } : i)) }));
+    expect(failed(build({ days: bare }))).toContain("days.no_generic_unwaypointed");
+    const longPark = days.map((d) => (d.index === 1 ? { ...d, items: d.items.map((i) => (/walk/i.test(i.title) ? { ...i, title: "Lincoln Park", start: "08:00", end: "11:30", waypoints: undefined } : i)) } : d));
+    expect(failed(build({ days: longPark }))).toContain("days.long_stops_have_waypoints");
+    expect(runChecks(build()).find((x) => x.id === "days.no_generic_unwaypointed")?.pass).toBe(true);
+
+    // Descriptions that are the name again or empty praise.
+    const thin = days.map((d) => ({ ...d, items: d.items.map((i) => (i.type === "activity" ? { ...i, description: `${i.title} is a popular attraction and a must-see.` } : i)) }));
+    const q = runChecks(build({ days: thin })).find((x) => x.id === "days.description_quality");
+    expect(q).toMatchObject({ pass: false, severity: "major" });
+    expect(runChecks(build()).find((x) => x.id === "days.description_quality")?.pass).toBe(true);
+
+    // Signature dishes: proposed and eaten passes; proposed and on no table fails; never proposed is a minor.
+    const withSig = (sigs: { dish: string; placeId: string | null; note: string }[]): CheckInput => {
+      const input = build();
+      const o = input.view.options.dining!;
+      if (o.data.kind === "dining") o.data = { ...o.data, picks: o.data.picks.map((p, k) => (k === 0 ? { ...p, dish: "Deep-dish pizza" } : p)), signatureDishes: sigs };
+      return input;
+    };
+    expect(runChecks(withSig([{ dish: "Deep-dish pizza", placeId: "p-0-lunch", note: "" }, { dish: "Italian beef", placeId: "p-1-lunch", note: "" }])).find((x) => x.id === "dining.signature_dishes")?.pass).toBe(true);
+    expect(runChecks(withSig([{ dish: "Italian beef", placeId: null, note: "" }, { dish: "Chicago hot dog", placeId: null, note: "" }])).find((x) => x.id === "dining.signature_dishes")).toMatchObject({ pass: false, severity: "major" });
+    expect(runChecks(build()).find((x) => x.id === "dining.signature_dishes")).toMatchObject({ pass: false, severity: "minor" });
+
+    // "No early mornings": the plan still starts at 08:00 on the full day and nobody said why.
+    const early = days.map((d) => (d.index === 1 ? { ...d, items: d.items.map((i) => (/walk/i.test(i.title) ? { ...i, start: "08:00", end: "10:00" } : i)) } : d));
+    const asked = build({ days: early });
+    const card = (id: string, payload: unknown, at: string): unknown => ({ id, tripId: "t", slotId: "days", state: "answered", payload, score: {}, shownAt: at, createdAt: at });
+    asked.view.feed = [card("dp", { type: "day_plan", title: null, slotId: "days", optionId: "days", days: early, findings: [], accepted: true }, "2026-11-21T06:01:00.000Z")] as never;
+    asked.startedAt = AT;
+    asked.steps = [{ atMs: 90_000, kind: "refine", detail: 'days: "No early mornings please"' }];
+    expect(failed(asked)).toContain("days.refine_ops_honoured");
+    // Told plainly why: that is honest, and passes.
+    asked.view.feed = [...asked.view.feed, card("m", { type: "message", text: "I could not do all of that: day 2 still starts at 08:00 with Architecture walk (it only happens at that hour, or you put it there yourself)." }, "2026-11-21T06:02:00.000Z")] as never;
+    expect(failed(asked)).not.toContain("days.refine_ops_honoured");
+    // And a plan that does start later passes without a word.
+    const later = build();
+    later.view.feed = [card("dp", { type: "day_plan", title: null, slotId: "days", optionId: "days", days: early, findings: [], accepted: true }, "2026-11-21T06:01:00.000Z")] as never;
+    later.startedAt = AT;
+    later.steps = asked.steps;
+    const walk = days[1]!.items.find((i) => /walk/i.test(i.title))!;
+    expect(walk.start >= "09:30").toBe(true);
+    expect(runChecks(later).find((x) => x.id === "days.refine_ops_honoured")?.evidence).toMatch(/still starts at 09:30|carried out or explained/);
   });
 
   it("read the hour a find names, and time a hop the way people move", () => {

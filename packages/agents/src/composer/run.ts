@@ -11,6 +11,12 @@ const Wire = z.object({
     drop: z.array(z.string()),
     pin: z.array(z.object({ activityId: z.string(), dayIndex: z.number() })),
   }),
+  ops: z.array(z.object({
+    op: z.enum(["swap", "add", "start_later", "earlier_nights", "less_walking", "more_walking", "more_food", "more_time"]),
+    target: z.string().describe("The activity id (or name) the request is about; \"\" when it names none."),
+    with: z.string().describe("For swap and add: the activity id, or the name as the traveler said it, of what comes in; \"\" otherwise."),
+    dayIndex: z.number().describe("0-based day the request names, or -1 for the whole trip."),
+  })).describe("Only with a refine request: what it asks for beyond drop / pin / lighter / fuller. [] when it asks for none of these."),
 });
 
 export async function run(input: AgentInput<"composer">, ctx: RunCtx): Promise<AgentOutput<"composer">> {
@@ -47,7 +53,8 @@ export async function run(input: AgentInput<"composer">, ctx: RunCtx): Promise<A
       const drop = [...new Set(w.solverHints.drop.filter((id) => activityIds.has(id)))];
       const pin = w.solverHints.pin.filter((p) => activityIds.has(p.activityId) && dayIndexes.has(Math.round(p.dayIndex))).map((p) => ({ activityId: p.activityId, dayIndex: Math.round(p.dayIndex) }));
       const hasHints = Object.keys(energy).length > 0 || drop.length > 0 || pin.length > 0;
-      return { days, solverHints: hasHints ? { energyBudgetByDay: energy, drop, pin } : null };
+      const ops = refine ? w.ops.slice(0, 6).map((o) => ({ op: o.op, target: o.target.trim() || null, with: o.with.trim() || null, dayIndex: dayIndexes.has(Math.round(o.dayIndex)) ? Math.round(o.dayIndex) : null })) : [];
+      return { days, solverHints: hasHints ? { energyBudgetByDay: energy, drop, pin } : null, ...(ops.length > 0 ? { ops } : {}) };
     },
   });
 }

@@ -77,10 +77,19 @@ export function faultsOf(days: DayPlan[], flights: FlightData | null, dates: { s
     const last = days[days.length - 1];
     const arrival = first?.items.find((i) => i.type === "arrival");
     const leaving = last?.items.filter((i) => i.type === "departure" || (i.type === "transfer" && /airport/i.test(i.title))) ?? [];
-    const wrongIn = arrival && !arrival.title.toUpperCase().includes(flights.outbound.to.toUpperCase());
-    const wrongOut = leaving.filter((i) => !i.title.toUpperCase().includes(flights.inbound.from.toUpperCase()));
+    // A flight is held to its airport code; a train, coach or ferry to the station it names; a car has no terminal to get wrong.
+    const expects = (leg: FlightData["outbound"], end: "to" | "from"): string | null => {
+      const mode = leg.mode ?? "flight";
+      if (mode === "flight") return (end === "to" ? leg.to : leg.from).toUpperCase();
+      const station = (end === "to" ? leg.toStation : leg.fromStation) ?? "";
+      return mode === "drive" || !station.trim() ? null : station.trim().toUpperCase();
+    };
+    const inAt = expects(flights.outbound, "to");
+    const outAt = expects(flights.inbound, "from");
+    const wrongIn = arrival && inAt !== null && !arrival.title.toUpperCase().includes(inAt);
+    const wrongOut = outAt === null ? [] : leaving.filter((i) => !i.title.toUpperCase().includes(outAt));
     if (wrongIn || wrongOut.length > 0) {
-      add("airports", "blocker", "days", "The day plan uses a different airport from your flight",
+      add("airports", "blocker", "days", (flights.outbound.mode ?? "flight") === "flight" && (flights.inbound.mode ?? "flight") === "flight" ? "The day plan uses a different airport from your flight" : "The day plan uses a different station from your journey",
         [wrongIn ? `You land at ${flights.outbound.to}, but day 1 says "${arrival?.title}".` : "", wrongOut.length ? `Your flight home leaves from ${flights.inbound.from}, but the last day says "${wrongOut.map((i) => i.title).join('", "')}".` : ""].filter(Boolean).join(" "),
         { label: "Rebuild the days around the flights", instruction: `Rebuild the arrival and departure days around the chosen flights (arriving at ${flights.outbound.to}, leaving from ${flights.inbound.from}).` });
     }

@@ -4,6 +4,7 @@ import { AIRPORTS } from "./airports";
 import { mergeDining } from "./algos/meals";
 import { planTables, truthful } from "./faults";
 import { bookables, bookingPending, bookingProgress, bookingsView } from "./booking";
+import { BUDGET_Q, budgetChipLabel, budgetQuestion } from "./brief";
 import { currentBudget } from "./cards";
 import { isLockedStatus, lifecycleStatus, statusFor, tripEnd } from "./lifecycle";
 import { isMock } from "./mode";
@@ -143,12 +144,19 @@ export function buildView(s: TripState): TripView {
     // A table the day no longer reaches is not on the day plan, so it is not on the dining list either.
     const kept = planTables(s, daysOpt.data.days);
     const shown = options[diningOpt.id];
-    if (shown && shown.data.kind === "dining") options[diningOpt.id] = { ...shown, data: { kind: "dining", picks: kept } };
+    if (shown && shown.data.kind === "dining") options[diningOpt.id] = { ...shown, data: { kind: "dining", picks: kept, ...(shown.data.signatureDishes ? { signatureDishes: shown.data.signatureDishes } : {}) } };
     for (const c of feed) if (c.payload.type === "dining" && c.payload.optionId === diningOpt.id) c.payload = { ...c.payload, picks: kept };
     const merged = truthful(mergeDining(daysOpt.data.days, kept));
     const o = options[daysOpt.id];
     if (o && o.data.kind === "days") options[daysOpt.id] = { ...o, data: { ...o.data, days: merged } };
     for (const c of feed) if (c.payload.type === "day_plan" && c.payload.optionId === daysOpt.id) c.payload = { ...c.payload, days: merged };
+  }
+
+  // The budget question's chips are written in the currency the traveler sees, with the rate known at read time.
+  for (const c of feed) {
+    if (c.payload.type !== "ask" || c.state !== "shown" || !c.payload.questions.some((q) => q.id === BUDGET_Q && q.answer == null)) continue;
+    const prompt = budgetQuestion(s.trip.brief, s.meta.fx).prompt;
+    c.payload = { ...c.payload, questions: c.payload.questions.map((q) => (q.id === BUDGET_Q && q.answer == null ? { ...q, prompt, chips: q.chips.map((chip) => ({ value: chip.value, label: budgetChipLabel(chip.value, s.trip.brief, s.meta.fx) })) } : q)) };
   }
 
   const budget = currentBudget(s);

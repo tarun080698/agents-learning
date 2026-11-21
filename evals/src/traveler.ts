@@ -253,8 +253,9 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         const answers: Record<string, string> = {};
         for (const q of p.questions) {
           if (q.answer != null) continue;
-          const known = (persona.answers as Record<string, string>)[q.id];
-          answers[q.id] = known ?? q.chips[0]?.value ?? "no preference";
+          const known = (persona.answers as Record<string, string | undefined>)[q.id];
+          // The optional budget question: what the persona would say, else the middle range on offer (a mid budget).
+          answers[q.id] = known ?? (q.id === "budget" ? q.chips[1]?.value ?? "skip" : q.chips[0]?.value ?? "no preference");
         }
         step("answer", Object.entries(answers).map(([k, a]) => `${k}=${a}`).join(", "));
         handled.add(card.id);

@@ -3,7 +3,7 @@ import { displayOf } from "./fx";
 import type { Finding, OptionRole, Source } from "@trip/protocol";
 import { algos } from "./algos";
 import { emitCard, retireSlotCards } from "./ops";
-import { kindOf, orderedSlots, stayWindow, workingRoute, STAY } from "./slots";
+import { GETTING_THERE, groundInPlay, kindOf, orderedSlots, stayWindow, workingRoute, STAY } from "./slots";
 import { optionToProtocol, type CardMeta, type CardRec, type OptionRec, type TripState } from "./state";
 import { plural } from "./text";
 
@@ -12,6 +12,7 @@ const LEVERAGE: Record<string, number> = { brief: 1, route: 0.9, flights: 0.8, s
 const REFINE_CHIPS: Record<string, string[]> = {
   route: ["Slower pace", "More beach", "Fewer moves"],
   flights: ["Cheaper", "Fewer stops", "Earlier arrival"],
+  getting: ["Cheaper", "Faster door to door", "Earlier arrival"],
   stay: ["Cheaper", "Closer to the center", "More local"],
 };
 
@@ -40,6 +41,7 @@ function optionsTitle(s: TripState, slotId: string): string {
   if (kind === "route") return "Route shape";
   if (kind === "flights") {
     const from = s.trip.brief.origin?.airport ?? s.trip.brief.origin?.city ?? "Home";
+    if (R && groundInPlay(s.trip.brief, R.data)) return `${GETTING_THERE} · ${s.trip.brief.origin?.city ?? from} ⇄ ${R.data.bases[0]?.name ?? R.data.entryAirport}`;
     return R ? `Flights · ${from} ⇄ ${R.data.entryAirport}` : "Flights";
   }
   if (kind === "stay" && R) {
@@ -58,7 +60,7 @@ export function buildOptionsCard(s: TripState, slotId: string, meta: CardMeta = 
   retireSlotCards(s, slotId);
   return emitCard(
     s,
-    { type: "options", title: optionsTitle(s, slotId), slotId, optionIds: picks.map((o) => o.id), pickId: pick.id, because: pick.because ?? "", refineChips: REFINE_CHIPS[kindOf(slotId)] ?? [] },
+    { type: "options", title: optionsTitle(s, slotId), slotId, optionIds: picks.map((o) => o.id), pickId: pick.id, because: pick.because ?? "", refineChips: (kindOf(slotId) === "flights" && s.slotMeta(slotId).label === GETTING_THERE ? REFINE_CHIPS.getting : REFINE_CHIPS[kindOf(slotId)]) ?? [] },
     { slotId, meta, score: { readiness: 1, leverage: LEVERAGE[kindOf(slotId)] ?? 0.5 } },
   );
 }

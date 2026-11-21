@@ -85,11 +85,105 @@ interface ActSpec {
   bestTime?: ActivityInput["bestTime"]; openDays?: number[]; hours?: [string, string]; price?: number; needsBooking?: boolean;
   priority: number; energy: number; indoor?: boolean; tags: Tags; sources: Source[];
 }
+/** The named places inside the long and open-ended stops: what a walk passes, what a beach afternoon or a hill station holds. */
+const WAYPOINTS: Record<string, { name: string; note: string }[]> = {
+  "hoi-an-old-town-walk": [
+    { name: "Japanese Covered Bridge", note: "The 400-year-old bridge at the west end; start here before the tour groups." },
+    { name: "Tan Ky Old House", note: "A merchant family's house with flood marks on the wall; ten minutes inside." },
+    { name: "Fujian (Phuc Kien) Assembly Hall", note: "The grandest of the Chinese halls, with incense coils hanging from the roof." },
+    { name: "Bach Dang riverfront", note: "End on the river as the lanterns come on." },
+  ],
+  "an-bang-beach": [
+    { name: "Soul Kitchen", note: "Loungers and shade for the price of a drink, right on the sand." },
+    { name: "The Deck House", note: "A calmer stretch a few minutes north, good for a late-afternoon swim." },
+  ],
+  "hoi-an-countryside-cycle": [
+    { name: "Tra Que vegetable village", note: "Ride the raised paths between the herb beds." },
+    { name: "An Bang Beach", note: "The turnaround point: a coconut on the sand before riding back." },
+  ],
+  "my-son-sanctuary": [
+    { name: "Tower groups B, C and D", note: "The best-preserved towers; see them first, before the heat." },
+    { name: "Tower group G", note: "Restored brickwork on a small rise, usually empty." },
+  ],
+  "marble-mountains": [
+    { name: "Thuy Son (Water Mountain)", note: "The one to climb: stone steps or the lift from gate 2." },
+    { name: "Huyen Khong Cave", note: "A cathedral-sized cave lit from holes in the roof." },
+    { name: "Linh Ung Pagoda", note: "The pagoda near the top, with views to the sea." },
+  ],
+  "ba-na-hills-golden-bridge": [
+    { name: "Golden Bridge", note: "Go straight here from the cable car, before 9:30 if you can." },
+    { name: "Le Jardin d'Amour", note: "Nine themed gardens on the way to the upper station." },
+    { name: "French Village", note: "The mock-medieval square at the top; lunch is here." },
+    { name: "Fantasy Park", note: "Indoor rides, useful when the cloud comes in." },
+  ],
+  "hai-van-pass": [
+    { name: "Hai Van Gate (Hai Van Quan)", note: "The old brick gate and bunkers at the summit." },
+    { name: "Lap An Lagoon", note: "Oyster farms and still water on the Lang Co side." },
+    { name: "Lang Co Beach", note: "A long empty beach for a swim before turning back." },
+  ],
+  "hue-imperial-city": [
+    { name: "Ngo Mon Gate", note: "The main gate; climb to the pavilion for the view down the axis." },
+    { name: "Thai Hoa Palace", note: "The throne hall, with its lacquered columns." },
+    { name: "The Mieu Temple and the Nine Dynastic Urns", note: "The quiet south-west corner most visitors skip." },
+    { name: "Forbidden Purple City", note: "Mostly ruins and gardens now; allow time to wander." },
+  ],
+  "hanoi-old-quarter-walk": [
+    { name: "Hang Ma Street", note: "Paper lanterns and votive goods, at its brightest before festivals." },
+    { name: "Bach Ma Temple", note: "The oldest temple in the quarter, a calm two minutes off the street." },
+    { name: "Dong Xuan Market", note: "The wholesale market at the north end; go in for the scale of it." },
+    { name: "Ta Hien Street", note: "End here for a fresh beer on a low stool." },
+  ],
+  "hanoi-street-food-evening": [
+    { name: "Bun cha on Hang Manh", note: "Grilled pork and noodles, the dish to start on." },
+    { name: "Banh cuon Thanh Van", note: "Steamed rice rolls made to order at the door." },
+    { name: "Cafe Giang", note: "Egg coffee where it was invented." },
+    { name: "Ta Hien beer corner", note: "The last stop, on the pavement." },
+  ],
+  "fansipan-cable-car": [
+    { name: "Muong Hoa funicular", note: "From Sapa town to the cable-car station." },
+    { name: "Kim Son Bao Thang Pagoda", note: "The pagoda complex below the summit." },
+    { name: "Fansipan summit marker", note: "The steel pyramid at 3,143 m; 600 steps or a second funicular." },
+  ],
+  "cat-cat-village": [
+    { name: "Tien Sa Waterfall", note: "The falls at the bottom of the village, by the bamboo water wheels." },
+    { name: "Old French hydroelectric station", note: "Now the stage for a short Hmong dance show." },
+  ],
+  "saigon-colonial-core-walk": [
+    { name: "Saigon Central Post Office", note: "Go in for the vaulted hall and the old map murals." },
+    { name: "Notre-Dame Cathedral Basilica", note: "Across the square; under restoration, seen from outside." },
+    { name: "Saigon Opera House", note: "Down Dong Khoi, the street the walk follows." },
+    { name: "Nguyen Hue walking street", note: "End at the People's Committee Hall as it lights up." },
+  ],
+  "saigon-street-food-by-scooter": [
+    { name: "Vinh Khanh Street (District 4)", note: "The seafood street: grilled scallops and snails at plastic tables." },
+    { name: "Ho Thi Ky flower market", note: "A ride through the night flower market and its food alley." },
+    { name: "Banh Xeo 46A", note: "Sizzling crepes, a stop most tours make." },
+  ],
+  "cu-chi-tunnels": [
+    { name: "Ben Dinh tunnels", note: "The section nearest the city; a 20 m crawl is optional." },
+    { name: "Hoang Cam kitchen", note: "The smokeless field kitchen, with boiled cassava to try." },
+  ],
+  "cai-rang-floating-market": [
+    { name: "Cai Rang floating market", note: "Wholesale boats with their goods hung from a pole; busiest before 7:00." },
+    { name: "Hu tieu noodle workshop", note: "A family workshop on a side canal making rice-noodle sheets." },
+  ],
+  "sao-beach": [
+    { name: "Bai Sao north end", note: "The quieter end, past the last restaurant." },
+    { name: "Paradiso Restaurant", note: "Loungers and a shower for the price of lunch." },
+  ],
+  "hon-thom-cable-car": [
+    { name: "An Thoi cable-car station", note: "The start of the 7.9 km sea crossing; morning light is clearest." },
+    { name: "Aquatopia Water Park", note: "Slides and a lazy river on the island; included in most tickets." },
+    { name: "Hon Thom beach", note: "A swim before the ride back." },
+  ],
+};
+
 const act = (a: ActSpec): ActivityInput => ({
   id: a.id, baseId: a.baseId, placeId: null, name: a.name, blurb: a.blurb, lat: a.lat, lng: a.lng, durationMin: a.durationMin,
   bestTime: a.bestTime ?? "any", openDays: a.openDays ?? null, openHours: a.hours ? { open: a.hours[0], close: a.hours[1] } : null,
   price: a.price === undefined ? null : usd(a.price), needsBooking: a.needsBooking ?? false, priority: a.priority, energy: a.energy,
   indoor: a.indoor ?? false, photos: [], traitTags: a.tags, sources: a.sources,
+  ...(WAYPOINTS[a.id] ? { waypoints: WAYPOINTS[a.id] } : {}),
 });
 
 const experiences: ActivityInput[] = [

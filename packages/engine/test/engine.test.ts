@@ -522,9 +522,18 @@ describe("intake and review edges", () => {
     await workerApi.claimTask(db, task.id);
     const out = intake();
     await workerApi.completeTask(db, { taskId: task.id, output: { ...out, briefPatch: { ...out.briefPatch, nights: null, dates: { start: "2027-02-22", end: "2027-02-26" } }, blockers: [], title: "Vietnam" } });
-    const v = await view(tripId);
-    expect(types(v).filter((t) => t === "ask")).toHaveLength(0);
+    let v = await view(tripId);
+    // Nothing blocks: the brief is decided and research runs. The one card is the optional budget question.
     expect(slotOf(v, "brief")).toMatchObject({ status: "decided", decision: { by: "delegated" } });
+    const asks = v.feed.filter((c) => c.payload.type === "ask");
+    expect(asks).toHaveLength(1);
+    const only = asks[0]!;
+    expect(only.payload.type === "ask" && only.payload.questions.map((q) => q.id)).toEqual(["budget"]);
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toContain("strategist");
+    await act(tripId, { type: "answer", cardId: only.id, answers: { budget: "skip" } });
+    v = await view(tripId);
+    expect(v.feed.filter((c) => c.payload.type === "ask" && c.state === "shown")).toHaveLength(0);
+    expect(v.trip.brief.assumptions.find((a) => a.field === "budget")?.label).toBe("Mid budget (assumed)");
     expect(v.trip.brief.nights).toBe(4); // derived from the range
     expect(v.trip.title).toBe("Vietnam · Feb 22–26");
     expect(lastOf(v, "notice")?.payload.title).toBe("Heads up");

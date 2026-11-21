@@ -28,14 +28,14 @@ describe("inputsHash", () => {
 });
 
 describe("geo and time helpers", () => {
-  it("measures distance and travel time by mode: on foot under 1.2 km, then 22 km/h in town or 35 km/h beyond, plus 10 min", () => {
+  it("measures distance and travel time by mode: on foot under 1.2 km, then by road (1.4 times the straight line in town, 1.6 beyond 8 km), plus 10 min", () => {
     const hoiAn = { lat: 15.8801, lng: 108.338 };
     const daNang = { lat: 16.0544, lng: 108.2022 };
     expect(haversineKm(hoiAn, daNang)).toBeGreaterThan(22);
     expect(haversineKm(hoiAn, daNang)).toBeLessThan(26);
     expect(haversineKm(hoiAn, hoiAn)).toBe(0);
     expect(defaultTravelMinutes(hoiAn, hoiAn)).toBe(3);
-    expect(defaultTravelMinutes(hoiAn, daNang)).toBe(Math.round((haversineKm(hoiAn, daNang) / 35) * 60 + 10));
+    expect(defaultTravelMinutes(hoiAn, daNang)).toBe(Math.round(((haversineKm(hoiAn, daNang) * 1.6) / 50) * 60 + 10));
     // 600 m is a seven-minute walk; 4 km across town is a ride of about twenty minutes.
     expect(defaultTravelMinutes(hoiAn, { lat: hoiAn.lat + 0.0054, lng: hoiAn.lng })).toBe(7);
     expect(defaultTravelMinutes(hoiAn, { lat: hoiAn.lat + 0.036, lng: hoiAn.lng })).toBe(21);

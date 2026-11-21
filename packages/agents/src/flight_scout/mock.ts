@@ -1,4 +1,4 @@
-import { AIRPORTS, ROUTE_CHECK_PREFIX, detourLimitFor, detourRatio, distanceKm, durationBand, nonstopHours, resolveOrigin, sameMetro } from "@trip/knowledge";
+import { AIRPORTS, candidateModes, modeBand, type TravelMode, ROUTE_CHECK_PREFIX, detourLimitFor, detourRatio, distanceKm, durationBand, nonstopHours, resolveOrigin, sameMetro } from "@trip/knowledge";
 import type { FlightData, Source } from "@trip/protocol";
 import { addDays, isIsoDate } from "../shared/dates";
 import { DEMO, demoPlaceName, demoSource } from "../shared/demo";
@@ -166,6 +166,46 @@ function demoCandidates(origin: string, entry: string, exit: string, start: stri
   });
 }
 
+/**
+ * Demo ways of getting there other than flying, derived from the pair of places: a believable journey time and fare
+ * for the mode over that distance, an ordinary departure, and names that say plainly that nothing was looked up.
+ */
+function groundCandidates(modes: TravelMode[], origin: string, entry: string, exit: string, start: string | null, end: string | null, people: number, checkedAt: string, fromCity: string, toCity: string, sources: Candidate["sources"]): Candidate[] {
+  const home = AIRPORTS[origin], there = AIRPORTS[entry];
+  if (!home || !there) return [];
+  const km = distanceKm(home, there);
+  const out: Candidate[] = [];
+  for (const mode of modes) {
+    if (mode === "flight") continue;
+    const band = modeBand(mode, km, there.country);
+    const hours = band.typicalHours;
+    const overnight = mode !== "drive" && hours >= 7;
+    // Daytime: leave at 08:00 (a car at 09:00). Overnight: arrive at 07:00 on the first day.
+    const arrive = start ? (overnight ? `${start}T07:00` : shiftLocal(`${start}T${mode === "drive" ? "09:00" : "08:00"}`, hours)) : null;
+    const depart = arrive ? shiftLocal(arrive, -hours) : null;
+    const backDepart = end ? `${end}T${overnight ? "21:00" : mode === "drive" ? "16:00" : "17:00"}` : null;
+    const each = Math.max(band.minFare, Math.round(Math.sqrt(band.minFare * band.maxFare)));
+    const total = mode === "drive" ? each : Math.round(each * people);
+    const station = (city: string): string | null => (mode === "drive" ? null : `${city} ${mode === "train" ? "station" : mode === "coach" ? "coach station" : "ferry terminal"} (${DEMO.toLowerCase()})`);
+    const operator = mode === "drive" ? null : `${DEMO} ${mode} operator`;
+    const leg = (from: string, to: string, a: string, b: string, dep: string | null, arr: string | null): Leg => ({
+      from, to, stops: 0, via: [], departLocal: dep, arriveLocal: arr, durationHours: hours, airline: operator, mode, operator, fromStation: station(a), toStation: station(b),
+      frequencyNote: mode === "drive" ? null : `${DEMO}: the timetable was not looked up.`, overnight,
+    });
+    const Mode = `${mode[0]!.toUpperCase()}${mode.slice(1)}`;
+    out.push({
+      id: `${mode}-${origin}-${entry}-demo`.toLowerCase(), title: `${Mode}${overnight ? ", overnight" : ""} · about ${hours} h · ${DEMO}`,
+      data: {
+        kind: "flights", summary: `${Mode} · about ${hours} h${mode === "drive" ? " · fuel and tolls for one car" : ""} · ${DEMO}, not a real fare`,
+        outbound: leg(origin, entry, fromCity, toCity, depart, arrive), inbound: leg(exit, origin, toCity, fromCity, backDepart, backDepart ? shiftLocal(backDepart, hours) : null),
+        price: { amount: total, currency: "USD", basis: "total", freshness: "estimate", checkedAt }, baggageNote: null,
+      },
+      sources,
+    });
+  }
+  return out;
+}
+
 export const mock: MockFn<"flight_scout"> = (input) => {
   const { brief, route } = input;
   const origin = (brief.origin?.airport ?? (brief.origin?.city ? resolveOrigin(brief.origin.city).airport : null) ?? "").toUpperCase();
@@ -181,6 +221,14 @@ export const mock: MockFn<"flight_scout"> = (input) => {
   let candidates: Candidate[] = story
     ? storyCandidates(origin, entry, exit, start, end, paying, checkedAt)
     : demoCandidates(origin, entry, exit, start, end, paying, checkedAt, demoPlaceName(brief, route));
+  // Not every trip is by air: where a train, a coach, the car or a ferry is a sensible way, those lead (or follow) the flights.
+  const a = AIRPORTS[origin], b = AIRPORTS[entry];
+  const ways: TravelMode[] = !story && a && b ? candidateModes({ km: distanceKm(a, b), originCountry: a.country, destCountry: b.country, originAirport: origin, destAirport: entry }) : ["flight"];
+  if (ways.some((m) => m !== "flight")) {
+    const ground = groundCandidates(ways, origin, entry, exit, start, end, paying, checkedAt, brief.origin?.city ?? a?.city ?? origin, demoPlaceName(brief, route), candidates[0]?.sources ?? []);
+    const flights = ways.includes("flight") ? candidates.slice(0, ways[0] === "flight" ? 3 : 1) : [];
+    candidates = ways[0] === "flight" ? [...flights, ...ground] : [...ground, ...flights];
+  }
 
   // Route facts the engine adds are not traveler wishes.
   const wants = input.constraints.filter((c) => !c.startsWith(ROUTE_CHECK_PREFIX)).join(" ").toLowerCase();
