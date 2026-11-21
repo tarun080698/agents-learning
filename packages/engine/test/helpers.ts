@@ -165,3 +165,21 @@ export async function toStaysDecided(tripId: string): Promise<View> {
   }
   return view(tripId);
 }
+
+/**
+ * A decided day plan (or dining list) that an upstream change reshaped is never swapped silently: it comes back for
+ * a yes. Accepts whatever came back and lets the tasks settle again. Returns how many cards were accepted.
+ */
+export async function acceptReshaped(tripId: string, run: () => Promise<unknown>): Promise<string[]> {
+  const accepted: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const v = await engine.getTripView(db, { tripId, userId: USER });
+    const card = v ? openPrimary(v)[0] : undefined;
+    if (!card || (card.payload.type !== "day_plan" && card.payload.type !== "dining")) break;
+    accepted.push(card.payload.type);
+    const r = await engine.dispatch(db, { tripId, userId: USER, action: { type: "accept", cardId: card.id } });
+    expect(r.ok).toBe(true);
+    await run();
+  }
+  return accepted;
+}

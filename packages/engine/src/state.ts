@@ -72,7 +72,7 @@ export interface SlotMeta {
   nonce?: string | null;
 }
 export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[] }
-export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null }
+export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
 export interface HistoryEntry { seq: number; slotId: string; cardId: string | null; optionId: string | null }
 
 export interface Meta {
@@ -81,8 +81,8 @@ export interface Meta {
   intakeDone: boolean;
   flags: { express: boolean; focus: string | null; amending: boolean };
   slots: Record<string, SlotMeta>;
-  duels: { asked: Trait[]; shown: number; skipsInRow: number };
-  discovery: { key: string | null; pool: Discovery[]; shown: string[]; chapters: string[]; accepted: Discovery[] };
+  duels: { asked: Trait[]; shown: number; skipsInRow: number; /** How many were shown in each chapter of the journey. */ chapters?: Record<string, number> };
+  discovery: { key: string | null; pool: Discovery[]; shown: string[]; chapters: string[]; accepted: Discovery[]; /** Finds the traveler said no to: nothing like them is scheduled. */ declined?: { id: string; title: string }[] };
   activities: { key: string; items: Activity[] } | null;
   days: DaysMeta | null;
   daysHints: SolverHints;
@@ -97,6 +97,10 @@ export interface Meta {
   acked: string[];
   /** Measured road minutes between an airport and a stay, keyed by `transferKey`. Filled in real mode when stays arrive. */
   transfers: Record<string, number>;
+  /** Whether this trip's research came from demo agents (set from the first finished task; a trip never mixes the two silently). */
+  mock?: boolean | null;
+  /** Hash the final check was started for ahead of time (dining and checklist assumed accepted as offered). */
+  reviewSpec?: string | null;
   /** A lock that is waiting for prices to be re-checked. `moved` lists slots whose price changed by more than the threshold. */
   lockRecheck: { at: string; slots: string[]; moved: string[] } | null;
 }

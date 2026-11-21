@@ -175,7 +175,10 @@ describe("screenFlights and the Flight Scout briefing", () => {
     expect(lines[lines.length - 1]).toContain("outbound must run JFK to ORD and the return ORD to JFK");
     // An open-jaw route describes both directions.
     const openJaw = flightBriefing(brief, { ...route, entryAirport: "HAN", exitAirport: "SGN" });
-    expect(openJaw).toHaveLength(3);
+    expect(openJaw).toHaveLength(4);
     expect(openJaw[1]).toContain("SGN to JFK");
+    // The dates are spelled out: land on the first day, leave on the last, with times.
+    expect(openJaw[2]).toContain(`must LAND on ${brief.dates.start}`);
+    expect(openJaw[2]).toContain(`must DEPART on ${brief.dates.end}`);
   });
 });

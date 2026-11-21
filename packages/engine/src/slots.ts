@@ -1,6 +1,6 @@
 import type { Base, Brief, DaysData, FlightData, RouteData, SlotKind, StayData } from "@trip/protocol";
 import { inputsHash } from "./algos";
-import { addDays } from "./dates";
+import { addDays, monthFromHint, todayIso } from "./dates";
 import { cancelTasks, isDecided, isExternal, isLocked, isSettled, removeSlot, resetSlot, retireCard, retireSlotCards } from "./ops";
 import type { OptionRec, SlotRec, TripState } from "./state";
 
@@ -93,8 +93,11 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
   const kind = kindOf(slotId);
   if (kind === "route") {
     if (!brief.destination || brief.nights == null) return null;
-    // Same fields the impact preview uses for a route: a new destination or trip length reshapes it; nothing else does.
-    return { destination: brief.destination.query.trim().toLowerCase(), nights: brief.nights, c };
+    // A new destination or trip length reshapes the route, and so does the season: shapes and their season notes are
+    // written for the travel month, so they wait for it (the dates question is already on screen) and are redone if it changes.
+    const month = brief.dates.start ? brief.dates.start.slice(0, 7) : monthFromHint(brief.dates.hint, todayIso());
+    if (!month) return null;
+    return { destination: brief.destination.query.trim().toLowerCase(), nights: brief.nights, month: Number(month.slice(5, 7)), c };
   }
   const R = workingRoute(s);
   if (!R) return null;
@@ -128,40 +131,74 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
         if (slot.status === "waived" || isExternal(slot)) { stays[b.id] = "none"; continue; }
         const o = likelyOption(s, slot.slotId);
         if (!o) return null;
-        stays[b.id] = o.id;
+        // What the days depend on is where the stay is, not which option row holds it.
+        stays[b.id] = o.data.kind === "stay" ? `${o.data.placeId ?? o.data.name}@${o.data.lat.toFixed(3)},${o.data.lng.toFixed(3)}` : o.id;
       }
       const fl = s.slot("flights");
       let flights = "none";
       if (fl && fl.status !== "waived" && fl.status !== "failed" && !isExternal(fl)) {
         const o = likelyOption(s, "flights");
         if (!o) return null;
-        flights = o.id;
+        // Only the landing and take-off shape the first and last day: a new origin with the same times changes nothing here.
+        flights = o.data.kind === "flights" ? `${o.data.outbound.to}@${o.data.outbound.arriveLocal ?? "?"}|${o.data.inbound.from}@${o.data.inbound.departLocal ?? "?"}` : o.id;
       }
       return {
         route: routeKey(route), start: brief.dates.start, pace: brief.pace ?? "moderate", travelers: brief.travelers, activities: pool.key, stays, flights,
         anchors: s.meta.discovery.accepted.map((d) => `${d.id}@${d.suggestedDayIndex}`).sort(), c,
+        ...((s.meta.discovery.declined ?? []).length > 0 ? { declined: (s.meta.discovery.declined ?? []).map((d) => d.id).sort() } : {}),
       };
     }
     case "dining": {
       const o = daysBasis(s);
       if (!o || o.data.kind !== "days") return null;
-      return { days: inputsHash(o.data.days), dietary: brief.hard.dietary, level: brief.budget.level, travelers: brief.travelers, c };
+      // Meals are matched to where each day goes: the stops and the meal slots, not the exact minute of each one.
+      return { days: inputsHash(daysShape(o.data.days)), dietary: brief.hard.dietary, level: brief.budget.level, travelers: brief.travelers, c };
     }
-    case "review": {
-      const decisions: unknown[] = [];
-      for (const slot of [...s.slots].sort((a, b) => a.slotId.localeCompare(b.slotId))) {
-        if (slot.kind === "review" || slot.kind === "brief") continue;
-        if (slot.required && !isSettled(slot)) return null;
-        if (!slot.required && (slot.status === "researching" || slot.status === "options_ready" || slot.status === "stale")) return null;
-        const o = s.option(slot.decision?.optionId);
-        decisions.push([slot.slotId, slot.status === "waived" ? "waived" : slot.decision?.by ?? null, o?.id ?? null, o && slot.kind !== "logistics" ? inputsHash(o.data) : null]);
-      }
-      if (!isSettled(s.slot("brief"))) return null;
-      return { decisions, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, cap: brief.budget.cap };
-    }
+    case "review":
+      return reviewInputs(s, brief, false);
     default:
       return null;
   }
+}
+
+/** What dining depends on in a day plan: each day's base, its stops in order and which meals it has. */
+export const daysShape = (days: DaysData["days"]): unknown =>
+  days.map((d) => [d.index, d.date, d.baseId, d.items.filter((i) => i.type === "activity" || i.type === "anchor" || i.type === "meal").map((i) => i.activityId ?? i.id)]);
+
+/** The plan as the traveler agreed to it: every item with its times (dates aside). */
+export const daysSignature = (days: DaysData["days"]): string =>
+  inputsHash(days.map((d) => [d.index, d.baseId, d.items.map((i) => [i.type, i.activityId ?? i.title, i.start, i.end])]));
+
+/**
+ * What the final check is run on: every decision, by option and content. With `assume`, a dining list or a
+ * before-you-go list that is on offer but not yet accepted counts as accepted as it stands, which is what nearly
+ * always happens; that lets the final check start while the traveler is still reading those two cards.
+ */
+function reviewInputs(s: TripState, brief: Brief, assume: boolean): Record<string, unknown> | null {
+  const decisions: unknown[] = [];
+  for (const slot of [...s.slots].sort((a, b) => a.slotId.localeCompare(b.slotId))) {
+    if (slot.kind === "review" || slot.kind === "brief") continue;
+    const tail = slot.kind === "dining" || slot.kind === "logistics";
+    const pending = assume && tail && slot.status === "options_ready" && !slot.speculative ? likelyOption(s, slot.slotId) : null;
+    if (!pending) {
+      if (slot.required && !isSettled(slot)) return null;
+      if (!slot.required && (slot.status === "researching" || slot.status === "options_ready" || slot.status === "stale")) return null;
+    }
+    const o = pending ?? s.option(slot.decision?.optionId);
+    const how = slot.status === "waived" ? "waived" : isExternal(slot) ? "external" : o ? "chosen" : null;
+    decisions.push([slot.slotId, how, o?.id ?? null, o && slot.kind !== "logistics" ? inputsHash(o.data) : null]);
+  }
+  if (!isSettled(s.slot("brief"))) return null;
+  return { decisions, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, cap: brief.budget.cap };
+}
+
+/** The review hash the trip will have if the cards still on offer are accepted as they are. Null when that is not the situation. */
+export function assumedReviewHash(s: TripState): string | null {
+  if (slotInputs(s, "review") !== null) return null;
+  const inputs = reviewInputs(s, s.trip.brief, true);
+  if (!inputs) return null;
+  const nonce = s.meta.slots.review?.nonce;
+  return inputsHash(nonce ? { ...inputs, nonce } : inputs);
 }
 
 export function expectedHash(s: TripState, slotId: string, brief: Brief = s.trip.brief): string | null {

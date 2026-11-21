@@ -206,6 +206,30 @@ describe("worker loop", () => {
     expect(h.logs.at(-1)![0]).toBe("worker.stop");
   });
 
+  it("sends a heartbeat while a task runs and, when stopping, hands the task straight back instead of failing it", async () => {
+    const engine = new FakeEngine();
+    const stuck = engine.add("strategist");
+    const beats: string[] = [];
+    const released: string[] = [];
+    // The agent ignores the abort signal, as a model call in flight would: the worker must not wait for it.
+    const h = harness(engine, () => new Promise<AgentRunResult>(() => {}), {
+      heartbeat: async (_d, msg) => void beats.push(msg.taskId), heartbeatMs: 10,
+      release: async (_d, taskId) => { released.push(taskId); return true; },
+      shutdownGraceMs: 0,
+    });
+    await h.until(() => beats.length >= 2);
+    h.controller.abort();
+    await h.done;
+    expect(beats.every((id) => id === stuck)).toBe(true);
+    expect(released).toEqual([stuck]);
+    expect(engine.failed).toEqual([]); // released, not failed: no attempt is used up
+    expect(engine.archived).toEqual([1]); // the old message goes; release queued a fresh one
+    expect(h.logs.some(([e]) => e === "task.released")).toBe(true);
+    const count = beats.length;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(beats.length).toBe(count); // the heartbeat stops with the task
+  });
+
   it("extends the visibility timeout for agents that can outlive it", async () => {
     const engine = new FakeEngine();
     engine.add("pack_builder");

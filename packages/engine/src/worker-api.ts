@@ -12,8 +12,12 @@ import { tick } from "./tick";
 
 /** A task is tried at most this many times (claims), then its slot fails. */
 export const MAX_ATTEMPTS = 2;
-/** A `running` task older than this may be claimed again (its worker is presumed gone). Keep the queue's vt above it. */
-const staleSeconds = (): number => Number(process.env.TASK_STALE_SECONDS ?? 180);
+/**
+ * A `running` task whose worker has not reported in for this long may be claimed again (the worker is presumed gone).
+ * Workers send a heartbeat every few seconds; a worker that never does is given the queue's old visibility timeout.
+ */
+const staleSeconds = (): number => Number(process.env.TASK_STALE_SECONDS ?? 20);
+const silentSeconds = (): number => Number(process.env.TASK_SILENT_SECONDS ?? 180);
 
 async function readQueue(db: Db, args: { qty: number; vtSeconds: number }): Promise<{ msgId: number; taskId: string }[]> {
   if (args.qty <= 0) return [];
@@ -34,9 +38,11 @@ async function archiveMessage(db: Db, msgId: number): Promise<void> {
 
 async function claimTask(db: Db, taskId: string): Promise<ClaimedTask | null> {
   const rows = await db`
-    update tasks set status = 'running', attempt = attempt + 1, started_at = now(), error = null
+    update tasks set status = 'running', attempt = attempt + 1, started_at = now(), heartbeat_at = now(), error = null
     where id = ${taskId}
-      and (status = 'pending' or (status = 'running' and started_at < now() - make_interval(secs => ${staleSeconds()}::double precision)))
+      and (status = 'pending' or (status = 'running' and (
+        (heartbeat_at is not null and heartbeat_at < now() - make_interval(secs => ${staleSeconds()}::double precision))
+        or (heartbeat_at is null and started_at < now() - make_interval(secs => ${silentSeconds()}::double precision)))))
     returning id, trip_id, agent, input, attempt`;
   const r = rows[0];
   if (!r) return null;
@@ -109,6 +115,9 @@ async function completeTask(db: Db, args: { taskId: string; output: unknown; usa
       task.error = null;
       task.output = output;
       if (args.usage) s.costRows.push({ taskId: task.id, agent: task.agent, usage: args.usage });
+      // Recorded per trip, from what actually ran: a trip researched by demo agents says so wherever it is viewed.
+      const model = typeof args.usage?.model === "string" ? args.usage.model : null;
+      if (model) s.meta.mock = (s.meta.mock ?? false) || /^mock\b/i.test(model);
       Object.assign(s.meta.transfers, transfers);
       s.event("task.done", { taskId: task.id, agent: task.agent, slotId: task.slotId });
       applyResult(s, task, output);
@@ -146,6 +155,37 @@ async function failTask(db: Db, args: { taskId: string; error: string; retryable
     if (err instanceof EngineError && err.code === "not_found") return;
     throw err;
   }
+}
+
+/** "Still on it": called by the worker every few seconds for each task it is running. */
+export async function heartbeatTask(db: Db, taskId: string): Promise<void> {
+  await db`update tasks set heartbeat_at = now() where id = ${taskId} and status = 'running'`;
+}
+
+/**
+ * Hands a running task back, untouched, because its worker is stopping: it becomes pending again without using up
+ * an attempt, and a fresh queue message makes it available at once. Returns false when the task was not running.
+ */
+export async function releaseTask(db: Db, taskId: string): Promise<boolean> {
+  const rows = await db`
+    update tasks set status = 'pending', attempt = greatest(attempt - 1, 0), started_at = null, heartbeat_at = null
+    where id = ${taskId} and status = 'running' returning id`;
+  if (rows.length === 0) return false;
+  await db`select pgmq.send(${queueName()}, ${jsonb(db, { taskId })})`;
+  return true;
+}
+
+/**
+ * On worker start: tasks left `running` by a worker that died (no heartbeat for `staleSeconds`) go back to pending
+ * and are queued again, so a restart never costs a trip the queue's visibility timeout. Returns how many were recovered.
+ */
+export async function recoverOrphanedTasks(db: Db): Promise<number> {
+  const rows = await db`
+    update tasks set status = 'pending', attempt = greatest(attempt - 1, 0), started_at = null, heartbeat_at = null
+    where status = 'running' and coalesce(heartbeat_at, started_at) < now() - make_interval(secs => ${staleSeconds()}::double precision)
+    returning id`;
+  for (const r of rows) await db`select pgmq.send(${queueName()}, ${jsonb(db, { taskId: r.id as string })})`;
+  return rows.length;
 }
 
 export const workerApi: WorkerApi = { readQueue, archiveMessage, claimTask, reportProgress, completeTask, failTask };

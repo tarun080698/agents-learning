@@ -111,7 +111,9 @@ export const computeBudget: Algos["computeBudget"] = ({ brief, slots, options })
         let sum = 0;
         let freshness: Freshness = "recent";
         for (const item of data.items) {
-          if (item.choice !== "add" || item.cost === null) continue;
+          // What the traveler added, plus entry paperwork they cannot travel without (unless they said to leave it out).
+          const counted = item.choice === "add" || (item.category === "entry" && item.choice !== "skip");
+          if (!counted || item.cost === null) continue;
           sum += item.cost;
           if (item.sources.length === 0) freshness = worse(freshness, "estimate");
         }

@@ -1,7 +1,7 @@
 import type { AgentInput, AgentOutput, Discovery } from "@trip/protocol";
-import { photoUrl } from "@trip/tools";
+import { photoUrl, places } from "@trip/tools";
 import { z } from "zod";
-import { agentLoop, userContent, type RunCtx } from "../claude";
+import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { addDays, isIsoDate, monthName, monthOf, weekdayName } from "../shared/dates";
 import { resolvePack } from "../shared/pack";
 import { slug } from "../shared/text";
@@ -9,10 +9,13 @@ import { PlaceRegistry, placesSearchTool } from "../shared/tools";
 import { SourceLedger, WireSource, WireTags, toTraitTags } from "../shared/wire";
 import { SYSTEM } from "./prompt";
 
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const Wire = z.object({
   discoveries: z.array(z.object({
     id: z.string(), title: z.string(), detail: z.string(), baseId: z.string(), suggestedDayIndex: z.number(),
     bestTime: z.enum(["sunrise", "morning", "midday", "afternoon", "sunset", "evening", "any"]), durationMin: z.number(), priceUsd: z.number(), placeId: z.string(),
+    startsAt: z.string().describe('"HH:MM" local time it starts or opens when it happens at a set time (a parade, a show, a market night), else ""'),
+    endsAt: z.string().describe('"HH:MM" local time it ends or closes, else ""'),
     traitTags: WireTags, sources: z.array(WireSource),
   })),
 });
@@ -41,7 +44,7 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
     return days;
   });
 
-  return agentLoop({
+  const out = await agentLoop({
     agent: "discovery_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 4, tools: [placesSearchTool(registry)], onUrls: (urls) => ledger.addWeb(urls),
     content: userContent(
       {
@@ -76,9 +79,27 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
           location: place ? { lat: place.lat, lng: place.lng } : packMatch ? { lat: packMatch.lat, lng: packMatch.lng } : null,
           price: d.priceUsd >= 0 ? { amount: Math.round(d.priceUsd * 100) / 100, currency: "USD", basis: "per_person", freshness: "estimate", checkedAt: ctx.now } : null,
           traitTags: toTraitTags(d.traitTags), sources,
+          // A timed event is scheduled when it happens, not whenever the morning is free.
+          openHours: HHMM.test(d.startsAt) && HHMM.test(d.endsAt) && d.endsAt > d.startsAt ? { open: d.startsAt, close: d.endsAt } : null,
         });
       }
       return { discoveries: discoveries.slice(0, 3) };
     },
   });
+
+  // A find without a picture gets one from Google Places when its place can be found by name near its base.
+  await withRunTools(ctx, () => Promise.all(out.discoveries.filter((d) => !d.image).map(async (d) => {
+    const base = route.bases.find((b) => b.id === d.baseId);
+    if (!base) return;
+    try {
+      const found = await places.searchText({ query: `${d.title} ${base.name}`, near: d.location ?? { lat: base.lat, lng: base.lng }, radiusM: 15_000, maxResults: 3 }, { signal: ctx.signal });
+      const withPhoto = found.find((p) => p.photoRefs.length > 0 && p.businessStatus !== "CLOSED_PERMANENTLY");
+      if (!withPhoto?.photoRefs[0]) return;
+      d.image = photoUrl(withPhoto.photoRefs[0]);
+      if (!d.location) d.location = { lat: withPhoto.lat, lng: withPhoto.lng };
+    } catch {
+      // a find without a picture is still a find
+    }
+  })));
+  return out;
 }

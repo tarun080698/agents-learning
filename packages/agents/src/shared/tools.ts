@@ -1,4 +1,4 @@
-import { fx, places, routes, weather, type PlaceLite, type TravelMode } from "@trip/tools";
+import { fx, places, routes, summarizeOpening, weather, type PlaceLite, type TravelMode } from "@trip/tools";
 import type { LocalTool } from "../claude";
 
 /** Every place a run has seen through the Places tools. Agents may only return venues that are in here. */
@@ -22,12 +22,30 @@ const num = (description: string) => ({ type: "number", description });
 const int = (description: string) => ({ type: "integer", description });
 const point = { type: "object", properties: { lat: { type: "number" }, lng: { type: "number" } }, required: ["lat", "lng"], additionalProperties: false };
 
+const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const clock = (m: number): string => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** Opening hours in one short line ("Mon,Wed-Sun 11:00-17:00", "daily 12:00-15:00 + 18:00-23:00"), or null when Google lists none. */
+export function hoursLine(p: PlaceLite): string | null {
+  if (p.types.includes("lodging")) return null;
+  const o = summarizeOpening(p);
+  if (!o) return null;
+  const days = Object.keys(o.byDay).map(Number).sort((a, b) => a - b);
+  if (days.length === 0) return "open 24 hours";
+  const spansOf = (d: number): string => (o.byDay[d] ?? []).slice().sort((a, b) => a.open - b.open).map((s) => `${clock(s.open)}-${clock(s.close)}`).join(" + ");
+  const groups = new Map<string, number[]>();
+  for (const d of days) groups.set(spansOf(d), [...(groups.get(spansOf(d)) ?? []), d]);
+  const closed = [0, 1, 2, 3, 4, 5, 6].filter((d) => !days.includes(d));
+  const parts = [...groups].map(([spans, ds]) => `${ds.length === 7 ? "daily" : ds.map((d) => DAY[d]).join(",")} ${spans}`);
+  return `${parts.join("; ")}${closed.length ? `; closed ${closed.map((d) => DAY[d]).join(",")}` : ""}`;
+}
+
 /** What the model sees for a place: enough to judge and cite it, nothing it should copy verbatim except placeId. */
 export function placeForModel(p: PlaceLite): Record<string, unknown> {
   return {
     placeId: p.placeId, name: p.name, address: p.address, lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5, rating: p.rating, reviewCount: p.reviewCount,
     priceLevel: p.priceLevel, types: p.types.slice(0, 4), status: p.businessStatus, hasPhoto: p.photoRefs.length > 0, summary: p.editorialSummary ?? null,
-    ...(p.regularOpeningHours ? { hours: p.regularOpeningHours.weekdayDescriptions } : {}),
+    ...(hoursLine(p) ? { hours: hoursLine(p) } : {}),
   };
 }
 

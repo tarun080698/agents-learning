@@ -1,3 +1,23 @@
-{ "name": "@trip/evals", "version": "0.0.0", "private": true, "type": "module",
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run --passWithNoTests" },
-  "dependencies": { "@trip/protocol": "workspace:*", "@trip/engine": "workspace:*", "@trip/agents": "workspace:*" } }
+{
+  "name": "@trip/evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "trial": "tsx --env-file=../.env.local src/run.ts",
+    "inspect": "tsx --env-file=../.env.local src/inspect.ts"
+  },
+  "dependencies": {
+    "@trip/agents": "workspace:*",
+    "@trip/engine": "workspace:*",
+    "@trip/knowledge": "workspace:*",
+    "@trip/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "vitest": "^3.2.7"
+  }
+}

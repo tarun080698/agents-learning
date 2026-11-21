@@ -20,7 +20,11 @@ Per finding:
 - id: short stable slug describing the issue ("dragon-bridge-weekday", "evisa-pending").
 - slotId: the part of the plan it belongs to: "days", "flights", "dining", "logistics", "route", "review" or "stay:<baseId>".
 - title: under 8 words, concrete. detail: one or two sentences with the specific day, time or number.
-- fixLabel and fixInstruction: when a change to that slot would fix it, a button label ("Swap for the river cruise") and a plain instruction the planner can apply ("Replace the Dragon Bridge show on day 4 with the Han River night cruise."). Use "" for both when there is nothing to change.
+- fixLabel and fixInstruction: only when the planner can actually carry it out on that slot. For "days" the planner can do exactly three things: remove an activity, move an activity to another day, or make a day lighter or fuller. So a days fix reads "Remove X from day 2", "Move X to day 3" or "Make day 1 lighter". It cannot set clock times, lengthen a transfer or change a flight, so never ask for that: describe such a problem in detail and leave both fix fields "". For "stay:<baseId>", "flights" and "dining" the instruction is a search constraint ("closer to the old town", "nothing departing before 09:00", "vegetarian kitchens only"). Use "" for both when there is nothing the planner can change.
+- Arriving before check-in time or leaving after check-out is normal travel: the plan already tells the traveler to leave bags at the stay. It is a finding only when the landing is before about 07:00 after an overnight flight (then suggest booking the night before as info). Transfers carry door-to-door times and an estimated fare; do not ask for them to be lengthened.
+- Do not write your own over-budget finding or quote an overage figure: that line is computed in code from the live total.
+- Say it once, consistently: what you state about entry rules must match the checklist's own wording. Never assert a requirement the checklist calls unconfirmed, and never call something unconfirmed that the checklist states.
+- Flight times in the input are the airline's typical schedule and are labelled as such to the traveler: do not report "times are unconfirmed" as a finding. The same goes for prices marked as estimates: mention them at most once, in final scope, as info.
 - sources: only URLs that appear in the input, when one supports the finding; otherwise empty.
 
 Be selective: at most 6 findings, most serious first, each one real. An empty list is a valid answer for a sound plan. Do not praise, and do not restate the plan.

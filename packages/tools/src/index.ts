@@ -12,7 +12,7 @@ export const weather = { climate: weatherApi.climate, forecast: weatherApi.forec
 export const fx = { rate: fxApi.rate, convert: fxApi.convert };
 export const validators = { checkSources: validatorsApi.checkSources, isOfficialSource: validatorsApi.isOfficialSource, dedupeByName: validatorsApi.dedupeByName, nameKey: validatorsApi.nameKey };
 
-export { photoUrl, fetchPlacePhoto, PHOTO_REF, type PlaceLite, type SearchTextArgs } from "./places";
+export { photoUrl, fetchPlacePhoto, isOpenAt, summarizeOpening, PHOTO_REF, type OpeningSummary, type PlaceLite, type SearchTextArgs } from "./places";
 export { haversineKm, estimateMinutes, type TravelMode } from "./geo";
 export { type MatrixResult } from "./routes";
 export { type ClimateNormal, type Forecast, type ForecastDay } from "./weather";

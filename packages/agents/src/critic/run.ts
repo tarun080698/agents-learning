@@ -46,7 +46,10 @@ export async function run(input: AgentInput<"critic">, ctx: RunCtx): Promise<Age
         const id = known?.id ?? (slug(f.id) || slug(f.title));
         if (!id || ids.has(id)) continue;
         ids.add(id);
-        const fix = f.fixLabel.trim() && f.fixInstruction.trim() ? { label: f.fixLabel.trim(), instruction: f.fixInstruction.trim() } : null;
+        // A days fix the planner cannot carry out (clock times, transfer lengths) is advice, not a button.
+        const slotForFix = slotIds.has(f.slotId) ? f.slotId : scope === "days" ? "days" : "review";
+        const undoable = slotForFix === "days" && /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|\btransfer\b/i.test(f.fixInstruction);
+        const fix = f.fixLabel.trim() && f.fixInstruction.trim() && !undoable && slotForFix !== "review" && slotForFix !== "brief" ? { label: f.fixLabel.trim(), instruction: f.fixInstruction.trim() } : null;
         findings.push({
           id, severity: known ? known.severity : f.severity, slotId: slotIds.has(f.slotId) ? f.slotId : known?.slotId ?? (scope === "days" ? "days" : "review"),
           title: f.title.trim(), detail: f.detail.trim(), fix: fix ?? known?.fix ?? null,

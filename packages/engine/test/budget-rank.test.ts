@@ -79,8 +79,11 @@ describe("budget for 1 and for 4 travelers", () => {
       const a = activities.find((x) => x.id === i.activityId);
       return s + (a?.price ? (a.price.basis === "per_person" ? a.price.amount * 4 : a.price.amount) : 0);
     }, 0);
-    expect(line(b, "days")).toBeCloseTo(expectedDays, 2);
-    expect(line(b, "days")).toBeGreaterThan(line(solo, "days") * 3);
+    // Transfers (airport rides, the move between bases) are priced per car and counted once, whatever the party.
+    const rides = schedule(4).flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? 0 : i.cost ?? 0), 0);
+    expect(rides).toBeGreaterThan(0);
+    expect(line(b, "days")).toBeCloseTo(expectedDays + rides, 2);
+    expect(line(b, "days") - rides).toBeGreaterThan((line(solo, "days") - rides) * 3);
     expect(line(b, "dining")).toBe(line(solo, "dining")); // estCost is already for the group
     // A fare quoted for the whole party is not multiplied again.
     expect(line(computeBudget({ brief: family, slots: decidedSlots(), options: tripOptions(total, schedule(4)) }), "flights")).toBe(1120);

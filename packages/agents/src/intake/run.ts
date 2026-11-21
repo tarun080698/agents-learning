@@ -3,13 +3,13 @@ import { z } from "zod";
 import { structuredCall, userContent, type RunCtx } from "../claude";
 import { defaultCap } from "../shared/brief";
 import { addDays, diffDays, isIsoDate } from "../shared/dates";
-import { reconcileOrigin } from "@trip/knowledge";
+import { AIRPORTS, distanceKm, locatePlace, reconcileOrigin } from "@trip/knowledge";
 import { destinationFor } from "./places";
 import { SYSTEM } from "./prompt";
 
 /** Kept small on purpose: this call gates the first reply, and its latency is mostly output tokens. */
 const Wire = z.object({
-  destination: z.string(), country: z.string(), originCity: z.string(), originAirport: z.string(), originFrom: z.enum(["message", "memory", "none"]),
+  destination: z.string(), country: z.string(), destinationAirport: z.string(), originCity: z.string(), originAirport: z.string(), originFrom: z.enum(["message", "memory", "none"]),
   startDate: z.string(), endDate: z.string(), dateHint: z.string(), nights: z.number(),
   adults: z.number(), children: z.number(), travelersStated: z.boolean(),
   budgetLevel: z.enum(["low", "mid", "high"]), budgetCapUsd: z.number(), budgetStated: z.boolean(),
@@ -69,7 +69,12 @@ export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<Age
       }
 
       const cap = w.budgetCapUsd > 0 ? Math.round(w.budgetCapUsd) : null;
-      patch.budget = { level: w.budgetLevel, cap: cap ?? (nights ? defaultCap(nights, adults, w.budgetLevel) : null), currency: "USD" };
+      // The default cap follows the trip: how far the flight is and what the destination costs, not one number for the world.
+      const destCode = clean(w.destinationAirport).toUpperCase();
+      const there = AIRPORTS[destCode] ?? (place ? AIRPORTS[locatePlace(place.query)?.airport ?? ""] : undefined) ?? null;
+      const here = airport ? AIRPORTS[airport] ?? null : null;
+      const where = { km: here && there ? distanceKm(here, there) : null, country: there?.country ?? null, children };
+      patch.budget = { level: w.budgetLevel, cap: cap ?? (nights ? defaultCap(nights, adults, w.budgetLevel, where) : null), currency: "USD" };
       const levelLabel = (w.budgetLevel === "low" ? "Low" : w.budgetLevel === "high" ? "High" : "Mid") + " budget";
       assumptions.push(cap
         ? { field: "budget", label: "Under " + dollars(cap), confidence: 0.95, source: "stated" }

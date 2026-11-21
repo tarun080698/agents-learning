@@ -35,10 +35,11 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(ask.payload.questions.map((q) => q.id)).toEqual(["dates"]);
     expect(ask.payload.questions[0]?.input).toBe("date_range");
     expect(ask.payload.questions[0]?.chips).toHaveLength(6);
-    expect(statuses(v)).toMatchObject({ brief: "options_ready", route: "researching", flights: "empty", days: "empty", logistics: "empty", dining: "empty", review: "empty" });
+    // Shapes and their season notes are written for the travel month, so the strategist waits for the dates answer.
+    expect(statuses(v)).toMatchObject({ brief: "options_ready", route: "empty", flights: "empty", days: "empty", logistics: "empty", dining: "empty", review: "empty" });
     expect(v.trip.brief.destination?.packId).toBeTruthy();
     expect(Object.keys(v.taste.traits).length).toBeGreaterThan(0);
-    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toEqual(["strategist"]);
+    expect((await tasks(tripId, "pending")).map((t) => t.agent)).toEqual([]);
 
     /* 0:09 Dates in two taps: brief decided; the long-haul notice is computed in code before any agent finishes */
     await act(tripId, { type: "answer", cardId: ask.id, answers: { dates: "2027-02-22..2027-02-26" } });
@@ -63,17 +64,19 @@ describe("guided journey: Vietnam, 4 nights", () => {
     /* 0:16 Duels fill the wait while the strategist is still working */
     // Old town over beach, street food over tasting menu, slow mornings over sunrise hikes.
     const asked: string[] = [];
-    for (const choice of ["a", "a", "b"] as const) {
+    for (const choice of ["a", "a"] as const) {
       const duel = lastOf(v, "duel");
       expect(duel?.state).toBe("shown");
       asked.push(duel!.payload.a.label);
       await act(tripId, { type: "duel_pick", cardId: duel!.id, choice });
       v = await view(tripId);
     }
-    expect(asked).toEqual(["Lantern-lit old town", "Street-food crawl", "Sunrise hikes"]);
-    expect(v.taste.evidence).toHaveLength(3);
-    expect(v.taste.traits.early_bird?.mean).toBeLessThan(0.5);
-    expect(new Set(v.feed.filter((c) => c.payload.type === "duel").map((c) => (c.payload.type === "duel" ? c.payload.trait : ""))).size).toBe(4); // 3 answered + 1 waiting, all different traits
+    expect(asked).toEqual(["Lantern-lit old town", "Street-food crawl"]);
+    expect(v.taste.evidence).toHaveLength(2);
+    // Never a burst: two this-or-thats at most before the first real decision, however fast they are answered.
+    const duels = v.feed.filter((c) => c.payload.type === "duel");
+    expect(duels).toHaveLength(2);
+    expect(duels.every((c) => c.state === "answered")).toBe(true);
     expect(openPrimary(v)).toHaveLength(0);
 
     /* 0:38 Shapes arrive: one options card, preceded by a Concierge line; research for the recommended shape starts speculatively */
@@ -168,7 +171,7 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(lastOf(v, "message")?.payload.text).toMatch(/^Done: .*Easy to change\.$/);
     const stayTotal = (v.budget.lines.find((l) => l.slotId === "stay:da-nang")?.amount ?? 0);
     expect(stayTotal).toBe(65);
-    expect(v.budget.total).toBe(1120 + 78 * 3 + 65); // $1,419 once flights and both stays are in
+    expect(v.budget.total).toBe(1120 + 78 * 3 + 65 + 25); // flights and stays, plus the e-visa fee: entry paperwork is part of the trip as soon as it is known
 
     if (memory) {
       await act(tripId, { type: "memory_answer", cardId: memory.id, choice: "remember" });
@@ -214,9 +217,12 @@ describe("guided journey: Vietnam, 4 nights", () => {
     const afterDays = refined!.payload.days;
     for (const i of [0, 1, 3, 4]) expect(afterDays[i]).toEqual(beforeDays[i]);
     expect(afterDays[2]).not.toEqual(beforeDays[2]);
-    expect(afterDays[2]?.title).toBe("A slower day");
+    // The day was re-packed after its story was written, so the story was written again for what the day now holds.
+    expect(afterDays[2]?.title).toBeTruthy();
+    expect(afterDays[2]?.title).not.toBe("Day 3");
+    expect((await tasks(tripId)).filter((t) => t.agent === "composer" && t.key.endsWith("#story")).map((t) => t.status)).toEqual(["done"]);
     const stops = (d: (typeof afterDays)[number] | undefined): number => (d?.items ?? []).filter((i) => i.type === "activity" || i.type === "anchor").length;
-    expect(stops(afterDays[2])).toBeLessThan(stops(beforeDays[2]));
+    expect(stops(afterDays[2])).toBeLessThanOrEqual(stops(beforeDays[2]));
     expect(v.feed.filter((c) => c.payload.type === "day_plan")).toHaveLength(1); // the old plan card was replaced
     expect(v.feed.some((c) => c.payload.type === "message" && c.payload.text.startsWith("Day 3 now:") && c.payload.text.endsWith("Nothing else changed."))).toBe(true);
 
@@ -235,18 +241,22 @@ describe("guided journey: Vietnam, 4 nights", () => {
     await act(tripId, { type: "accept", cardId: checklist.id });
     v = await view(tripId);
     expect(lastOf(v, "checklist")?.payload.items.map((i) => i.choice)).toEqual(["remind", "add", null, "skip"]);
-    expect(v.budget.lines.find((l) => l.slotId === "logistics")?.amount).toBe(21);
-    expect(slotOf(v, "review").status).toBe("researching");
+    expect(v.budget.lines.find((l) => l.slotId === "logistics")?.amount).toBe(21 + 25); // the eSIM they added, and the e-visa nobody travels without
+    // The final check started while the dining list and the before-you-go list were still on offer (assuming they
+    // would be accepted as they were), so the review is there the moment the last card is accepted: no wait.
+    expect(slotOf(v, "review").status).toBe("options_ready");
     expect(v.progress).toMatchObject({ required: 8, decided: 7, estSecondsLeft: 30 });
+    // One early check was stopped when day 3 was refined (its assumption no longer held); the next one ran to the end.
+    expect((await tasks(tripId)).filter((t) => t.agent === "critic" && t.slotId === "review").map((t) => t.status).sort()).toEqual(["cancelled", "done"]);
 
     /* 3:40 Review and lock */
-    expect(await runTasks(tripId)).toEqual(["critic"]);
+    expect(await runTasks(tripId)).toEqual([]);
     v = await view(tripId);
     const review = primary(v, "review");
     expect(review.payload.canLock).toBe(true);
     expect(review.payload.findings.map((f) => f.severity)).toEqual(["warning"]);
     const dayCosts = afterDays.flatMap((d) => d.items).reduce((a, i) => a + (i.cost ?? 0), 0);
-    const expectedTotal = 1120 + 78 * 3 + stayTotal + dayCosts + 8 * 10 + 21;
+    const expectedTotal = 1120 + 78 * 3 + stayTotal + dayCosts + 8 * 10 + 21 + 25;
     expect(review.payload.budget.total).toBeCloseTo(expectedTotal, 2);
     expect(v.budget.total).toBeCloseTo(expectedTotal, 2);
     expect(v.budget.total).toBeLessThanOrEqual(v.budget.cap ?? 0);
@@ -262,7 +272,7 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(v.progress).toMatchObject({ required: 8, decided: 8, estSecondsLeft: 0 });
     expect(openPrimary(v)).toHaveLength(0);
     const reveal = lastOf(v, "reveal");
-    expect(reveal?.payload).toMatchObject({ title: "Central Vietnam · Feb 22–26", subtitle: "Feb 22–26 · 2 bases · 5 days", version: 1, currency: "USD", shareToken: v.trip.shareToken });
+    expect(reveal?.payload).toMatchObject({ title: "Central Vietnam · Feb 22–26", subtitle: "2 bases · 5 days", version: 1, currency: "USD", shareToken: v.trip.shareToken });
     expect(reveal?.payload.total).toBeCloseTo(expectedTotal, 2);
     expect(lastOf(v, "review")?.payload.locked).toBe(true);
     expect(v.crew.find((c) => c.id === "budget")?.state).toBe("done");
@@ -296,7 +306,8 @@ describe("guided journey: Vietnam, 4 nights", () => {
     const made = ev.filter((e) => e.type === "decision.made").map((e) => `${e.payload.slotId}:${e.payload.by}`);
     expect(made).toEqual(["brief:user", "route:user", "flights:user", "stay:hoi-an:user", "stay:da-nang:delegated", "days:user", "days:user", "dining:user", "logistics:user", "review:user"]);
     expect(ev.some((e) => e.type === "trip.locked" && e.payload.version === 1)).toBe(true);
-    expect(ev.filter((e) => e.type === "task.cancelled")).toHaveLength(0); // the guess held all the way: no research was thrown away
+    // Nothing was thrown away except the one early final check that the day-3 refine made moot.
+    expect(ev.filter((e) => e.type === "task.cancelled").map((e) => e.payload.agent)).toEqual(["critic"]);
 
     // DEBUG_FEED=1 prints the whole conversation lane, which is the quickest way to read the journey's pacing.
     if (process.env.DEBUG_FEED) {

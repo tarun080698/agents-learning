@@ -1,11 +1,21 @@
 import { findPack } from "@trip/knowledge";
 import { Brief } from "@trip/protocol";
 import type { Blocker } from "@trip/protocol";
-import { cleanPlaceName, reconcileOrigin } from "./airports";
-import { addDays, diffDays, fmtRange, monthChips, todayIso } from "./dates";
+import { AIRPORTS, cleanPlaceName, reconcileOrigin } from "./airports";
+import { addDays, diffDays, fmtRange, monthChips, monthFromHint, todayIso } from "./dates";
 import { EngineError } from "./errors";
 import { decide, emitCard, isSettled, retireCard, type CardInput } from "./ops";
 import type { TripState } from "./state";
+
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+/** "US" -> "United States". Falls back to the code itself. */
+export function countryName(iso: string): string {
+  try {
+    return REGION_NAMES.of(iso.toUpperCase()) ?? iso;
+  } catch {
+    return iso;
+  }
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -37,6 +47,15 @@ export function normalizeBrief(brief: Brief, prefer: "dates" | "nights" = "dates
     const r = reconcileOrigin(b.origin);
     b.origin = r.airport || r.city ? r : null;
   }
+  // Entry rules depend on the passport. Unless the traveler said otherwise, it is the passport of the country they
+  // fly from, shown as an assumption they can change.
+  const home = b.origin?.airport ? AIRPORTS[b.origin.airport.toUpperCase()]?.country ?? null : null;
+  const assumed = b.assumptions.some((x) => x.field === "passportCountry" && x.source === "default");
+  if (home && (!b.passportCountry || assumed)) {
+    const name = countryName(home);
+    b.passportCountry = name;
+    b.assumptions = [...b.assumptions.filter((x) => x.field !== "passportCountry"), { field: "passportCountry", label: `${name} passport`, confidence: 0.6, source: "default" }];
+  }
   const d = b.dates;
   if (!d.start) d.end = null;
   else if (d.end && d.end > d.start && (prefer === "dates" || b.nights == null)) b.nights = diffDays(d.start, d.end);
@@ -55,6 +74,8 @@ export function mergeBrief(brief: Brief, patch: Record<string, unknown>): Brief 
     if (named("city") && !named("airport")) merged.data.origin.airport = null;
     else if (named("airport") && !named("city")) merged.data.origin.city = null;
   }
+  // A passport the traveler names is stated, not assumed.
+  if (typeof patch.passportCountry === "string" && patch.passportCountry.trim()) merged.data.assumptions = merged.data.assumptions.filter((x) => x.field !== "passportCountry");
   const d = isObj(patch.dates) ? patch.dates : null;
   return normalizeBrief(merged.data, d && d.end != null ? "dates" : "nights");
 }
@@ -71,9 +92,13 @@ export function computeBlockers(brief: Brief): Blocker[] {
 
 type AskQuestion = Extract<CardInput, { type: "ask" }>["questions"][number];
 
-function question(b: Blocker): AskQuestion {
+function question(b: Blocker, brief: Brief): AskQuestion {
   switch (b) {
-    case "dates": return { id: "dates", prompt: "When are you going?", input: "date_range", chips: monthChips(todayIso(), 6) };
+    case "dates": {
+      // A month the traveler already named leads the chips and the question says so.
+      const hinted = monthFromHint(brief.dates.hint, todayIso());
+      return { id: "dates", prompt: hinted && brief.dates.hint ? `Which dates in ${brief.dates.hint.replace(/^./, (c) => c.toUpperCase())}?` : "When are you going?", input: "date_range", chips: monthChips(todayIso(), 6, brief.dates.hint) };
+    }
     case "origin": return { id: "origin", prompt: "Where are you flying from?", input: "text", chips: [] };
     case "destination": return { id: "destination", prompt: "Where would you like to go?", input: "text", chips: [] };
     case "nights": return { id: "nights", prompt: "How many nights?", input: "chips", chips: [3, 4, 5, 7, 10, 14].map((n) => ({ value: String(n), label: `${n} nights` })) };
@@ -99,7 +124,7 @@ export function updateBlockers(s: TripState): void {
   const asked = new Set(live.flatMap((c) => (c.payload.type === "ask" ? c.payload.questions.filter((q) => q.answer == null).map((q) => q.id) : [])));
   const toAsk = missing.filter((m) => !asked.has(m));
   if (live.length === 0 && toAsk.length > 0) {
-    emitCard(s, { type: "ask", title: s.trip.brief.assumptions.length > 0 ? "Assumed · tap to change" : null, assumptions: s.trip.brief.assumptions, questions: toAsk.slice(0, 2).map(question) }, { slotId: "brief", score: { readiness: 1, leverage: 1 } });
+    emitCard(s, { type: "ask", title: s.trip.brief.assumptions.length > 0 ? "Assumed · tap to change" : null, assumptions: s.trip.brief.assumptions, questions: toAsk.slice(0, 2).map((b) => question(b, s.trip.brief)) }, { slotId: "brief", score: { readiness: 1, leverage: 1 } });
   }
 }
 
@@ -108,7 +133,8 @@ export function refreshTitle(s: TripState): void {
   let head = s.meta.titleHead;
   if (!head) return;
   const routeSlot = s.slot("route");
-  const route = routeSlot && (routeSlot.status === "decided" || routeSlot.status === "locked") ? s.option(routeSlot.decision?.optionId) : undefined;
+  // A decided route that is only being re-checked keeps its name in the title.
+  const route = routeSlot && (routeSlot.status === "decided" || routeSlot.status === "locked" || (routeSlot.status === "stale" && routeSlot.decision)) ? s.option(routeSlot.decision?.optionId) : undefined;
   if (route && route.data.kind === "route") {
     // "Central" + "Vietnam" -> "Central Vietnam". Longer or punctuated shape names would make a clumsy title, so they are left out.
     const name = route.data.name.trim();

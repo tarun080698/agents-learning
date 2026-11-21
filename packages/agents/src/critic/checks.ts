@@ -75,14 +75,20 @@ export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
   }
 
   if (scope === "final") {
-    const visa = logistics.find((i) => i.category === "entry" && /visa/i.test(`${i.id} ${i.title}`));
-    if (visa && visa.choice !== "done") {
+    // Only an entry item that says something must be applied for becomes a finding, and it repeats the checklist's own
+    // wording so the review, the checklist and any notice can never disagree.
+    const entry = logistics.find((i) => i.category === "entry" && /\b(e-?visa|visa|eta|esta|k-eta|authori[sz]ation|permit)\b/i.test(`${i.id} ${i.title}`) && !/visa[- ]free|no visa|not (needed|required)|without a visa|could not be confirmed|check before/i.test(`${i.title} ${i.detail}`));
+    if (entry && entry.choice !== "done") {
       findings.push({
         id: "evisa-pending", severity: "warning", slotId: "logistics",
-        title: visa.deadline ? `e-visa by ${shortDate(visa.deadline)}` : "e-visa still to apply for",
-        detail: `Entry needs an approved e-visa before you fly.${visa.deadline ? ` Apply by ${shortDate(visa.deadline)} to leave room for processing.` : ""}${visa.choice === "remind" ? " A reminder is set." : ""}`,
-        fix: null, sources: visa.sources.slice(0, 1),
+        title: `${/e-?visa/i.test(`${entry.id} ${entry.title}`) ? "e-visa" : "Entry paperwork"} ${entry.deadline ? `by ${shortDate(entry.deadline)}` : "still to do"}`,
+        detail: `${entry.title}. ${entry.deadline ? `Apply by ${shortDate(entry.deadline)} to leave room for processing.` : "Do this before you fly."}${entry.choice === "remind" ? " A reminder is set." : ""}`,
+        fix: null, sources: entry.sources.slice(0, 1),
       });
+    }
+    const unconfirmed = logistics.find((i) => i.category === "entry" && /could not be confirmed|unconfirmed|check before booking/i.test(`${i.title} ${i.detail}`));
+    if (unconfirmed && !entry) {
+      findings.push({ id: "entry-unconfirmed", severity: "warning", slotId: "logistics", title: "Entry rules not confirmed", detail: "The entry requirements for your passport could not be confirmed from an official page. Check them before you book flights.", fix: null, sources: unconfirmed.sources.slice(0, 1) });
     }
     const insurance = logistics.find((i) => i.category === "insurance");
     if (insurance && (insurance.choice === "skip" || insurance.choice === null)) {

@@ -3,7 +3,7 @@ import type { AgentInput } from "@trip/protocol";
 import { engine, workerApi } from "../src/index";
 import { intake } from "./fixtures";
 import {
-  USER, act, completeOne, db, events, hasMemory, lastOf, newTrip, openPrimary, optionByTitle, primary, runTasks, slotOf, statuses, tasks, toDates, toStaysDecided, types, view,
+  USER, acceptReshaped, act, completeOne, db, events, hasMemory, lastOf, newTrip, openPrimary, optionByTitle, primary, runTasks, slotOf, statuses, tasks, toDates, toStaysDecided, types, view,
 } from "./helpers";
 
 const T = 60_000;
@@ -127,7 +127,9 @@ describe("staleness", () => {
     const gate = primary(v, "gate");
     expect(gate.payload).toMatchObject({ gate: "change_brief", title: "Move the trip to Mar 1–5?", confirmLabel: "Move dates", accepted: null });
     expect(gate.payload.impact?.reopens.sort()).toEqual(["Flights", "Stay · Da Nang", "Stay · Hoi An"]);
-    expect(gate.payload.impact?.keeps).toEqual(["Route shape"]);
+    // A new month is a quiet season re-check of the route, not a reopening.
+    expect(gate.payload.impact?.rechecks).toContain("Route shape");
+    expect(gate.payload.impact?.keeps).toEqual([]);
     expect(gate.payload.pendingAction).toEqual({ type: "edit_brief", patch: move, confirmed: true });
     expect(v.trip.brief.dates.start).toBe("2027-02-22");
     expect(v.feed.some((c) => c.id === dayCard.id)).toBe(false);
@@ -146,11 +148,11 @@ describe("staleness", () => {
     v = await view(tripId);
     expect(v.trip.brief.dates).toMatchObject({ start: "2027-03-01", end: "2027-03-05" });
     expect(v.trip.title).toBe("Central Vietnam · Mar 1–5");
-    expect(statuses(v)).toMatchObject({ route: "decided", flights: "stale", "stay:hoi-an": "stale", "stay:da-nang": "stale" });
+    expect(statuses(v)).toMatchObject({ route: "stale", flights: "stale", "stay:hoi-an": "stale", "stay:da-nang": "stale" });
     expect(slotOf(v, "flights").decision?.optionId).toBe(picked.flights); // the pick stays visible while it is re-checked
     expect(openPrimary(v)).toHaveLength(0);
     const pending = await tasks(tripId, "pending");
-    expect(pending.map((t) => t.agent)).toEqual(["discovery_scout", "flight_scout", "logistics_officer", "stay_scout", "stay_scout"]);
+    expect(pending.map((t) => t.agent)).toEqual(["discovery_scout", "flight_scout", "logistics_officer", "stay_scout", "stay_scout", "strategist"]);
     expect((pending.find((t) => t.agent === "flight_scout")?.input as AgentInput<"flight_scout">).brief.dates.start).toBe("2027-03-01");
 
     // Same options come back 5% dearer: within 10%, so the decisions are restored without asking.
@@ -165,8 +167,9 @@ describe("staleness", () => {
     expect(moved).toHaveLength(3);
     expect(v.feed.filter((c) => c.payload.type === "options" && c.state === "shown")).toHaveLength(0);
     const ev = await events(tripId);
-    expect(ev.filter((e) => e.type === "decision.restored").map((e) => e.payload.slotId).sort()).toEqual(["flights", "stay:da-nang", "stay:hoi-an"]);
-    expect(ev.filter((e) => e.type === "slot.stale").map((e) => e.payload.slotId).sort()).toEqual(["flights", "stay:da-nang", "stay:hoi-an"]);
+    expect(ev.filter((e) => e.type === "decision.restored").map((e) => e.payload.slotId).sort()).toEqual(["flights", "route", "stay:da-nang", "stay:hoi-an"]);
+    expect(ev.filter((e) => e.type === "slot.stale").map((e) => e.payload.slotId).sort()).toEqual(["flights", "route", "stay:da-nang", "stay:hoi-an"]);
+    expect(slotOf(v, "route").status).toBe("decided");
     // The day plan (not decided yet) was recomposed for the new dates.
     const days = primary(v, "day_plan");
     expect(days.payload.days[0]?.date).toBe("2027-03-01");
@@ -285,7 +288,8 @@ describe("undo, reject, refine", () => {
     expect(slotOf(v, "stay:hoi-an").status).toBe("researching");
     const refined = (await tasks(tripId, "pending")).find((t) => t.agent === "stay_scout")?.input as AgentInput<"stay_scout">;
     expect(refined.constraints).toHaveLength(4);
-    expect(refined.constraints[3]).toBe("cheaper");
+    // The refine is read against the pick that was on the table, so "cheaper" has something to be cheaper than.
+    expect(refined.constraints[3]).toMatch(/^cheaper \(compared with .+: \$\d+ a night/);
   }, T);
 });
 
@@ -441,7 +445,8 @@ describe("every action is handled", () => {
     expect(slotOf(v, "review").status).toBe("empty");
     const other = reopened.payload.optionIds.find((id) => id !== reopened.payload.pickId)!;
     await act(tripId, { type: "choose", slotId: "stay:hoi-an", optionId: other });
-    await runTasks(tripId); // days re-checked for the new stay, then a fresh review
+    await runTasks(tripId); // days re-planned for the new stay: shown again for a yes, then a fresh review
+    expect(await acceptReshaped(tripId, () => runTasks(tripId))).toContain("day_plan");
     v = await view(tripId);
     expect(slotOf(v, "days").status).toBe("decided");
     expect(v.budget.total).not.toBe(lockedTotal);
@@ -566,6 +571,7 @@ describe("intake and review edges", () => {
     const other = flights.payload.optionIds.find((id) => id !== flights.payload.pickId)!;
     await act(tripId, { type: "choose", slotId: "flights", optionId: other });
     await runTasks(tripId);
+    await acceptReshaped(tripId, () => runTasks(tripId));
     v = await view(tripId);
     expect(primary(v, "review").payload.canLock).toBe(true);
     await act(tripId, { type: "lock" });

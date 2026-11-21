@@ -1,5 +1,5 @@
 import { AGENT_META, isMock, isRetryable, runAgent, usageOfError } from "@trip/agents";
-import { configureEngine, createDb, workerApi } from "@trip/engine";
+import { configureEngine, createDb, heartbeatTask, recoverOrphanedTasks, releaseTask, workerApi } from "@trip/engine";
 import { closeToolCache, routes } from "@trip/tools";
 import type postgres from "postgres";
 import { jsonLog, redact, runWorker, type CostRow } from "./loop";
@@ -45,7 +45,14 @@ async function main(): Promise<void> {
   }
 
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
+  // Short visibility timeout, kept alive by the heartbeat: a task whose worker dies is back in the queue within seconds.
+  const vtSeconds = 45;
   try {
+    const recovered = await recoverOrphanedTasks(db).catch((error: unknown) => {
+      jsonLog("worker.recover_failed", { error: redact(error instanceof Error ? error.message : String(error)) });
+      return 0;
+    });
+    if (recovered > 0) jsonLog("worker.recovered", { tasks: recovered });
     await runWorker<Db>({
       db,
       api: workerApi,
@@ -56,10 +63,18 @@ async function main(): Promise<void> {
       recordCost,
       usageOfError,
       extendVisibility,
+      heartbeat: async (d, msg) => {
+        await heartbeatTask(d, msg.taskId);
+        await extendVisibility(d, msg.msgId, vtSeconds);
+      },
+      heartbeatMs: 5_000,
+      release: releaseTask,
       signal: controller.signal,
       concurrency: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 8,
       pollMs: 250,
-      vtSeconds: 180,
+      vtSeconds,
+      // A restart (tsx watch, a deploy) is not worth waiting on a 30-second model call: release and move on.
+      shutdownGraceMs: Number(process.env.WORKER_SHUTDOWN_GRACE_MS ?? 1_000),
     });
   } finally {
     await closeToolCache().catch(() => {});

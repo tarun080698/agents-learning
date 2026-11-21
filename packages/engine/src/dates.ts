@@ -42,9 +42,27 @@ export const monthLabel = (ym: string): string => {
   return `${MONTH_NAMES[(m ?? 1) - 1] ?? ""} ${y ?? ""}`.trim();
 };
 
-/** Quick-pick chips: `n` months starting with the month that is three weeks out. */
-export function monthChips(today: string, n = 6): { value: string; label: string }[] {
-  const first = toDate(addDays(today, 21));
+/** The month a free-text hint names ("late February", "March 2027", "next month"), as "YYYY-MM" on or after today. */
+export function monthFromHint(hint: string | null | undefined, today: string): string | null {
+  const h = (hint ?? "").toLowerCase();
+  if (!h.trim()) return null;
+  const t = toDate(today);
+  const ym = (y: number, m0: number): string => `${y + Math.floor(m0 / 12)}-${String((m0 % 12) + 1).padStart(2, "0")}`;
+  if (/\bnext month\b/.test(h)) return ym(t.getUTCFullYear(), t.getUTCMonth() + 1);
+  if (/\bthis month\b/.test(h)) return ym(t.getUTCFullYear(), t.getUTCMonth());
+  const idx = MONTH_NAMES.findIndex((m) => new RegExp(`\\b${m.slice(0, 3).toLowerCase()}`).test(h));
+  if (idx < 0) return null;
+  const year = h.match(/\b(20\d{2})\b/)?.[1];
+  if (year) return ym(Number(year), idx);
+  // The next time that month comes round (the current month still counts while most of it is ahead).
+  const past = idx < t.getUTCMonth() || (idx === t.getUTCMonth() && t.getUTCDate() > 20);
+  return ym(t.getUTCFullYear() + (past ? 1 : 0), idx);
+}
+
+/** Quick-pick chips: `n` months starting with the month that is three weeks out, or with the month the traveler named. */
+export function monthChips(today: string, n = 6, hint: string | null = null): { value: string; label: string }[] {
+  const hinted = monthFromHint(hint, today);
+  const first = hinted && hinted >= today.slice(0, 7) ? toDate(`${hinted}-01`) : toDate(addDays(today, 21));
   const out: { value: string; label: string }[] = [];
   for (let i = 0; i < n; i++) {
     const d = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + i, 1));
@@ -53,13 +71,28 @@ export function monthChips(today: string, n = 6): { value: string; label: string
   return out;
 }
 
-/** Default start for a month chip: the first Monday in that month that is at least three weeks out. */
-export function defaultStartForMonth(ym: string, today: string): string {
-  const earliest = addDays(today, 21);
-  let d = `${ym}-01`;
+/**
+ * Default start for a month chip, at least three weeks out (two when the whole month is closer than that):
+ * a short break starts on a Friday (a weekend is Friday to Sunday, a long weekend Friday to Monday), anything
+ * longer on a Monday. "early", "mid" and "late" in the hint choose the part of the month.
+ */
+export function defaultStartForMonth(ym: string, today: string, nights: number | null = null, hint: string | null = null): string {
+  const h = (hint ?? "").toLowerCase();
+  const part = /\b(late|end of)\b/.test(h) ? 20 : /\bmid\b/.test(h) ? 10 : 1;
+  const lastOfMonth = addDays(`${ym}-01`, 31).slice(0, 7) === ym ? `${ym}-31` : addDays(`${addDays(`${ym}-01`, 31).slice(0, 7)}-01`, -1);
+  let earliest = addDays(today, 21);
+  if (earliest > addDays(lastOfMonth, -7)) earliest = addDays(today, 14);
+  let d = `${ym}-${String(part).padStart(2, "0")}`;
   if (d < earliest) d = earliest;
+  const want = nights != null && nights <= 3 ? 5 : 1; // Friday for a short break, Monday otherwise
   const dow = toDate(d).getUTCDay(); // 0 = Sunday
-  return addDays(d, (8 - dow) % 7);
+  const start = addDays(d, (want - dow + 7) % 7);
+  // Stay inside the month the traveler picked when a start in it still exists.
+  if (start.slice(0, 7) !== ym) {
+    const back = addDays(start, -7);
+    if (back.slice(0, 7) === ym && back >= addDays(today, 7)) return back;
+  }
+  return start;
 }
 
 export type DatesAnswer = { kind: "range"; start: string; end: string } | { kind: "start"; start: string } | { kind: "month"; month: string };

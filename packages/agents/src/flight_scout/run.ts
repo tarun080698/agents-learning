@@ -3,7 +3,7 @@ import type { AgentInput, AgentOutput, FlightData } from "@trip/protocol";
 import { z } from "zod";
 import { agentLoop, userContent, type RunCtx } from "../claude";
 import { AgentInputError } from "../errors";
-import { addDays, isIsoDate } from "../shared/dates";
+import { addDays, diffDays, isIsoDate, weekdayName } from "../shared/dates";
 import { slug } from "../shared/text";
 import { fxRateTool } from "../shared/tools";
 import { SourceLedger, WireSource } from "../shared/wire";
@@ -51,6 +51,28 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     if (l.durationHours !== null && (l.durationHours > band.max || l.durationHours < band.min)) return `${label}: ${l.durationHours} h is outside ${band.min.toFixed(1)}-${band.max.toFixed(1)} h for ${Math.round(km)} km with ${l.stops} stop(s)`;
     return null;
   };
+  const tzOf = (code: string, p: { lat: number; lng: number } | null): number | null => AIRPORTS[code]?.tz ?? (p ? Math.round(p.lng / 15) : null);
+  const ms = (local: string): number => Date.parse(`${local}:00Z`);
+  /** When both times are given, the duration is what they say (time difference counted), as long as that is believable. */
+  const settle = (l: FlightData["outbound"], a: { lat: number; lng: number } | null, b: { lat: number; lng: number } | null): FlightData["outbound"] => {
+    const tzA = tzOf(l.from, a), tzB = tzOf(l.to, b);
+    if (!l.departLocal || !l.arriveLocal || tzA === null || tzB === null || !a || !b) return l;
+    const elapsed = (ms(l.arriveLocal) - ms(l.departLocal)) / 3_600_000 - (tzB - tzA);
+    const band = durationBand(distanceKm(a, b), l.stops);
+    if (elapsed >= band.min - 1 && elapsed <= band.max + 1 && (l.durationHours === null || Math.abs(elapsed - l.durationHours) > 0.75)) return { ...l, durationHours: Math.round(Math.min(band.max, Math.max(band.min, elapsed)) * 10) / 10 };
+    return l;
+  };
+  /** Same date rules as the engine: land on the first day, leave on the last, with times on both directions. */
+  const dateProblem = (o: FlightData["outbound"], i: FlightData["outbound"]): string | null => {
+    if (!start || !end) return null;
+    if (!o.departLocal || !o.arriveLocal || !i.departLocal || !i.arriveLocal) return "departLocal and arriveLocal are required for both directions (YYYY-MM-DDTHH:MM, local time)";
+    const landed = diffDays(start, o.arriveLocal.slice(0, 10));
+    if (landed !== 0 && !(landed === 1 && o.arriveLocal.slice(11, 16) <= "02:00")) return `outbound lands on ${o.arriveLocal.slice(0, 10)} but must land on ${start}; move the departure by ${-landed} day(s)`;
+    const left = diffDays(end, i.departLocal.slice(0, 10));
+    if (left !== 0 && !(left === 1 && i.departLocal.slice(11, 16) <= "03:00")) return `return departs on ${i.departLocal.slice(0, 10)} but must depart on ${end}`;
+    if (o.departLocal > o.arriveLocal && diffDays(o.departLocal.slice(0, 10), o.arriveLocal.slice(0, 10)) < 0) return "outbound arrives before it departs";
+    return null;
+  };
   ctx.note(`searching ${origin || brief.origin?.city || "home"} to ${entry}${start ? ` around ${start}` : ""}`);
 
   const leg = (l: z.infer<typeof Leg>, from: string, to: string): FlightData["outbound"] => {
@@ -66,7 +88,9 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     content: userContent({
       originAirport: origin || null, originCity: brief.origin?.city ?? null, arrivalAirport: entry, departureAirport: exit,
       destination: brief.destination?.query ?? null, firstBase: route.bases[0]?.name ?? null, lastBase: route.bases[route.bases.length - 1]?.name ?? null,
-      tripStart: start, tripEnd: end, dateHint: brief.dates.hint, nights: brief.nights, travelers: brief.travelers, budgetLevel: brief.budget.level,
+      landOn: start, returnOn: end, landOnWeekday: start ? weekdayName(start) : null, returnOnWeekday: end ? weekdayName(end) : null, nights: brief.nights, travelers: brief.travelers, budgetLevel: brief.budget.level,
+      request: brief.rawPrompt, avoid: brief.hard.avoid, mustDo: brief.hard.mustDo,
+      utcOffsets: Object.fromEntries([origin, entry, exit].filter((c) => AIRPORTS[c]).map((c) => [c, AIRPORTS[c]!.tz])),
       routeCheck: {
         outbound: outFacts ? { greatCircleKm: outFacts.km, expectedNonstopHours: outFacts.nonstopHours, minHours: outFacts.minHours, maxHoursByStops: outFacts.maxHoursByStops, maxStops: outFacts.maxStops, maxDetour: outFacts.detourLimit } : null,
         inbound: backFacts ? { greatCircleKm: backFacts.km, expectedNonstopHours: backFacts.nonstopHours, minHours: backFacts.minHours, maxHoursByStops: backFacts.maxHoursByStops, maxStops: backFacts.maxStops, maxDetour: backFacts.detourLimit } : null,
@@ -84,23 +108,37 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
       for (const c of w.candidates) {
         const sources = ledger.stamp(c.sources, { strict: ledger.sawWebResults });
         if (sources.length === 0 || !(c.priceTotalUsd > 0)) continue;
-        const outbound = leg(c.outbound, from, entry), inbound = leg(c.inbound, exit, from);
-        const problem = legProblem(outbound, home, there, "outbound") ?? legProblem(inbound, back, home, "return");
+        const outbound = settle(leg(c.outbound, from, entry), home, there), inbound = settle(leg(c.inbound, exit, from), back, home);
+        const problem = legProblem(outbound, home, there, "outbound") ?? legProblem(inbound, back, home, "return") ?? dateProblem(outbound, inbound);
         if (problem) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" ${problem}`);
           continue;
         }
+        const vague = [outbound.airline, inbound.airline].find((a) => !a || /^(varies|various|mixed|multiple|several|any|unknown|cheapest)\b/i.test(a));
+        if (vague !== undefined) {
+          problems.push(`"${c.title.trim() || c.summary.trim()}" names no airline for one direction; give the carrier that flies it`);
+          continue;
+        }
+        if (outbound.durationHours === null || inbound.durationHours === null) {
+          problems.push(`"${c.title.trim() || c.summary.trim()}" has no durationHours`);
+          continue;
+        }
+        // The card line is written in code so it is short and always matches the data; the reasoning lives in the title and the fare.
+        const shape = (l: FlightData["outbound"]): string => (l.stops === 0 ? "Nonstop" : `${l.stops} stop${l.stops === 1 ? "" : "s"} via ${l.via.join(", ")}`);
+        const carriers = outbound.airline === inbound.airline ? outbound.airline ?? "" : `${outbound.airline} / ${inbound.airline}`;
+        const summary = `${shape(outbound) === shape(inbound) ? shape(outbound) : `${shape(outbound)} out, ${shape(inbound).toLowerCase()} back`} · ${carriers}`.slice(0, 80);
         const data: FlightData = {
-          kind: "flights", summary: c.summary.trim(), outbound, inbound,
+          kind: "flights", summary, outbound, inbound,
           price: { amount: Math.round(c.priceTotalUsd), currency: "USD", basis: "total", freshness: "estimate", checkedAt: ctx.now },
           baggageNote: c.baggageNote.trim() || null,
         };
         let id = `flight-${from}-${entry}-${slug([...outbound.via, outbound.airline ?? "direct"].join("-")) || "option"}`.toLowerCase();
         for (let n = 2; ids.has(id); n++) id = `${id.replace(/-\d+$/, "")}-${n}`;
         ids.add(id);
-        candidates.push({ id, title: c.title.trim() || data.summary, data, sources });
+        const title = c.title.trim();
+        candidates.push({ id, title: title && title.length <= 60 && !/^(cheapest|best|fastest)\b[^·]*$/i.test(title) ? title : data.summary, data, sources });
       }
-      if (candidates.length === 0 && problems.length > 0) throw new Error(`Every candidate breaks the sanity rules for this route:\n- ${problems.slice(0, 6).join("\n- ")}\nReturn itineraries a person would actually fly (see routeCheck in the input): the real nonstop or one-stop options with their true total duration.`);
+      if (candidates.length === 0 && problems.length > 0) throw new Error(`Every candidate breaks the rules for this route:\n- ${problems.slice(0, 6).join("\n- ")}\nReturn itineraries a person would actually fly (see routeCheck in the input): the real nonstop or one-stop options with their true total duration, local departure and arrival times, landing on ${start ?? "the trip's first day"} and leaving on ${end ?? "its last day"}.`);
       if (candidates.length === 0) throw new Error("No usable candidates: each needs a positive priceTotalUsd and at least one source URL that web_search or web_fetch returned in this run.");
       return { candidates: candidates.slice(0, 6) };
     },

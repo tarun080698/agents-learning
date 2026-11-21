@@ -2,6 +2,7 @@ import type { AgentInput, AgentOutput, Source, StayData } from "@trip/protocol";
 import { dedupeByName, estimateMinutes, photoUrl, places, routes } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
+import { weekdayName } from "../shared/dates";
 import { resolvePack } from "../shared/pack";
 import { normalize, slug } from "../shared/text";
 import { PlaceRegistry, fxRateTool, placeForModel, placesSearchTool } from "../shared/tools";
@@ -11,7 +12,9 @@ import { SYSTEM } from "./prompt";
 const Wire = z.object({
   areaNote: z.string(),
   candidates: z.array(z.object({
-    placeId: z.string(), area: z.string(), pricePerNightUsd: z.number(), priceBasis: z.string(), facts: z.array(z.string()), traitTags: WireTags, sources: z.array(WireSource),
+    placeId: z.string(), area: z.string(), pricePerNightUsd: z.number(), priceLowUsd: z.number(), priceHighUsd: z.number(),
+    priceFrom: z.enum(["property_page", "area_typical", "price_level"]).describe("property_page: a page about this property showed a rate for this season; area_typical: typical rates for this class of property in this area and month; price_level: reasoned from Google's price level and rating only"),
+    priceBasis: z.string(), facts: z.array(z.string()), traitTags: WireTags, sources: z.array(WireSource),
   })),
 });
 type Candidate = AgentOutput<"stay_scout">["candidates"][number];
@@ -29,7 +32,7 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
   // First look is deterministic: what Places has around the base. The model usually needs nothing more.
   let nearby: ReturnType<typeof placeForModel>[] = [];
   try {
-    const found = await withRunTools(ctx, () => places.searchText({ query: `best places to stay in ${base.name}${country ? `, ${country}` : ""}`, near: center, radiusM: 4_000, includedType: "lodging", minRating: 4, maxResults: 20 }, { signal: ctx.signal }));
+    const found = await withRunTools(ctx, () => places.searchText({ query: `best places to stay in ${base.name}${country ? `, ${country}` : ""}`, near: center, radiusM: 5_000, includedType: "lodging", minRating: 4, maxResults: 20 }, { signal: ctx.signal }));
     registry.add(found);
     nearby = found.filter((p) => p.businessStatus !== "CLOSED_PERMANENTLY").map(placeForModel);
   } catch {
@@ -51,16 +54,27 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
       if (excluded.some((x) => name.includes(x) || x.includes(name))) continue;
       if (!(c.pricePerNightUsd > 0)) continue;
       const maps: Source[] = place.googleMapsUri ? [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }] : [];
-      const sources = [...maps, ...ledger.stamp(c.sources, { strict: true })].slice(0, 4);
+      const own: Source[] = place.websiteUri ? [{ url: place.websiteUri, title: `${place.name} (official site)`, retrievedAt: ctx.now }] : [];
+      const sources = [...maps, ...own, ...ledger.stamp(c.sources, { strict: true })].slice(0, 4);
       if (sources.length === 0) continue;
+      // The rate is an estimate and says so in one line: where it comes from and the range it could fall in.
+      const amount = Math.round(c.pricePerNightUsd);
+      const low = c.priceLowUsd > 0 && c.priceLowUsd <= amount ? Math.round(c.priceLowUsd) : Math.round(amount * 0.85);
+      const high = c.priceHighUsd >= amount ? Math.round(c.priceHighUsd) : Math.round(amount * 1.2);
+      const method = c.priceFrom === "property_page" ? "from a rate listed for this property" : c.priceFrom === "area_typical" ? `typical for this kind of place in ${c.area.trim() || base.name} on these dates` : "worked out from its price level and rating";
+      const rateFact = `Estimated $${low}-$${high} a night, ${method}; check the live rate before booking`;
       const data: StayData = {
         kind: "stay", baseId: base.id, placeId: place.placeId, name: place.name, area: c.area.trim() || base.name, lat: place.lat, lng: place.lng,
         rating: place.rating, reviewCount: place.reviewCount,
-        price: { amount: Math.round(c.pricePerNightUsd), currency: "USD", basis: "per_night", freshness: "estimate", checkedAt: ctx.now },
+        price: { amount, currency: "USD", basis: "per_night", freshness: "estimate", checkedAt: ctx.now },
         walkMinToCenter: estimateMinutes(place, center, "WALK"),
-        facts: [...c.facts.map((f) => f.trim()).filter(Boolean).slice(0, 4), `Rate: ${c.priceBasis.trim() || "estimate"}`],
-        photos: place.photoRefs.slice(0, 3).map((ref) => photoUrl(ref)), traitTags: toTraitTags(c.traitTags), bookingUrl: place.googleMapsUri,
+        facts: [...c.facts.map((f) => f.trim()).filter(Boolean).slice(0, 4), rateFact],
+        photos: place.photoRefs.slice(0, 3).map((ref) => photoUrl(ref)), traitTags: toTraitTags(c.traitTags),
+        // Book on the property's own site when Google lists one, else a hotel search for the name and dates.
+        bookingUrl: place.websiteUri ?? `https://www.google.com/travel/search?q=${encodeURIComponent(`${place.name} ${base.name} ${input.checkIn} to ${input.checkOut}`)}`,
       };
+      // The rate has to be believable for this destination and party: far outside the band is a misread, not a bargain.
+      if (budgetPerNight.max > 0 && (amount < budgetPerNight.min * 0.5 || amount > budgetPerNight.max * 3)) continue;
       candidates.push({ id: `stay-${base.id}-${slug(place.name)}`, title: place.name, data, sources });
     }
     const unique = dedupeByName(candidates.map((c) => ({ ...c, name: c.data.name }))).map(({ name: _name, ...c }) => c).slice(0, 8);
@@ -74,11 +88,11 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
 
   const out = await agentLoop({
     agent: "stay_scout", run: ctx, system: SYSTEM, wire: Wire, toOutput, maxTurns: 4,
-    tools: [placesSearchTool(registry), fxRateTool], web: { searches: 2, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
+    tools: [placesSearchTool(registry), fxRateTool], web: { searches: 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
     content: userContent({
       base: { id: base.id, name: base.name, nights: base.nights, lat: base.lat, lng: base.lng, why: base.why, country },
       areas: packBase?.areas ?? null, baseCharacter: packBase?.character ?? null,
-      checkIn: input.checkIn, checkOut: input.checkOut, budgetPerNightUsd: budgetPerNight,
+      checkIn: input.checkIn, checkOut: input.checkOut, checkInWeekday: weekdayName(input.checkIn), nights: base.nights, budgetPerNightUsd: budgetPerNight, budgetLevel: brief.budget.level, request: brief.rawPrompt,
       travelers: brief.travelers, pace: brief.pace, interests: brief.interests, hard: brief.hard,
       taste: Object.fromEntries(Object.entries(input.taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
       constraints: input.constraints, excludeNames: input.excludeNames, nearbyStays: nearby,
@@ -92,6 +106,7 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
     out.candidates.forEach((c, i) => {
       const m = minutes[i]?.[0];
       if (typeof m === "number" && Number.isFinite(m)) c.data.walkMinToCenter = m;
+      if ((c.data.walkMinToCenter ?? 0) > 180) c.data.walkMinToCenter = null;
     });
   } catch {
     // keep the estimate
@@ -101,6 +116,18 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
   if (cap) {
     const within = out.candidates.filter((c) => (c.data.walkMinToCenter ?? 999) <= cap);
     if (within.length > 0) out.candidates = within;
+  }
+  // A refine that compares ("closer", "cheaper") carries what it is compared with: only options that really beat it stay.
+  const wish = input.constraints.join(" ");
+  const refWalk = wish.match(/a (\d{1,3})-minute walk from the centre/);
+  if (refWalk && /\b(closer|nearer|more central|central|centre|center)\b/i.test(wish)) {
+    const closer = out.candidates.filter((c) => (c.data.walkMinToCenter ?? 999) < Number(refWalk[1]));
+    if (closer.length > 0) out.candidates = closer;
+  }
+  const refPrice = wish.match(/compared with [^:]+: \$([\d,]+) a night/);
+  if (refPrice && /\b(cheaper|less expensive|lower price|save)\b/i.test(wish)) {
+    const cheaper = out.candidates.filter((c) => c.data.price.amount < Number(refPrice[1]!.replace(/,/g, "")));
+    if (cheaper.length > 0) out.candidates = cheaper;
   }
   if (budgetPerNight.max > 0) {
     const affordable = out.candidates.filter((c) => c.data.price.amount <= budgetPerNight.max * 1.5);

@@ -3,15 +3,15 @@ import type { AgentOutput, OptionData, Source } from "@trip/protocol";
 import { reconcileOrigin } from "./airports";
 import { algos, inputsHash } from "./algos";
 import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief";
-import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, diningSummary, fallbackSource } from "./cards";
+import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, currentBudget, diningSummary, fallbackSource } from "./cards";
 import type { Ranked } from "./contracts";
-import { applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
+import { NARRATE, applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
 import { EngineError } from "./errors";
 import { checkFlight, flightCheckContext, screenFlights } from "./flights";
 import { clearOptions, decide, emitCard, retireSlotCards, say } from "./ops";
-import { normalizeRoles, rankSlot } from "./ranking";
+import { honestRoles, normalizeRoles, rankSlot } from "./ranking";
 import { applyAction } from "./reducer";
-import { curatorKey, kindOf, rejectedNames, routeKey, workingRoute } from "./slots";
+import { chosenOption, curatorKey, kindOf, rejectedNames, routeKey, workingRoute } from "./slots";
 import type { OptionRec, SlotRec, TaskRec, TripState } from "./state";
 import { taskKey } from "./tasks";
 import { becauseFor, money } from "./text";
@@ -132,7 +132,8 @@ function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist"
 
   if (slot.status === "stale" && prior && old && old.data.kind === "route") {
     const key = routeKey(old.data);
-    const same = cands.find((c) => c.data.name === prior.name && routeKey(c.data) === key);
+    // The same bases, nights and airports are the same route, whatever this run happened to call it.
+    const same = cands.find((c) => c.data.name === prior.name && routeKey(c.data) === key) ?? cands.find((c) => routeKey(c.data) === key);
     if (same) {
       old.data = same.data; old.title = same.title; old.sources = same.sources;
       const r = ranked.find((x) => x.id === same.id);
@@ -160,6 +161,9 @@ function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist"
   insertOptions(s, slot, cands, ranked, because, task);
   slot.status = "options_ready";
   buildOptionsCard(s, "route");
+  // When the request itself is a stretch, the traveler hears it before choosing, next to the alternatives on the card.
+  const caution = (out.caution ?? "").trim();
+  if (caution) emitNotice(s, `route-caution:${inputsHash({ c: caution })}`, { severity: "warning", title: "A tight fit, honestly", detail: caution });
 }
 
 /** A price move of more than this share is worth telling the traveler about. */
@@ -186,7 +190,7 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
     cands = screen.kept;
   }
 
-  const ranked = normalizeRoles(rankSlot(s, slot.slotId, cands));
+  const ranked = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, cands)), cands);
   const because = (c: Cand): string => becauseFor(c.data, s.taste);
   const label = s.slotMeta(slot.slotId).label;
   const prior = s.slotMeta(slot.slotId).prior;
@@ -212,7 +216,9 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
       // Same option (price within 10%, or any price on a re-check before locking): keep the decision and refresh its facts in place.
       const r = ranked.find((x) => x.id === same.id);
       const newPrice = priceOf(same.data);
-      old.data = same.data; old.title = same.title; old.sources = same.sources.length > 0 ? same.sources : old.sources;
+      // A price re-check refreshes the price only: the schedule the days were planned around stays as agreed.
+      old.data = prior.recheck && old.data.kind === "flights" && same.data.kind === "flights" ? { ...same.data, outbound: old.data.outbound, inbound: old.data.inbound, summary: old.data.summary } : same.data;
+      old.title = prior.recheck ? old.title : same.title; old.sources = same.sources.length > 0 ? same.sources : old.sources;
       old.scores = r?.scores ?? old.scores; old.because = because(same) || old.because; old.srcId = same.id; old.role = r?.role ?? null;
       restore(same);
       s.event("decision.restored", { slotId: slot.slotId, optionId: old.id, price: newPrice, was: prior.amount, recheck: Boolean(prior.recheck) });
@@ -353,8 +359,11 @@ function onFood(s: TripState, task: TaskRec, out: AgentOutput<"food_scout">): vo
   };
   s.options.push(opt);
   s.event("options.proposed", { slotId: "dining", optionIds: [opt.id], agent: task.agent });
-  if (wasStale && prior) {
-    // Days moved under a decided dining list: refresh it quietly.
+  const before = s.option(prior?.optionId);
+  const samePlaces = (a: OptionData | undefined, b: OptionData): boolean =>
+    !!a && a.kind === "dining" && b.kind === "dining" && a.picks.map((p) => `${p.dayIndex}:${p.meal}:${p.placeId ?? p.name}`).sort().join("|") === b.picks.map((p) => `${p.dayIndex}:${p.meal}:${p.placeId ?? p.name}`).sort().join("|");
+  if (wasStale && prior && samePlaces(before?.data, opt.data)) {
+    // Days moved under a decided dining list and the same places still fit: refresh it quietly.
     const old = [...s.cards].reverse().find((c) => c.payload.type === "dining" && c.state === "answered");
     if (old && old.payload.type === "dining") { old.payload.optionId = opt.id; old.payload.picks = out.picks; old.payload.summary = diningSummary(opt, out.summary); }
     decide(s, slot, { optionId: opt.id, by: prior.by, reason: prior.reason, quiet: true });
@@ -363,12 +372,19 @@ function onFood(s: TripState, task: TaskRec, out: AgentOutput<"food_scout">): vo
   }
   slot.status = "options_ready";
   slot.decision = null;
+  if (wasStale && prior) {
+    // A decided list is never swapped silently: the new one is offered for a yes.
+    s.slotMeta("dining").prior = null;
+    s.event("slot.reopened", { slotId: "dining", reason: "changed_upstream" });
+    buildDiningCard(s, opt, diningSummary(opt, out.summary), { pre: "Your days changed, so I matched the meals to them again. Have a look." });
+    return;
+  }
   buildDiningCard(s, opt, diningSummary(opt, out.summary));
 }
 
 function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void {
   const known = new Set(s.slots.map((x) => x.slotId));
-  const findings = out.findings.map((f) => Finding.parse(f)).map((f) => (known.has(f.slotId) ? f : { ...f, slotId: task.slotId ?? "review" }));
+  let findings = out.findings.map((f) => Finding.parse(f)).map((f) => (known.has(f.slotId) ? f : { ...f, slotId: task.slotId ?? "review" }));
   if (task.slotId === "days") {
     const opt = s.optionsOf("days").filter((o) => o.status === "proposed").pop();
     if (!opt || opt.data.kind !== "days" || task.key !== criticDaysKey(opt.data.days)) return;
@@ -377,6 +393,16 @@ function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void
   }
   const slot = s.slot("review");
   if (!isCurrent(task, slot)) return;
+  // The check may have started before the traveler went through the checklist: what they chose there since wins.
+  const checklist = chosenOption(s, "logistics");
+  const items = checklist && checklist.data.kind === "logistics" ? checklist.data.items : [];
+  const insured = items.some((i) => i.category === "insurance" && (i.choice === "add" || i.choice === "done"));
+  const entryDone = items.filter((i) => i.category === "entry").every((i) => i.choice === "done") && items.some((i) => i.category === "entry");
+  findings = findings.filter((f) => !(f.id === "insurance-skipped" && insured) && !(f.id === "evisa-pending" && entryDone) && f.id !== "over-budget");
+  const now = currentBudget(s);
+  if (now.cap !== null && now.total > now.cap) {
+    findings.push(Finding.parse({ id: "over-budget", severity: "warning", slotId: "review", title: `${money(now.total - now.cap)} over budget`, detail: `The plan totals ${money(now.total)} against a cap of ${money(now.cap)}. Stays are the easiest place to save.`, fix: null, sources: [] }));
+  }
   s.meta.findings.final = findings;
   slot.status = "options_ready";
   buildReviewCard(s, findings);
@@ -412,8 +438,10 @@ export function applyFailure(s: TripState, task: TaskRec, error: string): void {
       say(s, "Sorry, I couldn't work that out. Use the buttons on the card, or try saying it another way.");
       return;
     case "composer": {
-      const hash = task.key.split(":").slice(2).join(":");
-      if (s.meta.days?.hash === hash) applyComposer(s, hash, fallbackNarrative(s));
+      // Either pass failing leaves the plan with plain, true titles rather than no plan.
+      const key = task.key.split(":").slice(2).join(":");
+      const hash = key.endsWith(NARRATE) ? key.slice(0, -NARRATE.length) : key;
+      if (s.meta.days?.hash === hash) applyComposer(s, key, fallbackNarrative(s));
       return;
     }
     case "critic": {

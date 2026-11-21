@@ -14,11 +14,14 @@ Per discovery:
 - detail: two sentences: what it is and why now, ending with the question that offers it ("Add a lantern boat to your first night?"). Write it for the traveler: nothing about your sources, the pack, your method or what you could not confirm.
 - baseId: one of the route's base ids. suggestedDayIndex: the 0-based day of the trip it fits best (day 0 is arrival; bases are visited in order for their nights); for a dated event, the day it happens.
 - bestTime, durationMin (time it takes), priceUsd per person (0 free, -1 unknown).
+- startsAt / endsAt ("HH:MM"): the hours within which it happens, when it has them. A river dyeing that starts around 10:00 is startsAt "09:30", endsAt "12:00" (arrive early, stay for it); a nightly lantern ritual from dusk is "17:30" to "21:30". The visit is scheduled inside these hours, so get them right; use "" for both when any time of day works.
 - placeId: copied exactly from a Places result, or "" when it has no single venue.
 - ${TAGS_GUIDE}
 - sources: at least one page that supports it, from the pack or from web results in this run.
 
 Never work out a lunar-calendar or other movable date yourself. Say that a dated event happens (or just missed) only when the pack or a page you read in this run gives the date.
+
+Fit the party: with children, only things a young child enjoys and can stay up for; nothing the traveler said to avoid. Each discovery must be something that actually runs on its suggested day and at that time of year.
 
 Return an empty list rather than something weak or unverified. Best first.
 

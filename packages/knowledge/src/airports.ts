@@ -307,6 +307,7 @@ export const AIRPORTS: Record<string, Airport> = {
   AMD: a("Ahmedabad", "IN", 23.0772, 72.6347, 5.5),
   PNQ: a("Pune", "IN", 18.5821, 73.9197, 5.5),
   GOI: a("Goa", "IN", 15.3801, 73.8333, 5.5),
+  GOX: a("Goa", "IN", 15.7443, 73.8606, 5.5),
   COK: a("Kochi", "IN", 10.151, 76.4008, 5.5),
   TRV: a("Thiruvananthapuram", "IN", 8.4819, 76.92, 5.5),
   JAI: a("Jaipur", "IN", 26.8242, 75.8122, 5.5),

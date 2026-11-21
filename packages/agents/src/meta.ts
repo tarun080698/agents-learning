@@ -38,7 +38,7 @@ export const AGENT_META: Record<AgentId, AgentMeta> = {
   },
   strategist: {
     name: "Route Strategist", persona: "Thinks in nights, distances and seasons.",
-    model: "claude-opus-5-5", effort: "high", fast: true, timeoutMs: 45_000, tools: ["places_search", "climate", "web_search"], maxSearches: 2, maxFetches: 0, mockDelayFactor: 1,
+    model: "claude-opus-5-5", effort: "high", fast: true, timeoutMs: 60_000, tools: ["climate", "web_search"], maxSearches: 2, maxFetches: 0, mockDelayFactor: 1,
   },
   composer: {
     name: "Itinerary Composer", persona: "Choreographer. Clusters by neighborhood, respects jet lag and energy.",
@@ -70,7 +70,7 @@ export const AGENT_META: Record<AgentId, AgentMeta> = {
   },
   critic: {
     name: "Critic", persona: "Red team. Assumes the plan is broken until proven otherwise.",
-    model: "claude-opus-5-5", effort: "high", fast: false, timeoutMs: 60_000, tools: [], maxSearches: 0, maxFetches: 0, mockDelayFactor: 1,
+    model: "claude-opus-5-5", effort: "high", fast: true, timeoutMs: 60_000, tools: [], maxSearches: 0, maxFetches: 0, mockDelayFactor: 1,
   },
   memory_keeper: {
     name: "Memory Keeper", persona: "Archivist. Never saves a guess silently.",

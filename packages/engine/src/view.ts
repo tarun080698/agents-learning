@@ -1,6 +1,7 @@
 import { CREW } from "@trip/protocol";
 import type { CrewStatus, MapFeature, TripOption, TripSummary, TripView } from "@trip/protocol";
 import { AIRPORTS } from "./airports";
+import { mergeDining } from "./algos/meals";
 import { currentBudget } from "./cards";
 import { isMock } from "./mode";
 import { PRIMARY, isActive, isLocked, isSettled } from "./ops";
@@ -132,6 +133,16 @@ export function buildView(s: TripState): TripView {
     if (o) options[id] = optionToProtocol(o);
   }
 
+  // Once dining is decided the day plan reads as one plan: each meal is named after the place chosen for it.
+  const diningOpt = chosenOption(s, "dining");
+  const daysOpt = chosenOption(s, "days");
+  if (diningOpt && diningOpt.data.kind === "dining" && daysOpt && daysOpt.data.kind === "days") {
+    const merged = mergeDining(daysOpt.data.days, diningOpt.data.picks);
+    const o = options[daysOpt.id];
+    if (o && o.data.kind === "days") options[daysOpt.id] = { ...o, data: { ...o.data, days: merged } };
+    for (const c of feed) if (c.payload.type === "day_plan" && c.payload.optionId === daysOpt.id) c.payload = { ...c.payload, days: merged };
+  }
+
   const budget = currentBudget(s);
   const progress = progressOf(s);
   const remaining = progress.required - progress.decided;
@@ -148,7 +159,7 @@ export function buildView(s: TripState): TripView {
     taste: s.taste,
     map: mapFeatures(s),
     progress: { ...progress, estSecondsLeft: isLocked(s) ? 0 : remaining * 30 },
-    mock: isMock(),
+    mock: s.meta.mock ?? isMock(),
   };
 }
 

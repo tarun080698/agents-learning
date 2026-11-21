@@ -38,6 +38,8 @@ export const StrategistOut = z.object({
   shapes: z.array(z.object({ id: z.string(), title: z.string(), data: RouteData, sources: z.array(Source).min(1) })).min(2).max(3),
   recommendedId: z.string(),
   because: z.string(),
+  /** Optional: said plainly when the request is a stretch (two far-apart cities in three days), with the workable alternative. */
+  caution: z.string().nullable().optional(),
 });
 
 /* ---- scouts ---- */
@@ -73,6 +75,8 @@ export const Discovery = z.object({
   id: z.string(), title: z.string(), detail: z.string(), image: z.string().nullable().default(null),
   baseId: z.string(), suggestedDayIndex: z.number().int(), bestTime: Activity.shape.bestTime, durationMin: z.number().int(),
   location: LatLng.nullable().default(null), price: Price.nullable().default(null), traitTags: TraitTags, sources: z.array(Source).min(1),
+  /** Optional: when it actually happens ("10:00"-"12:00" for a parade, "17:30"-"21:30" for a nightly ritual), so it is scheduled then. */
+  openHours: z.object({ open: z.string(), close: z.string() }).nullable().optional(),
 });
 export type Discovery = z.infer<typeof Discovery>;
 export const DiscoveryScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData });

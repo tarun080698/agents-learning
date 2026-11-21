@@ -3,6 +3,7 @@ import { fx, isOfficialSource, weather } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { addDays, isIsoDate, monthName, monthOf } from "../shared/dates";
+import { AIRPORTS, nearestAirport } from "@trip/knowledge";
 import { resolvePack } from "../shared/pack";
 import { slug } from "../shared/text";
 import { climateTool, fxRateTool } from "../shared/tools";
@@ -22,12 +23,31 @@ const ADVICE: Record<string, [string, string]> = {
   uk: ["https://www.gov.uk/foreign-travel-advice", "GOV.UK foreign travel advice"],
   ca: ["https://travel.gc.ca/travelling/advisories", "Government of Canada travel advice"],
   au: ["https://www.smartraveller.gov.au/destinations", "Smartraveller (Australian Government)"],
+  in: ["https://www.mea.gov.in/", "Ministry of External Affairs, Government of India"],
+  ie: ["https://www.ireland.ie/en/dfa/overseas-travel/advice/", "Ireland Department of Foreign Affairs travel advice"],
+  nz: ["https://www.safetravel.govt.nz/destinations", "SafeTravel (New Zealand Government)"],
 };
+/**
+ * The traveler's own government's page for this destination, where its address follows a fixed pattern (UK, US).
+ * It states in one place whether a visa is needed, for how long one may stay and how long the passport must be valid.
+ */
+function adviceUrlFor(passport: string | null, destination: string | null): string | null {
+  const p = (passport ?? "").toLowerCase();
+  const d = (destination ?? "").trim();
+  if (!d) return null;
+  if (/united kingdom|\buk\b|\bgb\b|britain|british/.test(p)) return `https://www.gov.uk/foreign-travel-advice/${d.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "")}/entry-requirements`;
+  if (/united states|\busa?\b|america/.test(p)) return `https://travel.state.gov/content/travel/en/international-travel/International-Travel-Country-Information-Pages/${d.replace(/[^A-Za-z]+/g, "")}.html`;
+  return null;
+}
+
 function adviceFor(passport: string | null): [string, string] {
   const p = (passport ?? "").toLowerCase();
-  if (/united kingdom|\buk\b|britain|british/.test(p)) return ADVICE.uk!;
-  if (/canad/.test(p)) return ADVICE.ca!;
-  if (/austral/.test(p)) return ADVICE.au!;
+  if (/united kingdom|\buk\b|\bgb\b|britain|british/.test(p)) return ADVICE.uk!;
+  if (/canad|\bca\b/.test(p)) return ADVICE.ca!;
+  if (/austral|\bau\b/.test(p)) return ADVICE.au!;
+  if (/\bindia\b|\bin\b/.test(p)) return ADVICE.in!;
+  if (/ireland|\bie\b/.test(p)) return ADVICE.ie!;
+  if (/new zealand|\bnz\b/.test(p)) return ADVICE.nz!;
   return ADVICE.us!;
 }
 
@@ -37,6 +57,17 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
   const start = isIsoDate(brief.dates.start) ? brief.dates.start : null;
   const end = isIsoDate(brief.dates.end) ? brief.dates.end : start && brief.nights ? addDays(start, brief.nights) : null;
   const first = route.bases[0]!;
+  // Domestic is decided in code from the airports: same country at both ends means no border is crossed.
+  const homeCountry = AIRPORTS[(brief.origin?.airport ?? "").toUpperCase()]?.country ?? null;
+  // An airport the table does not know still sits in a country: the nearest one we do know tells us which.
+  const countryAt = (code: string, base: { lat: number; lng: number } | undefined): string | null =>
+    AIRPORTS[code.toUpperCase()]?.country ?? (base ? AIRPORTS[nearestAirport(base, 300)?.iata ?? ""]?.country ?? null : null);
+  const destCountry = countryAt(route.entryAirport, first);
+  const exitCountry = countryAt(route.exitAirport, route.bases[route.bases.length - 1]);
+  const domestic = !!homeCountry && !!destCountry && homeCountry === destCountry;
+  const regionName = (iso: string | null): string | null => (iso ? new Intl.DisplayNames(["en"], { type: "region" }).of(iso) ?? null : null);
+  const destName = regionName(destCountry) ?? brief.destination?.country ?? null;
+  const countries = [...new Set([destCountry, exitCountry].filter((c): c is string => !!c && c !== homeCountry))].map((c) => regionName(c) ?? c);
   const ledger = new SourceLedger(ctx.now);
   ctx.note(`checking entry rules for ${brief.passportCountry ?? "your"} passport`);
 
@@ -56,7 +87,12 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
     agent: "logistics_officer", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 5, tools: [climateTool, fxRateTool], onUrls: (urls) => ledger.addWeb(urls),
     content: userContent(
       {
-        destination: brief.destination, passportCountry: brief.passportCountry, originAirport: brief.origin?.airport ?? null, originCity: brief.origin?.city ?? null,
+        tripType: domestic ? "domestic" : "international", homeCountry, destinationCountry: destCountry,
+        destination: brief.destination, passportCountry: brief.passportCountry, passportAssumed: brief.assumptions.some((a) => a.field === "passportCountry" && a.source === "default"),
+        officialAdvice: domestic ? null : adviceFor(brief.passportCountry ?? homeCountry),
+        countriesEntered: domestic ? [] : countries,
+        adviceUrl: domestic ? null : adviceUrlFor(brief.passportCountry ?? homeCountry, destName),
+        adviceUrls: domestic ? [] : countries.map((c) => adviceUrlFor(brief.passportCountry ?? homeCountry, c)).filter((u): u is string => !!u), originAirport: brief.origin?.airport ?? null, originCity: brief.origin?.city ?? null,
         tripStart: start, tripEnd: end, travelMonth: start ? monthName(monthOf(start)) : null, travelers: brief.travelers, arrivalAirport: route.entryAirport, departureAirport: route.exitAirport,
         bases: route.bases.map((b) => ({ name: b.name, nights: b.nights })), hard: brief.hard,
         typicalWeather: climate ? { place: first.name, ...climate } : null, forecast: forecast?.days ?? null, exchangeRate: rate,
@@ -68,7 +104,9 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
       const ids = new Set<string>();
       let entryConfirmed = false;
       for (const it of w.items) {
-        const official = it.category === "entry" || it.category === "health";
+        // A domestic trip crosses no border: visa, customs, currency-exchange and roaming items do not belong on its list.
+        if (domestic && (/\b(e-?visa|visa|immigration|customs|passport validity|exchange rate|currency exchange|esim|roaming)\b/i.test(it.title) || it.category === "connectivity")) continue;
+        const official = !domestic && (it.category === "entry" || it.category === "health");
         let sources = ledger.stamp(it.sources, { strict: ledger.sawWebResults || official });
         if (official) {
           // Entry and health rules stand only on official pages; anything else is dropped rather than softened.
@@ -81,16 +119,16 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
         for (let n = 2; ids.has(id); n++) id = `${slug(it.id) || slug(it.title)}-${n}`;
         ids.add(id);
         items.push({
-          id, category: it.category, title: it.title.trim(), detail: it.detail.trim(), deadline: isIsoDate(it.deadline) ? it.deadline.slice(0, 10) : null,
+          id, category: it.category, title: it.title.trim(), detail: it.detail.trim(), deadline: isIsoDate(it.deadline) && it.deadline.slice(0, 10) >= ctx.now.slice(0, 10) ? it.deadline.slice(0, 10) : null,
           cost: it.costUsd >= 0 ? Math.round(it.costUsd * 100) / 100 : null, choices: [...new Set(it.choices)], choice: null, sources,
         });
       }
-      if (!entryConfirmed) {
+      if (!entryConfirmed && !domestic) {
         const [url, title] = adviceFor(brief.passportCountry);
         items.unshift({
           id: "entry-rules", category: "entry", title: "Entry rules · check before booking",
-          detail: `Entry requirements for ${brief.destination?.country ?? brief.destination?.query ?? "this destination"} could not be confirmed from an official page during planning. Check your government's travel advice and the destination's immigration site before you book.`,
-          deadline: start ? addDays(start, -21) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [{ url, title, retrievedAt: ctx.now }],
+          detail: `Entry requirements for ${countries.join(" and ") || brief.destination?.country || brief.destination?.query || "this destination"} could not be confirmed from an official page during planning. Check your government's travel advice and the destination's immigration site before you book.`,
+          deadline: start && addDays(start, -21) > ctx.now.slice(0, 10) ? addDays(start, -21) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [{ url, title, retrievedAt: ctx.now }],
         });
       }
       if (items.length === 0) throw new Error("No usable items: every item needs at least one source URL from the input or from web_search / web_fetch results in this run.");

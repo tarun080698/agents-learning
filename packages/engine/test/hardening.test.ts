@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentInput } from "@trip/protocol";
 import { configureEngine, engine, workerApi } from "../src/index";
 import { ROUTE_CHECK_PREFIX } from "../src/airports";
-import { USER, act, db, events, lastOf, newTrip, openPrimary, optionByTitle, primary, runTasks, slotOf, statuses, tasks, toDates, toStaysDecided, view, type View } from "./helpers";
+import { USER, acceptReshaped, act, db, events, lastOf, newTrip, openPrimary, optionByTitle, primary, runTasks, slotOf, statuses, tasks, toDates, toStaysDecided, view, type View } from "./helpers";
 
 const T = 120_000;
 
@@ -20,6 +20,11 @@ async function toReview(tripId: string): Promise<View> {
 }
 
 const dayCost = (v: View): number => v.budget.lines.find((l) => l.slotId === "days")?.amount ?? 0;
+/** What the scheduled activities cost the party (transfers are priced per car and do not scale with it). */
+const activityCost = (v: View): number => {
+  const o = v.options[slotOf(v, "days").decision?.optionId ?? ""];
+  return o && o.data.kind === "days" ? o.data.days.flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? i.cost ?? 0 : 0), 0) : 0;
+};
 
 describe("flight sanity checks in the journey", () => {
   it("re-runs the scout once with the rejection reasons, then fails the slot with a way forward; bring-your-own still reaches lock", async () => {
@@ -196,8 +201,12 @@ describe("everything stays editable", () => {
     expect(statuses(v)).toMatchObject({ "stay:hoi-an": "decided", "stay:da-nang": "decided", days: "decided" });
     const ev = await events(tripId);
     expect(ev.filter((e) => e.type === "slot.stale").map((e) => e.payload.slotId)).toEqual(["flights"]);
-    // One new task in total: the flight search. No stay, day-plan or logistics work was redone.
-    expect((await tasks(tripId)).length).toBe(tasksBefore + 1);
+    // One new search in total: the flights. No stay, day-plan or logistics work was redone (the final check, which
+    // reads the whole plan, may already have started again for the new flights).
+    const added = (await tasks(tripId)).length - tasksBefore;
+    expect(added).toBeGreaterThanOrEqual(1);
+    expect(added).toBeLessThanOrEqual(2);
+    expect((await tasks(tripId)).filter((t) => ["stay_scout", "composer", "logistics_officer", "food_scout", "strategist", "experience_curator"].includes(t.agent) && t.status === "pending")).toEqual([]);
   }, T);
 
   it("changing the travelers re-prices flights, stays, activities and the budget", async () => {
@@ -208,7 +217,7 @@ describe("everything stays editable", () => {
     await act(tripId, { type: "accept", cardId: primary(v, "day_plan").id });
     await runTasks(tripId);
     v = await view(tripId);
-    const solo = { flights: v.budget.lines.find((l) => l.slotId === "flights")?.amount, hoiAn: v.budget.lines.find((l) => l.slotId === "stay:hoi-an")?.amount, days: dayCost(v), cap: v.budget.cap };
+    const solo = { flights: v.budget.lines.find((l) => l.slotId === "flights")?.amount, hoiAn: v.budget.lines.find((l) => l.slotId === "stay:hoi-an")?.amount, days: dayCost(v), activities: activityCost(v), cap: v.budget.cap };
     expect(solo).toMatchObject({ flights: 1120, hoiAn: 234, cap: 2000 });
     expect(solo.days).toBeGreaterThan(0);
 
@@ -237,7 +246,8 @@ describe("everything stays editable", () => {
     expect(v.budget.cap).toBe(8000);
     // The day plan was re-checked quietly and every per-person price now counts four times.
     expect(slotOf(v, "days").status).toBe("decided");
-    expect(dayCost(v)).toBeCloseTo(solo.days * 4, 2);
+    expect(activityCost(v)).toBeCloseTo(solo.activities * 4, 2);
+    expect(dayCost(v)).toBeGreaterThan(solo.days);
     const days = lastOf(v, "day_plan");
     const oldTown = days?.payload.days.flatMap((d) => d.items).find((i) => i.activityId === "old-town-walk");
     expect(oldTown?.cost).toBe(20); // $5 a head
@@ -291,8 +301,15 @@ describe("everything stays editable", () => {
     const tpe = optionByTitle(v, card.payload.optionIds, "via TPE");
     await act(tripId, { type: "choose", slotId: "flights", optionId: tpe.id });
     await runTasks(tripId);
+    // The later landing reshapes day one: the changed plan comes back for a yes instead of being swapped silently.
     v = await view(tripId);
-    // The later landing reshapes day one; the plan is re-checked without asking again.
+    const reshaped = primary(v, "day_plan");
+    expect(v.feed.some((c) => c.payload.type === "message" && /changed with what you just updated/.test(c.payload.text))).toBe(true);
+    expect(slotOf(v, "days")).toMatchObject({ status: "options_ready", decision: null });
+    await act(tripId, { type: "accept", cardId: reshaped.id });
+    await runTasks(tripId);
+    await acceptReshaped(tripId, () => runTasks(tripId));
+    v = await view(tripId);
     expect(statuses(v)).toMatchObject({ flights: "decided", days: "decided", dining: "decided" });
     expect(primary(v, "review").payload.canLock).toBe(true);
     expect(v.budget.lines.find((l) => l.slotId === "flights")?.amount).toBe(940);
@@ -450,10 +467,12 @@ describe("price re-check before locking (real mode)", () => {
       }
       v = await view(tripId);
       const days = primary(v, "day_plan").payload.days;
-      // Lands 10:40, an hour to clear the airport, then the measured 37 minutes (the distance estimate would say 55).
-      expect(days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:40", end: "12:17", note: "About 37 min from the airport." });
+      // Lands 10:40, an hour to clear the airport, then the measured 37-minute drive made door to door (x1.2 + 10 = 55).
+      expect(days[0]?.items[1]).toMatchObject({ type: "transfer", start: "11:40", end: "12:35" });
+      expect(days[0]?.items[1]?.note).toContain("About 55 min from the airport, door to door");
+      expect(days[0]?.items[1]?.note).toContain("leave your bags at the stay");
       const last = days[days.length - 1]?.items ?? [];
-      expect(last[last.length - 1]?.note).toContain("About 37 min to the airport.");
+      expect(last[last.length - 1]?.note).toContain("Leave for the airport (about 55 min).");
     } finally {
       configureEngine({ transferMinutes: null });
     }

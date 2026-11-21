@@ -1,9 +1,10 @@
 import type { Activity, AgentOutput, DayPlan, Finding, FlightData, Price, RouteData, Source, StayData } from "@trip/protocol";
+import { AIRPORTS } from "./airports";
 import { algos, inputsHash } from "./algos";
 import { buildDayPlanCard, fallbackSource } from "./cards";
-import { allActivities, composerIn, criticIn, likelyStays } from "./context";
+import { allActivities, composerIn, criticIn, declinedActivityIds, likelyStays, poolTwin } from "./context";
 import { clearOptions, decide, say } from "./ops";
-import { asFlights, likelyOption, workingRoute } from "./slots";
+import { asFlights, daysSignature, likelyOption, workingRoute } from "./slots";
 import type { OptionRec, SolverHints, TripState } from "./state";
 import { ensureTask, taskKey } from "./tasks";
 import { frag, plural } from "./text";
@@ -46,13 +47,38 @@ function measuredTransfers(s: TripState, route: RouteData, flights: FlightData |
   };
 }
 
+const LATE_DINNER: Record<string, [lunch: number, dinner: number]> = {
+  ES: [13 * 60 + 30, 20 * 60 + 30], PT: [13 * 60, 19 * 60 + 30], IT: [13 * 60, 19 * 60 + 30], GR: [13 * 60, 19 * 60 + 30], FR: [12 * 60 + 30, 19 * 60 + 30],
+  AR: [13 * 60, 20 * 60 + 30], TR: [12 * 60 + 30, 19 * 60 + 30], HR: [12 * 60 + 30, 19 * 60 + 30], BR: [12 * 60 + 30, 19 * 60 + 30], MX: [13 * 60, 19 * 60 + 30],
+};
+const SLOW_MORNINGS = /slow morning|late start|lazy morning|sleep(ing)? in|lie[- ]ins?|not (a |an )?(morning|early)|no early (start|morning)|nothing (too )?early/i;
+
+/**
+ * When this traveler's day starts and when this destination eats. Slow mornings (said in the request, or learned
+ * twice over from their choices) start at 10:00; a relaxed pace or children start at 09:00. Dinner follows the
+ * country's habit, pulled earlier for children.
+ */
+export function dayRhythm(s: TripState, route: RouteData): { dayStartMin: number; lunchStartMin: number; dinnerStartMin: number } {
+  const brief = s.trip.brief;
+  const said = `${brief.rawPrompt} ${brief.interests.join(" ")} ${brief.hard.avoid.join(" ")} ${brief.hard.mustDo.join(" ")} ${(s.meta.slots.days?.constraints ?? []).join(" ")}`;
+  const lark = s.taste.traits.early_bird;
+  const slow = SLOW_MORNINGS.test(said) || (!!lark && lark.mean <= 0.3 && lark.uncertainty <= 0.35);
+  const kids = brief.travelers.children > 0;
+  const dayStartMin = slow ? 10 * 60 : kids || brief.pace === "relaxed" ? 9 * 60 : 8 * 60;
+  const country = AIRPORTS[route.entryAirport.trim().toUpperCase()]?.country ?? "";
+  const [lunch, dinner] = LATE_DINNER[country] ?? [12 * 60, 18 * 60 + 30];
+  return { dayStartMin, lunchStartMin: lunch, dinnerStartMin: kids ? Math.min(dinner, 18 * 60 + 30 + (dinner > 19 * 60 ? 30 : 0)) : dinner };
+}
+
 /** Runs the solver with the trip's accumulated hints plus any extra ones. */
 export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints> = {}): { days: DayPlan[]; unusedActivityIds: string[] } {
   const brief = s.trip.brief;
   const sticky = s.meta.daysHints;
   const activities = allActivities(s);
   const known = new Set(activities.map((a) => a.id));
-  const anchors = s.meta.discovery.accepted.filter((d) => known.has(d.id)).map((d) => ({ activityId: d.id, dayIndex: d.suggestedDayIndex }));
+  // An accepted find is an anchor on its suggested day; when the pool already holds the same thing, that entry is the anchor.
+  const anchors = s.meta.discovery.accepted.map((d) => ({ activityId: poolTwin(s, d)?.id ?? d.id, dayIndex: d.suggestedDayIndex })).filter((x) => known.has(x.activityId));
+  const declined = declinedActivityIds(s).filter((id) => !anchors.some((x) => x.activityId === id));
   const pin = [...sticky.pin, ...(extra.pin ?? [])].filter((p) => known.has(p.activityId));
   const flights = asFlights(likelyOption(s, "flights"));
   const stays: StayData[] = likelyStays(s, route);
@@ -65,9 +91,12 @@ export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints
     anchors,
     pace: brief.pace ?? "moderate",
     energyBudgetByDay: numericKeys({ ...sticky.energyBudgetByDay, ...(extra.energyBudgetByDay ?? {}) }),
-    drop: [...new Set([...sticky.drop, ...(extra.drop ?? [])])],
+    drop: [...new Set([...sticky.drop, ...(extra.drop ?? []), ...declined])],
     pin,
     airportTransferMin: measuredTransfers(s, route, flights),
+    // Not in the public contract: the party size (per-seat transfer costs) and the rhythm of the day for this
+    // traveler and this place (slow mornings, when the destination eats).
+    ...({ partySize: brief.travelers.adults + brief.travelers.children, ...dayRhythm(s, route) } as object),
   });
   return { days: withGroupCosts(solved.days, activities, brief.travelers.adults + brief.travelers.children), unusedActivityIds: solved.unusedActivityIds };
 }
@@ -95,16 +124,68 @@ export function heuristicHints(text: string, dayIndex: number | null): SolverHin
   return hints;
 }
 
-function narrate(days: DayPlan[], out: ComposerOut, only: number | null): DayPlan[] {
+const partOfDay = (start: string): string => (start < "12:00" ? "Morning" : start < "17:00" ? "Afternoon" : "Evening");
+
+/** A plain, always-true line for a day, built from its items: used when the written summary no longer matches them. */
+export function describeDay(d: DayPlan): string {
+  const stops = d.items.filter((i) => i.type === "activity" || i.type === "anchor");
+  const arrival = d.items.find((i) => i.type === "arrival");
+  const departure = d.items.find((i) => i.type === "departure");
+  const parts: string[] = [];
+  if (arrival) parts.push(`You land at ${arrival.start}`);
+  for (const part of ["Morning", "Afternoon", "Evening"]) {
+    const names = stops.filter((i) => partOfDay(i.start) === part).map((i) => i.title);
+    if (names.length > 0) parts.push(`${part}: ${names.join(", then ")}`);
+  }
+  if (departure) parts.push(`Leave for the airport at ${departure.start}`);
+  if (parts.length === 0) return "A free day with nothing fixed.";
+  return `${parts.join(". ")}.`;
+}
+
+/**
+ * True when a written summary still describes the day: every clock time it mentions belongs to one of the day's
+ * items, and it names no activity that is not on that day. The solver may re-pack after the text was written.
+ */
+export function summaryHolds(summary: string, d: DayPlan, allNames: string[]): boolean {
+  const clock = new Set(d.items.flatMap((i) => [i.start, i.end]).map((t) => t.replace(/^0/, "")));
+  for (const m of summary.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
+    if (!clock.has(`${Number(m[1])}:${m[2]}`)) return false;
+  }
+  const here = new Set(d.items.map((i) => i.title.toLowerCase()));
+  const text = ` ${words(summary).join(" ")} `;
+  const present = new Set(d.items.flatMap((i) => words(i.title)));
+  for (const name of allNames) {
+    const n = name.toLowerCase();
+    if (here.has(n)) continue;
+    if (n.length >= 6 && summary.toLowerCase().includes(n)) return false;
+    // Two consecutive words of a stop that is not on this day ("My Son", "Tra Que", "Marble Mountains") give it away,
+    // unless the same pair also belongs to something that is here (the town's own name, a shared landmark).
+    const w = words(name);
+    for (let i = 0; i + 1 < w.length; i++) {
+      const a = w[i] ?? "", b = w[i + 1] ?? "";
+      if (GENERIC.has(a) || GENERIC.has(b) || (present.has(a) && present.has(b))) continue;
+      if (text.includes(` ${a} ${b} `)) return false;
+    }
+  }
+  return true;
+}
+
+const words = (t: string): string[] => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+const GENERIC = new Set(["the", "a", "an", "of", "on", "in", "at", "to", "and", "by", "for", "with", "old", "town", "city", "night", "market", "museum", "beach", "walk", "tour", "afternoon", "morning", "evening", "day", "trip", "visit", "class", "village", "river", "foot"]);
+
+function narrate(days: DayPlan[], out: ComposerOut, only: number | null, allNames: string[] = []): DayPlan[] {
   return days.map((d) => {
     const fallbackTitle = d.title?.trim() ? d.title : `Day ${d.index + 1}`;
     if (only != null && d.index !== only) return { ...d, title: fallbackTitle };
     const n = out.days.find((x) => x.index === d.index);
     if (!n) return { ...d, title: fallbackTitle };
+    const written = n.summary.trim();
+    // Text that names a time or a stop this day does not have is replaced by a plain line that is always true.
+    const holds = written !== "" && summaryHolds(written, d, allNames) && summaryHolds(n.title, d, allNames);
     return {
       ...d,
-      title: n.title.trim() || fallbackTitle,
-      summary: n.summary.trim() || d.summary,
+      title: holds ? n.title.trim() || fallbackTitle : fallbackTitle,
+      summary: holds ? written : describeDay(d),
       items: d.items.map((it) => ({ ...it, note: n.itemNotes[it.id] ?? it.note })),
     };
   });
@@ -147,14 +228,26 @@ const mergeHints = (a: SolverHints, b: SolverHints | null | undefined): SolverHi
 };
 
 /** Composer result: apply solver hints by re-solving, merge the narrative, store the plan, send it to the Critic. */
-export function applyComposer(s: TripState, hash: string, out: ComposerOut): void {
+/** Suffix of the task that only writes the story for a schedule the solver has already re-packed. */
+export const NARRATE = "#story";
+const stopsOf = (d: DayPlan | undefined): string => (d ? d.items.filter((i) => i.type !== "meal").map((i) => `${i.activityId ?? i.type}@${i.start}`).join("|") : "");
+
+export function applyComposer(s: TripState, key: string, out: ComposerOut): void {
   const dm = s.meta.days;
   const slot = s.slot("days");
   const R = workingRoute(s);
+  const storyOnly = key.endsWith(NARRATE);
+  const hash = storyOnly ? key.slice(0, -NARRATE.length) : key;
   if (!dm || !slot || !R || dm.hash !== hash || slot.inputsHash !== hash) return;
-
   let days: DayPlan[];
-  if (dm.refine && dm.refine.dayIndex != null && dm.base) {
+  const names = allActivities(s).map((x) => x.name);
+  const seen = dm.schedule;
+  if (storyOnly) {
+    // Second pass: the schedule is final; only titles, summaries and notes are taken, never new hints, and only for
+    // the days that moved. Every other day keeps the words the traveler has already read.
+    const moved = new Set(dm.storyDays ?? []);
+    days = dm.schedule.map((d) => (moved.has(d.index) ? narrate([d], out, d.index, names)[0] ?? d : d));
+  } else if (dm.refine && dm.refine.dayIndex != null && dm.base) {
     // One-day refine: every other day is pinned and copied over untouched.
     const idx = dm.refine.dayIndex;
     const hints = out.solverHints ?? heuristicHints(dm.refine.text, idx);
@@ -165,7 +258,7 @@ export function applyComposer(s: TripState, hash: string, out: ComposerOut): voi
     const solved = solve(s, R.data, { energyBudgetByDay: energy, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: [...pins, ...hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId))] });
     const fresh = solved.days.find((d) => d.index === idx);
     const cleaned = fresh ? { ...fresh, items: fresh.items.filter((i) => !i.activityId || !elsewhere.has(i.activityId)) } : null;
-    days = dm.base.map((d) => (d.index === idx && cleaned ? narrate([cleaned], out, idx)[0] ?? cleaned : d));
+    days = dm.base.map((d) => (d.index === idx && cleaned ? narrate([cleaned], out, idx, names)[0] ?? cleaned : d));
     s.meta.daysHints = mergeHints(s.meta.daysHints, { energyBudgetByDay: energy, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId)) });
   } else {
     let schedule = dm.schedule;
@@ -174,11 +267,28 @@ export function applyComposer(s: TripState, hash: string, out: ComposerOut): voi
       s.meta.daysHints = mergeHints(s.meta.daysHints, hints);
       schedule = solve(s, R.data).days;
     }
-    days = narrate(schedule, out, null);
+    days = narrate(schedule, out, null, names);
   }
 
   const used = new Set(days.flatMap((d) => d.items.map((i) => i.activityId).filter((x): x is string => !!x)));
   const unused = allActivities(s).map((a) => a.id).filter((id) => !used.has(id));
+  if (!storyOnly && !dm.storyAsked) {
+    // The solver re-packed after the story was written (hints, a refine): days whose stops moved get a fresh story
+    // for what they now hold, so a title can never describe a day that no longer exists. One extra, short call.
+    const moved = days.filter((d) => stopsOf(d) !== stopsOf(seen.find((x) => x.index === d.index)));
+    if (moved.length > 0) {
+      const plain = days.map((d) => (moved.includes(d) ? { ...d, title: `Day ${d.index + 1}`, summary: describeDay(d) } : d));
+      const again = ensureTask(s, { agent: "composer", slotId: "days", hash: `${hash}${NARRATE}`, input: composerIn(s, R.data, plain, null), speculative: slot.speculative });
+      if (again === "created" || again === "revived" || again === "active") {
+        dm.schedule = plain;
+        dm.unused = unused;
+        dm.storyAsked = true;
+        dm.storyDays = moved.map((d) => d.index);
+        return;
+      }
+      days = plain;
+    }
+  }
   dm.schedule = days;
   dm.unused = unused;
 
@@ -220,7 +330,22 @@ export function finishDays(s: TripState, findings: Finding[]): void {
       const card = buildDayPlanCard(s, opt, findings, {}, "answered");
       decide(s, slot, { optionId: opt.id, by: prior.by, reason: prior.reason, card, quiet: true });
     } else {
-      // Quiet re-check after an upstream change: refresh the plan in place.
+      const before = s.option(prior.optionId);
+      const was = before && before.data.kind === "days" ? before.data.days : null;
+      const changed = was ? opt.data.days.filter((d) => { const o = was.find((x) => x.index === d.index); return !o || daysSignature([o]) !== daysSignature([d]); }).map((d) => d.index + 1) : [];
+      if (was && (changed.length > 0 || was.length !== opt.data.days.length)) {
+        // The plan the traveler agreed to no longer holds as it was: it is never swapped silently. Show what moved.
+        s.slotMeta("days").prior = null;
+        slot.decision = null;
+        slot.status = "options_ready";
+        dm.refine = null;
+        dm.base = null;
+        s.event("slot.reopened", { slotId: "days", reason: "changed_upstream", days: changed });
+        const which = changed.length === 0 ? "The day plan" : changed.length <= 3 ? `Day ${changed.join(" and day ")}` : `${changed.length} days`;
+        buildDayPlanCard(s, opt, findings, { pre: `${which} changed with what you just updated. Have a look before it goes back into the plan.` });
+        return;
+      }
+      // Quiet re-check after an upstream change that left the days as they were: refresh in place.
       const old = [...s.cards].reverse().find((c) => c.payload.type === "day_plan" && c.state === "answered");
       if (old && old.payload.type === "day_plan") { old.payload.optionId = opt.id; old.payload.days = opt.data.days; old.payload.findings = findings; }
       decide(s, slot, { optionId: opt.id, by: prior.by, reason: prior.reason, quiet: true });

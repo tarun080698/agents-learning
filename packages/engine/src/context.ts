@@ -1,4 +1,4 @@
-import { findPack } from "@trip/knowledge";
+import { AIRPORTS, findPack, nightlyBand } from "@trip/knowledge";
 import type { AgentInput, Brief, DayPlan, DestinationPack, RouteData, StayData } from "@trip/protocol";
 import { algos } from "./algos";
 import { ROUTE_CHECK_PREFIX } from "./airports";
@@ -82,14 +82,18 @@ export const flightScoutIn = (s: TripState, route: RouteData): AgentInput<"fligh
   ],
 });
 
-const BAND: Record<Brief["budget"]["level"], { min: number; max: number }> = { low: { min: 15, max: 60 }, mid: { min: 40, max: 140 }, high: { min: 120, max: 450 } };
+/** The nightly band for this trip: by the destination country's cost level, the budget level and the size of the party. */
+export function stayBand(brief: Brief, route: RouteData): { min: number; max: number } {
+  const country = AIRPORTS[route.entryAirport.toUpperCase()]?.country ?? null;
+  return nightlyBand(country, brief.budget.level, brief.travelers);
+}
 
 export function stayScoutIn(s: TripState, route: RouteData, baseId: string): AgentInput<"stay_scout"> | null {
   const w = stayWindow(s.trip.brief, route, baseId);
   if (!w) return null;
   const slotId = staySlotId(baseId);
   return {
-    brief: s.trip.brief, taste: s.taste, base: w.base, checkIn: w.checkIn, checkOut: w.checkOut, budgetPerNight: BAND[s.trip.brief.budget.level],
+    brief: s.trip.brief, taste: s.taste, base: w.base, checkIn: w.checkIn, checkOut: w.checkOut, budgetPerNight: stayBand(s.trip.brief, route),
     constraints: [...(s.meta.slots[slotId]?.constraints ?? [])], excludeNames: rejectedNames(s, slotId),
   };
 }
@@ -116,11 +120,48 @@ export function composerIn(s: TripState, route: RouteData, schedule: DayPlan[], 
   };
 }
 
-/** Curated pool plus accepted discoveries (as anchors the solver plans around). */
+const NAME_NOISE = new Set(["the", "a", "an", "of", "on", "in", "at", "to", "and", "by", "for", "with", "tour", "ride", "visit", "trip", "experience"]);
+const nameTokens = (name: string): Set<string> =>
+  new Set(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)).filter((w) => w.length > 1 && !NAME_NOISE.has(w)));
+
+/** Two names for the same thing ("Lantern boats on the Hoai River" / "Hoai River lantern boat"). */
+export function sameThing(a: string, b: string, ignore: string[] = []): boolean {
+  // Words every name in a town shares (the town itself) say nothing about whether two things are the same.
+  const skip = new Set(ignore.flatMap((n) => [...nameTokens(n)]));
+  const x = new Set([...nameTokens(a)].filter((t) => !skip.has(t)));
+  const y = new Set([...nameTokens(b)].filter((t) => !skip.has(t)));
+  if (x.size === 0 || y.size === 0) return false;
+  let shared = 0;
+  for (const t of x) if (y.has(t)) shared++;
+  const small = Math.min(x.size, y.size);
+  return shared >= 2 ? shared / small >= 0.5 : small === 1 && shared === 1 && x.size === y.size;
+}
+
+const baseNames = (s: TripState): string[] => s.options.flatMap((o) => (o.data.kind === "route" ? o.data.bases.map((b) => b.name) : []));
+
+/** The pool activity an accepted find duplicates, when the curated pool already holds the same thing. */
+export function poolTwin(s: TripState, d: { id: string; title: string; baseId?: string }): AgentInput<"composer">["activities"][number] | null {
+  const pool = s.meta.activities?.items ?? [];
+  return pool.find((a) => a.id === d.id) ?? pool.find((a) => (!d.baseId || a.baseId === d.baseId) && sameThing(a.name, d.title, baseNames(s))) ?? null;
+}
+
+/** Pool activity ids the traveler turned down as a discovery. */
+export function declinedActivityIds(s: TripState): string[] {
+  const declined = s.meta.discovery.declined ?? [];
+  if (declined.length === 0) return [];
+  const accepted = new Set(s.meta.discovery.accepted.map((d) => d.id));
+  const out: string[] = [];
+  for (const d of declined) {
+    if (accepted.has(d.id)) continue;
+    for (const a of s.meta.activities?.items ?? []) if (a.id === d.id || sameThing(a.name, d.title, baseNames(s))) out.push(a.id);
+  }
+  return [...new Set(out)];
+}
+
+/** Curated pool plus accepted discoveries (as anchors the solver plans around). A find the pool already holds is not added twice. */
 export function allActivities(s: TripState): AgentInput<"composer">["activities"] {
   const pool = s.meta.activities?.items ?? [];
-  const ids = new Set(pool.map((a) => a.id));
-  const extra = s.meta.discovery.accepted.filter((d) => !ids.has(d.id)).map((d) => discoveryActivity(s, d));
+  const extra = s.meta.discovery.accepted.filter((d) => !poolTwin(s, d)).map((d) => discoveryActivity(s, d));
   return [...pool, ...extra];
 }
 
@@ -129,13 +170,13 @@ function discoveryActivity(s: TripState, d: TripState["meta"]["discovery"]["acce
   const base = route && route.data.kind === "route" ? route.data.bases.find((b) => b.id === d.baseId) : undefined;
   return {
     id: d.id, baseId: d.baseId, placeId: null, name: d.title, blurb: d.detail, lat: d.location?.lat ?? base?.lat ?? 0, lng: d.location?.lng ?? base?.lng ?? 0,
-    durationMin: d.durationMin, bestTime: d.bestTime, openDays: null, openHours: null, price: d.price, needsBooking: false, priority: 1, energy: 0.3,
+    durationMin: d.durationMin, bestTime: d.bestTime, openDays: null, openHours: d.openHours ?? null, price: d.price, needsBooking: false, priority: 1, energy: 0.3,
     indoor: false, photos: d.image ? [d.image] : [], traitTags: d.traitTags, sources: d.sources,
   };
 }
 
-export function criticIn(s: TripState, route: RouteData, scope: "days" | "final", days: DayPlan[]): AgentInput<"critic"> {
-  const dining = chosenOption(s, "dining");
+export function criticIn(s: TripState, route: RouteData, scope: "days" | "final", days: DayPlan[], assume = false): AgentInput<"critic"> {
+  const dining = chosenOption(s, "dining") ?? (assume ? likelyOption(s, "dining") : null);
   const logistics = chosenOption(s, "logistics") ?? likelyOption(s, "logistics");
   const budget = algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
   return {

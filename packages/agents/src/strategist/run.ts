@@ -1,11 +1,12 @@
 import type { AgentInput, AgentOutput, DestinationPack, RouteData, Source } from "@trip/protocol";
+import { AIRPORTS, distanceKm } from "@trip/knowledge";
 import { places } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, structuredCall, userContent, withRunTools, type RunCtx } from "../claude";
 import { monthName, monthOf } from "../shared/dates";
 import { resolvePack, sourcesForBase } from "../shared/pack";
 import { slug } from "../shared/text";
-import { PlaceRegistry, climateTool, placesSearchTool } from "../shared/tools";
+import { climateTool } from "../shared/tools";
 import { SourceLedger, WireSource, WireTags, toTraitTags } from "../shared/wire";
 import { SYSTEM_NO_PACK, SYSTEM_WITH_PACK } from "./prompt";
 
@@ -15,7 +16,10 @@ const WireShape = z.object({
   entryAirport: z.string(), exitAirport: z.string(), seasonNote: z.string(), highlights: z.array(z.string()), pros: z.array(z.string()), cons: z.array(z.string()),
   traitTags: WireTags, sources: z.array(WireSource),
 });
-const Wire = z.object({ shapes: z.array(WireShape), recommendedId: z.string(), because: z.string() });
+const Wire = z.object({
+  shapes: z.array(WireShape), recommendedId: z.string(), because: z.string(),
+  caution: z.string().describe('"" when the request is comfortable. Otherwise one or two plain sentences on why it is a stretch and what the workable alternative is.'),
+});
 type Shape = AgentOutput<"strategist">["shapes"][number];
 
 function packContext(pack: DestinationPack): Record<string, unknown> {
@@ -36,7 +40,6 @@ export async function run(input: AgentInput<"strategist">, ctx: RunCtx): Promise
   const nights = Math.max(1, brief.nights ?? 4);
   const month = brief.dates.start ? monthOf(brief.dates.start) : null;
   const ledger = new SourceLedger(ctx.now);
-  const registry = new PlaceRegistry();
   const task = {
     brief: { ...brief, nights }, travelMonth: month ? monthName(month) : null,
     taste: Object.fromEntries(Object.entries(taste.traits).map(([k, v]) => [k, { mean: Math.round(v.mean * 100) / 100, uncertainty: Math.round(v.uncertainty * 100) / 100 }])),
@@ -58,6 +61,14 @@ export async function run(input: AgentInput<"strategist">, ctx: RunCtx): Promise
       const entry = s.entryAirport.trim().toUpperCase(), exit = s.exitAirport.trim().toUpperCase();
       if (!/^[A-Z]{3}$/.test(entry) || !/^[A-Z]{3}$/.test(exit)) problems.push(`shape "${s.name}": airports must be IATA codes`);
       if (pack && pack.airports.length && (!pack.airports.some((a) => a.iata === entry) || !pack.airports.some((a) => a.iata === exit))) problems.push(`shape "${s.name}": airports must be in the pack's airports list`);
+      // The arrival airport serves the first base and the departure airport the last: not one from the other end of the route.
+      const firstBase = bases[0], lastBase = bases[bases.length - 1];
+      const near = (code: string, b: { lat: number; lng: number; name: string } | undefined, what: string): void => {
+        const ap = AIRPORTS[code];
+        if (ap && b && !(b.lat === 0 && b.lng === 0) && distanceKm(ap, b) > 450) problems.push(`shape "${s.name}": ${what} airport ${code} is ${Math.round(distanceKm(ap, b))} km from ${b.name}; use the airport that serves it (or fix the base's coordinates)`);
+      };
+      near(entry, firstBase, "arrival");
+      near(exit, lastBase, "departure");
       let sources: Source[] = ledger.stamp(s.sources);
       if (sources.length === 0 && pack) sources = [...bases.flatMap((b) => sourcesForBase(pack, b.id, 1)), pack.sources[0]!].filter((x, i, all) => all.findIndex((y) => y.url === x.url) === i).map((x) => ({ ...x, retrievedAt: ctx.now }));
       if (sources.length === 0) {
@@ -75,7 +86,7 @@ export async function run(input: AgentInput<"strategist">, ctx: RunCtx): Promise
     if (shapes.length < 2) problems.push("at least 2 valid shapes are required");
     if (problems.length) throw new Error(problems.join("\n"));
     const recommended = shapes.find((s) => s.id === w.recommendedId || s.id === `route-${slug(w.recommendedId)}`) ?? shapes[0]!;
-    return { shapes, recommendedId: recommended.id, because: w.because.trim() };
+    return { shapes, recommendedId: recommended.id, because: w.because.trim(), caution: w.caution.trim() || null };
   };
 
   if (pack) {
@@ -88,16 +99,19 @@ export async function run(input: AgentInput<"strategist">, ctx: RunCtx): Promise
   ctx.note(`sketching routes for ${brief.destination?.query ?? "the trip"}`);
   const out = await agentLoop({
     agent: "strategist", run: ctx, system: SYSTEM_NO_PACK, wire: Wire, toOutput, content: userContent(task), maxTurns: 4,
-    tools: [placesSearchTool(registry), climateTool], web: { searches: 2, fetches: 0 }, onUrls: (urls) => ledger.addWeb(urls),
+    tools: [climateTool], web: { searches: 2, fetches: 0 }, onUrls: (urls) => ledger.addWeb(urls),
   });
 
   // Coordinates are facts, so they come from Places rather than from the model's memory.
   if (process.env.GOOGLE_MAPS_API_KEY) {
-    const country = brief.destination?.country ?? brief.destination?.query ?? "";
+    // Only a real country narrows the lookup: "Rome, Rome and Barcelona" finds the wrong city.
+    const country = brief.destination?.country ?? "";
     const unique = [...new Map(out.shapes.flatMap((s) => s.data.bases).map((b) => [b.id, b])).values()];
     const located = await withRunTools(ctx, () => Promise.all(unique.map(async (b) => {
       try {
-        const hit = (await places.searchText({ query: `${b.name}, ${country}`, maxResults: 1 }, { signal: ctx.signal }))[0];
+        const hit = (await places.searchText({ query: country ? `${b.name}, ${country}` : b.name, near: b.lat || b.lng ? { lat: b.lat, lng: b.lng } : undefined, radiusM: 50_000, maxResults: 1 }, { signal: ctx.signal }))[0];
+        // A lookup that lands hundreds of kilometres from where the strategist put the base found a namesake: keep the strategist's.
+        if (hit && (b.lat || b.lng) && distanceKm(hit, b) > 250) return null;
         return hit ? ([b.id, { lat: hit.lat, lng: hit.lng }] as const) : null;
       } catch {
         return null;

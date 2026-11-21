@@ -27,6 +27,58 @@ export function normalizeRoles(ranked: Ranked[], preferredId?: string): Ranked[]
   return out;
 }
 
+const priceOf = (d: OptionData): number | null => (d.kind === "stay" || d.kind === "flights" ? d.price.amount : null);
+const hourOf = (local: string | null): number | null => (local && /T\d{2}:\d{2}/.test(local) ? Number(local.slice(11, 13)) + Number(local.slice(14, 16)) / 60 : null);
+
+/** True when two options would read as the same choice to a traveler. */
+function muchAlike(a: OptionData, b: OptionData): boolean {
+  if (a.kind === "flights" && b.kind === "flights") {
+    const ha = hourOf(a.outbound.arriveLocal), hb = hourOf(b.outbound.arriveLocal);
+    const da = hourOf(a.inbound.departLocal), db = hourOf(b.inbound.departLocal);
+    const sameTimes = ha !== null && hb !== null && Math.abs(ha - hb) < 2 && da !== null && db !== null && Math.abs(da - db) < 2;
+    const sameShape = a.outbound.stops === b.outbound.stops && a.inbound.stops === b.inbound.stops && a.outbound.via.join() === b.outbound.via.join() && (a.outbound.airline ?? "") === (b.outbound.airline ?? "");
+    const samePrice = Math.abs(a.price.amount - b.price.amount) <= Math.max(a.price.amount, b.price.amount) * 0.05;
+    return sameShape && samePrice && (sameTimes || ha === null || hb === null);
+  }
+  return false;
+}
+
+/**
+ * Roles have to mean what they say on the card: "best value" is strictly cheaper than the best fit (otherwise the
+ * role goes to the best-scoring cheaper candidate, or to nobody), and the wildcard is not a near-copy of either.
+ */
+export function honestRoles(ranked: Ranked[], cands: { id: string; data: OptionData }[]): Ranked[] {
+  const data = new Map(cands.map((c) => [c.id, c.data] as const));
+  const out = ranked.map((r) => ({ ...r }));
+  const fit = out.find((r) => r.role === "best_fit");
+  const fitData = fit ? data.get(fit.id) : undefined;
+  const fitPrice = fitData ? priceOf(fitData) : null;
+  if (!fit || !fitData || fitPrice === null) return out;
+  const cheaper = (r: Ranked): boolean => {
+    const d = data.get(r.id);
+    const p = d ? priceOf(d) : null;
+    return p !== null && p < fitPrice * 0.97;
+  };
+  const value = out.find((r) => r.role === "best_value");
+  if (value && !cheaper(value)) {
+    value.role = null;
+    const next = out.filter((r) => r.role === null && r.id !== value.id && cheaper(r)).sort((a, b) => b.scores.value - a.scores.value || b.scores.total - a.scores.total)[0];
+    if (next) next.role = "best_value";
+  }
+  const valueData = data.get(out.find((r) => r.role === "best_value")?.id ?? "");
+  const wild = out.find((r) => r.role === "wildcard");
+  const alike = (r: Ranked): boolean => {
+    const d = data.get(r.id);
+    return !!d && (muchAlike(d, fitData) || (!!valueData && muchAlike(d, valueData)));
+  };
+  if (wild && alike(wild)) {
+    wild.role = null;
+    const next = out.find((r) => r.role === null && r.id !== wild.id && !alike(r));
+    if (next) next.role = "wildcard";
+  }
+  return out;
+}
+
 /** Ranks flight or stay candidates of a slot against the traveler's current taste and brief. */
 export function rankSlot(s: TripState, slotId: string, cands: { id: string; title: string; data: OptionData }[]): Ranked[] {
   if (kindOf(slotId) === "stay") {
@@ -54,7 +106,7 @@ export function rerankPending(s: TripState): string[] {
     if (card && card.state !== "candidate") continue;
     const open = s.optionsOf(slot.slotId).filter((o) => o.status === "proposed");
     if (open.length < 2) continue;
-    const ranked = normalizeRoles(rankSlot(s, slot.slotId, open.map((o) => ({ id: o.id, title: o.title, data: o.data }))));
+    const ranked = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, open.map((o) => ({ id: o.id, title: o.title, data: o.data })))), open);
     if (ranked.length === 0) continue;
     const before = open.map((o) => `${o.id}:${o.role ?? ""}`).join("|");
     for (const o of open) {

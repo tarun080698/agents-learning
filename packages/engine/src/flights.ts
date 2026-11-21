@@ -1,5 +1,6 @@
 import type { Brief, FlightData, RouteData } from "@trip/protocol";
 import { AIRPORTS, FLIGHT_RULES, ROUTE_CHECK_PREFIX, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts, maxStopsFor, sameMetro } from "./airports";
+import { isMock } from "./mode";
 
 /**
  * Flight sanity checks. Models (and demo data) can produce itineraries nobody would fly: a 24-hour "short hop",
@@ -22,6 +23,11 @@ export interface FlightCheckContext {
   exitPoint?: Point | null;
   /** adults + children. */
   travelers: number;
+  /** First and last day at the destination (ISO dates). When set, flight dates are checked against them. */
+  tripStart?: string | null;
+  tripEnd?: string | null;
+  /** Reject itineraries without departure and arrival times (real research): days cannot be planned around a guess. */
+  requireTimes?: boolean;
 }
 
 export interface FlightVerdict { ok: boolean; reasons: string[] }
@@ -110,6 +116,72 @@ function checkLeg(leg: Leg, label: "Outbound" | "Return", fromPoint: Point | nul
   return reasons;
 }
 
+const dayOf = (local: string | null): string | null => (local && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(local) ? local.slice(0, 10) : null);
+const minuteOf = (local: string): number => Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16));
+const dayDiff = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * (f) dates. The trip's dates are the nights at the destination: the outbound flight must land on the first day
+ * (a landing just after midnight still counts as that night) and the flight home must leave on the last day
+ * (or just after midnight). A flight that lands a day late costs a paid night; one that leaves a day early loses a day.
+ */
+function checkDates(data: FlightData, ctx: FlightCheckContext): string[] {
+  const reasons: string[] = [];
+  const out = data.outbound;
+  const back = data.inbound;
+  if (ctx.requireTimes) {
+    const missing = [!dayOf(out.departLocal) && "outbound departure", !dayOf(out.arriveLocal) && "outbound arrival", !dayOf(back.departLocal) && "return departure", !dayOf(back.arriveLocal) && "return arrival"].filter((x): x is string => !!x);
+    if (missing.length > 0) reasons.push(`No time given for the ${missing.join(", ")}; every flight needs local departure and arrival times so the first and last day can be planned.`);
+  }
+  const start = ctx.tripStart ?? null;
+  const end = ctx.tripEnd ?? null;
+  const arr = dayOf(out.arriveLocal);
+  if (start && arr && out.arriveLocal) {
+    const late = dayDiff(start, arr);
+    const afterMidnight = late === 1 && minuteOf(out.arriveLocal) <= 120;
+    if (late > 0 && !afterMidnight) reasons.push(`Outbound lands on ${arr}, after the trip's first day (${start}); it must land on ${start}, so leave a day earlier.`);
+    else if (late < 0) reasons.push(`Outbound lands on ${arr}, before the trip's first day (${start}), which leaves a night with no stay; it must land on ${start}.`);
+    const dep = dayOf(out.departLocal);
+    if (dep && (dep > arr || dayDiff(dep, arr) > 2)) reasons.push(`Outbound departs ${dep} and lands ${arr}, which cannot be right.`);
+  }
+  const leave = dayOf(back.departLocal);
+  if (end && leave && back.departLocal) {
+    const diff = dayDiff(end, leave);
+    const afterMidnight = diff === 1 && minuteOf(back.departLocal) <= 180;
+    if (diff > 0 && !afterMidnight) reasons.push(`Return departs on ${leave}, after the trip's last day (${end}); it must leave on ${end}.`);
+    else if (diff < 0) reasons.push(`Return departs on ${leave}, before the trip's last day (${end}); it must leave on ${end}.`);
+    const home = dayOf(back.arriveLocal);
+    if (home && (home < leave || dayDiff(leave, home) > 2)) reasons.push(`Return departs ${leave} and lands ${home}, which cannot be right.`);
+  }
+  return reasons;
+}
+
+const VAGUE_AIRLINE = /^(varies|various|mixed|multiple|several|any|tbd|n\/?a|unknown|cheapest|budget airlines?|low[- ]cost carriers?)\b/i;
+const SAYS_STOPS = /\b(no direct|no non-?stop|one[- ]stop|two[- ]stop|\d\+? ?stops?|1\+ stop|with a (stop|connection|layover)|connect(ing|ion)s? (in|via|through)|layover in)\b/i;
+/** Longest scheduled nonstop in service is a little over 15,300 km. */
+const LONGEST_NONSTOP_KM = 15_500;
+
+/**
+ * (g) a concrete itinerary. Real research must name an airline and a duration for each direction, its stops must
+ * agree with what its own text says, and a "nonstop" must be physically possible.
+ */
+function checkConcrete(data: FlightData): string[] {
+  const reasons: string[] = [];
+  for (const [label, leg] of [["Outbound", data.outbound], ["Return", data.inbound]] as const) {
+    if (leg.durationHours === null) reasons.push(`${label} has no duration.`);
+    const airline = (leg.airline ?? "").trim();
+    if (!airline || VAGUE_AIRLINE.test(airline)) reasons.push(`${label} names no airline ("${airline || "none"}"); a real itinerary names the carrier.`);
+    const stops = Math.max(leg.stops, leg.via.length);
+    if (leg.stops !== leg.via.length) reasons.push(`${label} says ${leg.stops} stops but lists ${leg.via.length} connection airports.`);
+    const a = AIRPORTS[up(leg.from)];
+    const b = AIRPORTS[up(leg.to)];
+    if (stops === 0 && a && b && distanceKm(a, b) > LONGEST_NONSTOP_KM) reasons.push(`${label} is listed as nonstop over ${Math.round(distanceKm(a, b)).toLocaleString("en-US")} km; no nonstop flies that far.`);
+  }
+  const text = `${data.summary}`;
+  if (data.outbound.stops === 0 && data.inbound.stops === 0 && SAYS_STOPS.test(text)) reasons.push(`The itinerary is listed as nonstop but its description says otherwise ("${text.slice(0, 80)}").`);
+  return reasons;
+}
+
 /** Every reason this itinerary is not believable for this trip. Empty = show it. */
 export function checkFlight(data: FlightData, ctx: FlightCheckContext): FlightVerdict {
   const reasons: string[] = [];
@@ -127,6 +199,9 @@ export function checkFlight(data: FlightData, ctx: FlightCheckContext): FlightVe
   const originPoint = AIRPORTS[up(ctx.originAirport)] ?? null;
   reasons.push(...checkLeg(out, "Outbound", originPoint, ctx.entryPoint ?? null));
   reasons.push(...checkLeg(back, "Return", ctx.exitPoint ?? null, originPoint));
+
+  reasons.push(...checkDates(data, ctx));
+  if (ctx.requireTimes) reasons.push(...checkConcrete(data));
 
   // (e) price
   const people = Math.max(1, Math.round(ctx.travelers));
@@ -146,6 +221,9 @@ export function flightCheckContext(brief: Brief, route: RouteData): FlightCheckC
     originAirport: brief.origin?.airport ?? null, originCity: brief.origin?.city ?? null, entryAirport: route.entryAirport, exitAirport: route.exitAirport,
     entryPoint: first ? { lat: first.lat, lng: first.lng } : null, exitPoint: last ? { lat: last.lat, lng: last.lng } : null,
     travelers: Math.max(1, brief.travelers.adults + brief.travelers.children),
+    tripStart: brief.dates.start, tripEnd: brief.dates.end,
+    // Demo data outside the bundled story may not carry a schedule; real research always must.
+    requireTimes: !isMock() && !!brief.dates.start && !!brief.dates.end,
   };
 }
 
@@ -180,6 +258,9 @@ export function flightBriefing(brief: Brief, route: RouteData): string[] {
   const exit = AIRPORTS[up(ctx.exitAirport)] ?? (usable(ctx.exitPoint) ? ctx.exitPoint : null);
   describe(from, up(ctx.entryAirport), origin, entry);
   if (up(ctx.exitAirport) !== up(ctx.entryAirport)) describe(up(ctx.exitAirport), from, exit, origin);
+  if (brief.dates.start && brief.dates.end) {
+    lines.push(`${ROUTE_CHECK_PREFIX} the trip's dates are the nights at the destination. The outbound flight must LAND on ${brief.dates.start} local time (leave home a day or two earlier when the journey crosses midnight or the date line) and the return must DEPART on ${brief.dates.end}. Give local departure and arrival times for both directions; an itinerary without them is rejected.`);
+  }
   lines.push(`${ROUTE_CHECK_PREFIX} outbound must run ${from} to ${up(ctx.entryAirport)} and the return ${up(ctx.exitAirport)} to ${from} (another airport of the same city is fine). Fares outside $${FLIGHT_RULES.minFareUsd}-$${FLIGHT_RULES.maxFareUsd.toLocaleString("en-US")} per traveler are rejected.`);
   return lines;
 }

@@ -2,10 +2,10 @@ import type { AgentId } from "@trip/protocol";
 import { AIRPORTS, distanceKm } from "./airports";
 import { curatorIn, criticIn, discoveryIn, flightScoutIn, foodScoutIn, logisticsIn, packFor, stayScoutIn, strategistIn } from "./context";
 import { startCompose } from "./days";
-import { emitCard, isActive, isDecided, isExternal, isLocked, isSettled } from "./ops";
-import { chosenOption, curatorKey, daysBasis, daysOf, discoveryKey, expectedHash, kindOf, staySlotId, workingRoute, STAY } from "./slots";
+import { cancelTasks, emitCard, isActive, isDecided, isExternal, isLocked, isSettled } from "./ops";
+import { assumedReviewHash, chosenOption, curatorKey, daysBasis, daysOf, discoveryKey, expectedHash, kindOf, staySlotId, workingRoute, STAY } from "./slots";
 import type { SlotRec, TripState } from "./state";
-import { ensureTask } from "./tasks";
+import { ensureTask, taskKey } from "./tasks";
 
 /** A slot needs (re)research when it is empty, or stale and not yet re-checked against its current inputs. */
 function needsResearch(s: TripState, slot: SlotRec): string | null {
@@ -126,6 +126,20 @@ export function plan(s: TripState): void {
   const review = s.slot("review");
   if (review) {
     const h = needsResearch(s, review);
+    // The last wait of the journey is the final check. Once the days are decided and only the dining list and the
+    // before-you-go list are still on offer, it starts for the plan as it will be if they are accepted as they are.
+    // Accepting them then finds the result already there; changing anything simply runs the check again.
+    const assumed = !h && review.status === "empty" && isDecided(days) ? assumedReviewHash(s) : null;
+    const spec = s.meta.reviewSpec ?? null;
+    if (spec && spec !== (h ?? assumed) && (h !== null || review.status === "empty")) {
+      // What the early check assumed no longer holds: stop it rather than pay for an answer nobody will read.
+      cancelTasks(s, (t) => t.agent === "critic" && t.key === taskKey("critic", "review", spec));
+      s.meta.reviewSpec = null;
+    }
     if (h) research(s, review, "critic", h, criticIn(s, R.data, "final", daysOf(chosenOption(s, "days"))));
+    else if (assumed && s.meta.reviewSpec !== assumed) {
+      s.meta.reviewSpec = assumed;
+      ensureTask(s, { agent: "critic", slotId: "review", hash: assumed, input: criticIn(s, R.data, "final", daysOf(chosenOption(s, "days")), true), speculative: true });
+    }
   }
 }

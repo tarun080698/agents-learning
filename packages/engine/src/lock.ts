@@ -132,7 +132,9 @@ export function lockTrip(s: TripState): void {
   const R = workingRoute(s);
   const b = s.trip.brief;
   const nDays = daysOf(chosenOption(s, "days")).length || (b.nights != null ? b.nights + 1 : 0);
-  const parts = [b.dates.start ? fmtRange(b.dates.start, b.dates.end) : null, R ? plural(R.data.bases.length, "base") : null, nDays > 0 ? plural(nDays, "day") : null].filter((x): x is string => !!x);
+  // The title already carries the dates once they are known; the line under it does not repeat them.
+  const range = b.dates.start ? fmtRange(b.dates.start, b.dates.end) : null;
+  const parts = [range && !s.trip.title.includes(range) ? range : null, R ? plural(R.data.bases.length, "base") : null, nDays > 0 ? plural(nDays, "day") : null].filter((x): x is string => !!x);
   const dossier = buildDossierFor(s, now);
   s.event("trip.locked", { version: s.trip.version, lockedAt: now, total: budget.total, currency: budget.currency, dossier });
   emitCard(s, { type: "reveal", title: s.trip.title, subtitle: parts.join(" · "), version: s.trip.version, total: budget.total, currency: budget.currency, shareToken: s.trip.shareToken }, { state: "shown" });

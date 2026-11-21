@@ -1,7 +1,9 @@
 import type { Brief, ChecklistItem, DayPlan, DiningPick, Dossier, FlightData, RouteData, Slot, StayData } from "@trip/protocol";
+import { AIRPORTS, distanceKm, nearestAirport } from "@trip/knowledge";
 import type { Algos } from "../contracts";
+import { mergeDining } from "./meals";
 import { dataOfKind, resolveOption } from "./select";
-import { isIsoDate, monthOf, parseLocal, toMin } from "./time";
+import { addDays, isIsoDate, monthOf, parseLocal, toMin } from "./time";
 
 type BookingLink = Dossier["bookingLinks"][number];
 
@@ -40,9 +42,9 @@ function flightLinks(slotId: string, f: FlightData, brief: Brief): BookingLink[]
 /* ------------------------------------------------------------------ */
 
 const PACKING_RULES: readonly { match: RegExp; items: readonly string[] }[] = [
-  { match: /\b(beach|island|snorkel|swim|surf|lagoon|kayak|pool)/i, items: ["Swimwear", "Quick-dry towel", "Reef-safe sunscreen"] },
+  { match: /\b(beach|snorkel|snorkelling|surf|lagoon)\b/i, items: ["Swimwear", "Quick-dry towel", "Reef-safe sunscreen"] },
   { match: /\b(boat|cruise|basket boat|ferry|rafting|kayak)/i, items: ["Dry bag for phone and camera"] },
-  { match: /\b(temple|pagoda|sanctuary|shrine|mosque|church|cathedral|monastery|wat|mausoleum|palace)/i, items: ["Clothes that cover shoulders and knees (temples and sacred sites)"] },
+  { match: /\b(temple|pagoda|sanctuary|shrine|mosque|church|cathedral|monastery|wat|mausoleum|palace)/i, items: ["Clothes that cover shoulders and knees (churches, temples and other sacred sites)"] },
   { match: /\b(hike|hiking|trek|mountain|mountains|cave|waterfall|trail|peak|pass|national park)/i, items: ["Sturdy walking shoes with grip", "Refillable water bottle"] },
   { match: /\b(sunrise|dawn)/i, items: ["Light layer for early starts"] },
   { match: /\b(bike|bicycle|cycling|motorbike|scooter)/i, items: ["Closed-toe shoes for riding"] },
@@ -56,7 +58,13 @@ export function buildPacking(args: { brief: Brief; route: RouteData | null; flig
   const out: string[] = [];
   const add = (...items: string[]): void => { for (const i of items) if (!out.includes(i)) out.push(i); };
 
-  add("Passport, plus a photo of the ID page", "Booking confirmations (offline copies)", "Phone, charger and a universal power adapter", "Bank card with no foreign fees, and some cash", "Any prescription medication", "Comfortable walking shoes");
+  // A trip inside the traveler's own country needs an ID for the flight, not a passport, an adapter or a no-fee card.
+  const home = AIRPORTS[(args.brief.origin?.airport ?? "").toUpperCase()]?.country ?? null;
+  const firstBase = args.route?.bases[0];
+  const there = args.route ? AIRPORTS[args.route.entryAirport.toUpperCase()]?.country ?? (firstBase ? AIRPORTS[nearestAirport(firstBase, 300)?.iata ?? ""]?.country ?? null : null) : null;
+  const domestic = home !== null && home === there;
+  if (domestic) add("Government photo ID for the flight", "Booking confirmations (offline copies)", "Phone and charger", "Bank card and a little cash", "Any prescription medication", "Comfortable walking shoes");
+  else add("Passport, plus a photo of the ID page", "Booking confirmations (offline copies)", "Phone, charger and a universal power adapter", "Bank card with no foreign fees, and some cash", "Any prescription medication", "Comfortable walking shoes");
 
   const month = monthOf(args.days[0]?.date) ?? monthOf(args.brief.dates.start);
   const lat = args.route?.bases[0]?.lat ?? null;
@@ -82,13 +90,24 @@ export function buildPacking(args: { brief: Brief; route: RouteData | null; flig
     ...(args.route?.highlights ?? []),
     ...args.dining.map((p) => p.name),
   ].join(" \n ");
-  for (const rule of PACKING_RULES) if (rule.match.test(text)) add(...rule.items);
+  // Swimwear in a cold month is leftover copy, whatever word in the plan set it off.
+  const m = month;
+  // Outside the tropics the sea is for swimming from late spring to early autumn only.
+  const coldSeason = lat !== null && Math.abs(lat) >= 30 && m !== null && (lat >= 0 ? m >= 10 || m <= 4 : m >= 4 && m <= 10);
+  for (const rule of PACKING_RULES) {
+    if (coldSeason && rule.items.includes("Swimwear")) continue;
+    if (rule.match.test(text)) add(...rule.items);
+  }
+  const deepWinter = lat !== null && Math.abs(lat) >= 35 && m !== null && (lat >= 0 ? m >= 11 || m <= 3 : m >= 5 && m <= 9);
+  if (deepWinter && !out.some((x) => /warm coat/i.test(x))) add("Warm coat, hat and gloves");
 
   const longHaul = Math.max(args.flights?.outbound.durationHours ?? 0, args.flights?.inbound.durationHours ?? 0) >= 8;
   if (longHaul) add("Neck pillow and eye mask for the long-haul flight");
   if (args.brief.travelers.children > 0) add("Snacks, entertainment and a change of clothes for the kids");
-  for (const c of args.logistics) if (c.category === "packing" && c.choice !== "skip") add(c.title);
-  return out;
+  for (const c of args.logistics) if (c.category === "packing" && c.choice !== "skip") add(c.title.replace(/^packing\s*[·:-]\s*/i, "").replace(/^./, (ch) => ch.toUpperCase()));
+  // One line about shoes is enough, and a dietary note only when there is a dietary need.
+  const sturdy = out.some((x) => /sturdy walking shoes/i.test(x));
+  return out.filter((x) => !(sturdy && x === "Comfortable walking shoes") && !(/dietary needs/i.test(x) && args.brief.hard.dietary.length === 0));
 }
 
 /* ------------------------------------------------------------------ */
@@ -234,13 +253,29 @@ export const buildDossier: Algos["buildDossier"] = ({ tripId, title, version, lo
   }
   bookingLinks.push(...stayLinks);
 
+  // A move between bases that is really a flight is something to book: a search for that day between the nearest airports.
+  if (route && isIsoDate(brief.dates.start)) {
+    let offset = 0;
+    for (let i = 0; i + 1 < route.bases.length; i++) {
+      const a = route.bases[i];
+      const b = route.bases[i + 1];
+      if (!a || !b) continue;
+      offset += a.nights;
+      if (distanceKm(a, b) <= 800) continue;
+      const from = nearestAirport(a, 150)?.iata;
+      const to = nearestAirport(b, 150)?.iata;
+      if (from && to && from !== to) bookingLinks.push({ slotId: daysSlotId, label: `Flight ${from} to ${to} (${a.name} to ${b.name})`, url: googleFlightsUrl(from, to, addDays(brief.dates.start, offset), null), deadline: addDays(brief.dates.start, offset) });
+    }
+  }
+
   // Activities that need (or probably need) a ticket: flagged in the note, or carrying a price.
   const seen = new Set<string>();
   for (const day of days) {
     const town = baseName(day.baseId) ?? "";
     for (const it of day.items) {
       if (it.type !== "activity" && it.type !== "anchor") continue;
-      if (!(NEEDS_BOOKING_NOTE.test(it.note ?? "") || (it.cost !== null && it.cost > 0))) continue;
+      // A link only where there is something to reserve: flagged as bookable, or a ticket that costs real money.
+      if (!(NEEDS_BOOKING_NOTE.test(it.note ?? "") || (it.cost !== null && it.cost >= 15))) continue;
       const key = it.activityId ?? it.title;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -253,6 +288,9 @@ export const buildDossier: Algos["buildDossier"] = ({ tripId, title, version, lo
     const town = baseName(day?.baseId ?? null) ?? "";
     bookingLinks.push({ slotId: diningSlotId, label: `Reserve ${p.name}`, url: googleSearchUrl(`${p.name} ${town} reservation`.replace(/\s+/g, " ").trim()), deadline: day && isIsoDate(day.date) ? day.date : null });
   }
+
+  // The itinerary a traveler reads has the chosen restaurants in it.
+  days = mergeDining(days, dining);
 
   return {
     tripId, title, version, lockedAt, brief,

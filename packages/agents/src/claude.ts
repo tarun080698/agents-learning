@@ -370,3 +370,52 @@ export async function agentLoop<A extends AgentId, W extends z.ZodType>(o: Agent
   }
   throw new AgentOutputError(o.agent, "no final answer within the turn limit");
 }
+
+/* ------------------------------------------------------------------ */
+/* plainStructuredCall: one typed request outside the agent registry    */
+/* ------------------------------------------------------------------ */
+
+export interface PlainCallOptions<W extends z.ZodType> {
+  model: ModelId;
+  effort: "low" | "medium" | "high";
+  system: string;
+  content: BetaContentBlockParam[];
+  schema: W;
+  maxTokens?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * The same client, request shape, metering and repair turn as `structuredCall`, for callers that are not one of the
+ * trip agents (the eval judge). Returns the parsed value with what the call cost.
+ */
+export async function plainStructuredCall<W extends z.ZodType>(o: PlainCallOptions<W>): Promise<{ value: z.infer<W>; usage: AgentRunResult["usage"] }> {
+  const claude = getClaudeApi();
+  const meter = createMeter(o.model);
+  const signal = o.signal ?? new AbortController().signal;
+  const base: Omit<CreateParams, "messages"> = {
+    model: o.model,
+    max_tokens: o.maxTokens ?? 16_000,
+    system: [{ type: "text", text: o.system, cache_control: { type: "ephemeral" } }],
+    thinking: { type: "adaptive" },
+    output_config: { effort: o.effort, format: betaZodOutputFormat(o.schema) },
+  };
+  const messages: BetaMessageParam[] = [{ role: "user", content: o.content }];
+  let lastError = "no valid answer";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const message = await claude.create({ ...base, messages: [...messages] }, { signal });
+    meterResponse(meter, o.model, message);
+    if (message.stop_reason === "refusal") throw new Error("the model declined the request");
+    const text = message.stop_reason === "max_tokens" ? "" : finalText(message);
+    let parsed: ReturnType<W["safeParse"]> | null = null;
+    try {
+      parsed = o.schema.safeParse(JSON.parse(text)) as ReturnType<W["safeParse"]>;
+    } catch (error) {
+      lastError = message.stop_reason === "max_tokens" ? "The answer was cut off. Return a shorter, complete JSON object." : `The reply was not valid JSON (${error instanceof Error ? error.message : "parse error"}).`;
+    }
+    if (parsed?.success) return { value: parsed.data as z.infer<W>, usage: meterToUsage(meter) };
+    if (parsed && !parsed.success) lastError = issuesOf(parsed.error);
+    messages.push({ role: "assistant", content: message.content as BetaContentBlockParam[] }, { role: "user", content: REPAIR(lastError) });
+  }
+  throw new Error(`structured call failed: ${lastError.slice(0, 400)}`);
+}

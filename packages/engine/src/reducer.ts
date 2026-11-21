@@ -16,7 +16,7 @@ import { rerankPending } from "./ranking";
 import { affectedByBrief, chosenOption, expectedHash, workingRoute } from "./slots";
 import type { CardRec, OptionRec, SlotRec, TripState } from "./state";
 import { ensureTask } from "./tasks";
-import { frag, lowerFirst, plural, scoreLine, sentence } from "./text";
+import { frag, lowerFirst, money, plural, scoreLine, sentence } from "./text";
 
 type Of<T extends ActionType> = Extract<Action, { type: T }>;
 
@@ -127,7 +127,7 @@ function onAnswer(s: TripState, a: Of<"answer">): void {
       if (!d) throw new EngineError("invalid_answer", "I couldn't read those dates. Pick a month or give a range like 2027-02-22..2027-02-26.");
       if (d.kind === "range") patch.dates = { start: d.start, end: d.end, hint: null };
       else if (d.kind === "start") patch.dates = { start: d.start, end: null, hint: null };
-      else { monthStart = defaultStartForMonth(d.month, today); patch.dates = { start: monthStart, end: null, hint: monthLabel(d.month) }; }
+      else { monthStart = defaultStartForMonth(d.month, today, s.trip.brief.nights, s.trip.brief.dates.hint); patch.dates = { start: monthStart, end: null, hint: monthLabel(d.month) }; }
     } else if (qid === "origin") {
       patch.origin = resolveOrigin(value);
     } else if (qid === "destination") {
@@ -164,7 +164,9 @@ function impactFor(s: TripState, next: Brief, fields: string[], affected: SlotRe
   // The engine's own hashes are the ground truth for what will actually go stale.
   for (const slot of affected) {
     if (reopens.has(label(slot)) || rechecks.has(label(slot))) continue;
-    if (slot.kind === "flights" || slot.kind === "stay" || slot.kind === "route") reopens.add(label(slot));
+    // A route only reopens when the destination or the trip length changes; a new month is a quiet season re-check.
+    const reshapes = slot.kind === "route" && (fields.includes("destination") || fields.includes("nights"));
+    if (slot.kind === "flights" || slot.kind === "stay" || reshapes) reopens.add(label(slot));
     else rechecks.add(label(slot));
   }
   const touchesUpstream = affected.some((x) => x.kind === "route" || x.kind === "flights" || x.kind === "stay");
@@ -349,7 +351,13 @@ function onRefine(s: TripState, a: Of<"refine">): void {
   if (!text) throw new EngineError("invalid_refine", "Tell me what to change.");
   if (slot.kind === "brief" || slot.kind === "review") throw new EngineError("bad_slot", "That cannot be refined. Change the brief instead.");
   if (slot.kind === "days") return refineDays(s, slot, text, a.dayIndex ?? null);
-  s.slotMeta(slot.slotId).constraints.push(text);
+  // "Closer" and "cheaper" mean closer and cheaper than the pick that was on the table: the search is told what that was.
+  const card = cardForSlot(s, slot.slotId);
+  const pick = s.option(slot.decision?.optionId) ?? (card?.payload.type === "options" ? s.option(card.payload.pickId) : undefined);
+  let versus = "";
+  if (pick?.data.kind === "stay") versus = ` (compared with ${pick.data.name}: ${money(pick.data.price.amount)} a night${pick.data.walkMinToCenter != null ? `, a ${Math.round(pick.data.walkMinToCenter)}-minute walk from the centre` : ""}; offer places that beat it on this)`;
+  else if (pick?.data.kind === "flights") versus = ` (compared with ${pick.title}: leaves ${pick.data.outbound.departLocal?.slice(11, 16) ?? "?"}, returns ${pick.data.inbound.departLocal?.slice(11, 16) ?? "?"}, ${money(pick.data.price.amount)})`;
+  s.slotMeta(slot.slotId).constraints.push(`${text}${versus}`);
   resetSlot(s, slot, { remove: false });
   s.event("slot.refined", { slotId: slot.slotId, text });
 }
@@ -402,7 +410,13 @@ function onDiscovery(s: TripState, a: Of<"discovery">): void {
   const card = needCard(s, a.cardId, "discovery");
   card.payload.accepted = a.accept;
   card.state = "answered";
-  if (!a.accept) return;
+  if (!a.accept) {
+    // "No thanks" also keeps the same thing out of the day plan when the curated pool happens to contain it.
+    const declined = s.meta.discovery.declined ?? [];
+    if (!declined.some((x) => x.id === card.payload.discoveryId)) s.meta.discovery.declined = [...declined, { id: card.payload.discoveryId, title: card.payload.title }];
+    s.event("discovery.declined", { discoveryId: card.payload.discoveryId, title: card.payload.title });
+    return;
+  }
   const d = s.meta.discovery.pool.find((x) => x.id === card.payload.discoveryId);
   if (!d) return;
   if (!s.meta.discovery.accepted.some((x) => x.id === d.id)) s.meta.discovery.accepted.push(d);

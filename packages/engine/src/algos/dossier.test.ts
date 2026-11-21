@@ -1,9 +1,10 @@
 import { Dossier } from "@trip/protocol";
-import type { OptionData } from "@trip/protocol";
+import type { DiningPick, OptionData } from "@trip/protocol";
 import { describe, expect, it } from "vitest";
 import { computeBudget } from "./budget";
 import { buildDossier, buildIcs, buildPacking, googleFlightsUrl } from "./dossier";
 import { brief, centralRoute, decidedSlots, flightViaIcn, hoiAnBase, myKheBeachfront, option, riversideBoutique, slot, solveArgs, walkthroughOptions } from "./fixtures";
+import { mergeDining } from "./meals";
 import { solveDays } from "./solver";
 
 const solved = solveDays(solveArgs());
@@ -29,6 +30,9 @@ function parseIcs(ics: string): { header: string[]; events: Record<string, strin
   return { header, events };
 }
 
+const diningPicks = (options.find((o) => o.data.kind === "dining")?.data as { picks: DiningPick[] } | undefined)?.picks ?? [];
+const merged = mergeDining(solved.days, diningPicks);
+
 describe("buildDossier", () => {
   it("matches the Dossier schema and carries the decided options in travel order", () => {
     expect(() => Dossier.parse(d)).not.toThrow();
@@ -36,7 +40,12 @@ describe("buildDossier", () => {
     expect(d.route).toEqual(centralRoute);
     expect(d.flights).toEqual(flightViaIcn);
     expect(d.stays).toEqual([riversideBoutique, myKheBeachfront]);
-    expect(d.days).toEqual(solved.days);
+    // The days carry the chosen restaurants: each meal with a pick is named after it and nothing else changes.
+    expect(d.days).toEqual(merged);
+    const named = merged.flatMap((day) => day.items).filter((i) => i.type === "meal" && i.title.includes(" · "));
+    expect(named.length).toBeGreaterThan(0);
+    for (const m of named) expect(m).toMatchObject({ cost: null });
+    expect(merged.map((day) => day.items.map((i) => [i.id, i.start, i.end]))).toEqual(solved.days.map((day) => day.items.map((i) => [i.id, i.start, i.end])));
     expect(d.dining).toHaveLength(3);
     expect((d.logistics as { id: string }[]).map((i) => i.id)).toEqual(["evisa", "esim", "sandals"]); // skipped insurance is gone
   });
@@ -73,7 +82,7 @@ describe("buildDossier", () => {
   it("derives the packing list from climate, month and what is planned", () => {
     expect(d.packing).toEqual(expect.arrayContaining([
       "Swimwear", // An Bang beach
-      "Clothes that cover shoulders and knees (temples and sacred sites)", // My Son Sanctuary
+      "Clothes that cover shoulders and knees (churches, temples and other sacred sites)", // My Son Sanctuary
       "Light, breathable clothing", // tropics
       "Light layer for cooler evenings", // central Vietnam in February
       "Neck pillow and eye mask for the long-haul flight",
@@ -107,7 +116,7 @@ describe("buildDossier", () => {
     const { header, events } = parseIcs(d.ics);
     expect(header).toEqual(expect.arrayContaining(["BEGIN:VCALENDAR", "VERSION:2.0", "END:VCALENDAR"]));
     expect(header.some((l) => l.startsWith("PRODID:"))).toBe(true);
-    const items = solved.days.flatMap((day) => day.items.map((item) => ({ day, item })));
+    const items = merged.flatMap((day) => day.items.map((item) => ({ day, item })));
     expect(events).toHaveLength(items.length);
     expect((d.ics.match(/BEGIN:VEVENT/g) ?? []).length).toBe((d.ics.match(/END:VEVENT/g) ?? []).length);
     expect(new Set(events.map((e) => e.UID)).size).toBe(events.length);

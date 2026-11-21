@@ -66,7 +66,9 @@ export function becauseFor(data: OptionData, taste: TasteProfile): string {
   switch (data.kind) {
     case "stay": {
       const bits: string[] = [];
-      if (data.walkMinToCenter != null) bits.push(`${Math.round(data.walkMinToCenter)}-min walk to the center`);
+      // In a city too big to walk across, minutes on foot to "the centre" say nothing: the area does.
+      if (data.walkMinToCenter != null && data.walkMinToCenter <= 40) bits.push(`${Math.round(data.walkMinToCenter)}-min walk to the center`);
+      else if (data.area) bits.push(`in ${data.area}`);
       if (data.rating != null) bits.push(`rated ${data.rating}${data.reviewCount ? ` by ${data.reviewCount.toLocaleString("en-US")} guests` : ""}`);
       bits.push(`${money(data.price.amount, data.price.currency)} a night`);
       const hook = tasteHook(data.traitTags, taste);
@@ -75,6 +77,12 @@ export function becauseFor(data: OptionData, taste: TasteProfile): string {
     case "flights": {
       const bits: string[] = [];
       const lands = hhmm(data.outbound.arriveLocal);
+      const dep = data.outbound.departLocal?.slice(0, 10);
+      const arr = data.outbound.arriveLocal?.slice(0, 10);
+      if (dep && arr && dep < arr) {
+        const nightsBefore = Math.round((Date.parse(`${arr}T00:00:00Z`) - Date.parse(`${dep}T00:00:00Z`)) / 86_400_000);
+        bits.push(nightsBefore === 1 ? `leaves the day before at ${hhmm(data.outbound.departLocal) ?? "night"}` : `leaves ${nightsBefore} days before`);
+      }
       if (lands) {
         const hour = Number(lands.slice(0, 2));
         bits.push(hour < 12 ? `lands ${lands}, so day one isn't lost` : hour >= 20 ? `lands ${lands}, so day one is mostly travel` : `lands ${lands}`);

@@ -18,7 +18,9 @@ import { frag, lowerFirst, money, plural, sentence } from "./text";
  */
 
 const WAIT_AGENTS: ReadonlySet<AgentId> = new Set<AgentId>(["strategist", "flight_scout", "stay_scout", "experience_curator", "logistics_officer", "composer", "critic", "food_scout"]);
-const MAX_DUELS = 5;
+/** Duels are a way to pass a wait, not a questionnaire: few, spread over the journey, never a burst. */
+const MAX_DUELS = 4;
+const MAX_DUELS_PER_CHAPTER = 2;
 
 type Readiness = "ready" | "wait" | "gone";
 
@@ -179,6 +181,10 @@ function tryDiscovery(s: TripState): boolean {
 function tryDuel(s: TripState): boolean {
   const dm = s.meta.duels;
   if (dm.shown >= MAX_DUELS || dm.skipsInRow >= 2) return false;
+  // At most two per chapter (so at most two before the first options card), however fast they are answered.
+  const chapter = chapterOf(s);
+  const inChapter = dm.chapters?.[chapter] ?? 0;
+  if (inChapter >= MAX_DUELS_PER_CHAPTER) return false;
   const pack = packFor(s.trip.brief);
   const bank: DuelSpec[] = [...(pack?.duels ?? []), ...DUEL_BANK];
   const candidateTags: Partial<Record<Trait, number>>[] = [];
@@ -190,6 +196,7 @@ function tryDuel(s: TripState): boolean {
   if (!pick) return false;
   emitCard(s, { type: "duel", trait: pick.trait, infoGain: pick.infoGain, a: pick.a, b: pick.b }, { state: "shown", score: { infoGain: pick.infoGain } });
   dm.shown++;
+  dm.chapters = { ...(dm.chapters ?? {}), [chapter]: inChapter + 1 };
   dm.asked.push(pick.trait);
   return true;
 }

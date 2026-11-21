@@ -30,6 +30,14 @@ export interface WorkerDeps<D> {
   usageOfError?: (error: unknown) => AgentRunResult["usage"] | null;
   /** Pushes a message's visibility timeout out for agents that can run longer than `vtSeconds`. */
   extendVisibility?: (db: D, msgId: number, seconds: number) => Promise<void>;
+  /**
+   * "Still on it", sent every `heartbeatMs` for each running task (and keeps its queue message hidden). With a
+   * heartbeat the visibility timeout can be short: a task whose worker dies is picked up again within seconds.
+   */
+  heartbeat?: (db: D, msg: { msgId: number; taskId: string }) => Promise<void>;
+  heartbeatMs?: number;
+  /** Hands a running task straight back to the queue when the worker is stopping (no attempt used, no waiting). */
+  release?: (db: D, taskId: string) => Promise<boolean>;
   /** Aborting this stops the loop: no new reads, in-flight tasks get `shutdownGraceMs` to finish, then are aborted. */
   signal: AbortSignal;
   concurrency?: number;
@@ -112,7 +120,12 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
     const started = Date.now();
     log("task.start", { agent, trip: tripId, task: taskId, attempt, mock });
 
-    if (deps.extendVisibility && limit + 20_000 > vtSeconds * 1000) {
+    const beat = deps.heartbeat
+      ? setInterval(() => {
+          deps.heartbeat?.(db, msg).catch((error) => log("task.heartbeat_failed", { task: taskId, error: errorText(error) }));
+        }, deps.heartbeatMs ?? 5_000)
+      : undefined;
+    if (!deps.heartbeat && deps.extendVisibility && limit + 20_000 > vtSeconds * 1000) {
       try {
         await deps.extendVisibility(db, msg.msgId, Math.ceil(limit / 1000) + 60);
       } catch (error) {
@@ -128,7 +141,15 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
           controller.abort();
         }, limit + 2_000);
       });
+      // A stopping worker does not wait for a model call to come back: the race ends the moment it is aborted.
+      const stopped = new Promise<never>((_, reject) => {
+        const onAbort = (): void => reject(new Error("worker shutting down"));
+        if (controller.signal.aborted) onAbort();
+        else controller.signal.addEventListener("abort", onAbort, { once: true });
+      });
+      stopped.catch(() => {});
       const result = await Promise.race([
+        stopped,
         deps.runAgent(agent, claimed.input, {
           mock,
           signal: controller.signal,
@@ -143,6 +164,7 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
         backstop,
       ]);
       clearTimeout(timer);
+      clearInterval(beat);
       await api.completeTask(db, { taskId, output: result.output, usage: { ...result.usage, ms: Date.now() - started } });
       if (deps.recordCost) {
         try {
@@ -156,7 +178,19 @@ export async function runWorker<D>(deps: WorkerDeps<D>): Promise<{ processed: nu
       log("task.done", { agent, trip: tripId, task: taskId, ms: Date.now() - started, usd: Number(result.usage.usd.toFixed(5)), model: result.usage.model, attempt, mock });
     } catch (error) {
       clearTimeout(timer);
+      clearInterval(beat);
       const shuttingDown = signal.aborted && controller.signal.aborted && !(error instanceof TaskTimeout);
+      if (shuttingDown && deps.release) {
+        // Hand the task straight back: another worker (or this one after a restart) picks it up at once.
+        try {
+          const released = await deps.release(db, taskId);
+          await archive(msg.msgId);
+          log("task.released", { agent, trip: tripId, task: taskId, ms: Date.now() - started, released });
+          return;
+        } catch (releaseError) {
+          log("task.release_failed", { task: taskId, error: errorText(releaseError) });
+        }
+      }
       const retryable = shuttingDown || error instanceof TaskTimeout || deps.isRetryable(error);
       const text = shuttingDown ? "worker shutting down" : errorText(error);
       // A failed run still cost something: the usage it had accumulated goes on the ledger like any other.

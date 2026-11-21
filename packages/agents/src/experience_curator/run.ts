@@ -1,5 +1,6 @@
 import { Activity, type AgentInput, type AgentOutput, type Source } from "@trip/protocol";
-import { photoUrl, places } from "@trip/tools";
+import { distanceKm } from "@trip/knowledge";
+import { photoUrl, places, summarizeOpening } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { isIsoDate, monthName, monthOf } from "../shared/dates";
@@ -14,14 +15,37 @@ const Wire = z.object({
   ranked: z.array(z.object({ id: z.string(), priority: z.number() })),
   additions: z.array(z.object({
     placeId: z.string(), baseId: z.string(), blurb: z.string(), durationMin: z.number(), bestTime: BestTime, openDays: z.array(z.number()), openTime: z.string(), closeTime: z.string(),
+    operatesOnTripDates: z.boolean().describe("false when it does not run in the travel month (seasonal cruises, ski lifts, outdoor pools, festivals outside their dates)"),
     priceUsd: z.number(), needsBooking: z.boolean(), priority: z.number(), energy: z.number(), indoor: z.boolean(), traitTags: WireTags, sources: z.array(WireSource),
   })),
 });
 
+const EATERY = new Set(["restaurant", "cafe", "coffee_shop", "bar", "bakery", "meal_takeaway", "meal_delivery", "fast_food_restaurant", "pub", "wine_bar"]);
+const SIGHT = new Set(["tourist_attraction", "museum", "market", "historical_landmark", "park", "art_gallery", "cultural_landmark", "amusement_park", "aquarium", "zoo"]);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clamp01 = (n: number) => Math.min(1, Math.max(0, Math.round(n * 100) / 100));
 
+/**
+ * A route with several bases and no pack is researched one base at a time, side by side: each answer is small enough
+ * to come back well inside the time limit, and one slow base cannot take the others down with it.
+ */
 export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
+  const { route } = input;
+  const pack = resolvePack(input.pack, input.brief, route);
+  const covered = (pack?.experiences ?? []).filter((e) => route.bases.some((b) => b.id === e.baseId)).length;
+  if (route.bases.length < 2 || covered >= 3 * route.bases.length) return runFor(input, ctx);
+  const parts = await Promise.all(route.bases.map((b) => runFor({ ...input, route: { ...route, bases: [b] } }, ctx).catch((error: unknown) => {
+    if (ctx.signal.aborted) throw error;
+    return null;
+  })));
+  const activities = parts.flatMap((p) => p?.activities ?? []);
+  const missing = route.bases.filter((_, i) => parts[i] === null).map((b) => b.name);
+  if (activities.length < 3 || missing.length === route.bases.length) throw new Error(`No activities could be researched for ${missing.join(", ") || "this route"}.`);
+  if (missing.length > 0) ctx.note(`could not research ${missing.join(", ")}; planning with the rest`);
+  return { activities: activities.sort((x, y) => y.priority - x.priority) };
+}
+
+async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
   const { brief, route, taste } = input;
   const pack = resolvePack(input.pack, brief, route);
   const baseIds = new Set(route.bases.map((b) => b.id));
@@ -30,6 +54,9 @@ export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx):
   const ledger = new SourceLedger(ctx.now);
   const month = isIsoDate(brief.dates.start) ? monthOf(brief.dates.start) : null;
   const country = brief.destination?.country ?? pack?.country ?? "";
+  // Roughly 2.5 things per day in each base, so the solver has something to choose from on every day.
+  const wantedFor = (nights: number): number => Math.min(16, Math.max(5, (nights + 1) * 3));
+  let topUpAsked = false;
   ctx.note(`collecting what is worth doing in ${route.bases.map((b) => b.name).join(" and ")}`);
 
   // Without a pack the first look is a Places search per base, so the model starts from real venues.
@@ -37,7 +64,10 @@ export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx):
   if (fromPack.length < 3 * route.bases.length) {
     const lists = await withRunTools(ctx, () => Promise.all(route.bases.map(async (b) => {
       try {
-        const found = await places.searchText({ query: `top sights and things to do in ${b.name}${country ? `, ${country}` : ""}`, near: { lat: b.lat, lng: b.lng }, radiusM: 15_000, maxResults: 15, minRating: 4 }, { signal: ctx.signal });
+        // "The Loop" alone finds little: the search names the city the traveler asked for as well.
+        const q = brief.destination?.query ?? "";
+        const city = q && !/ and |,|&/.test(q) && !b.name.toLowerCase().includes(q.toLowerCase()) && q.toLowerCase() !== country.toLowerCase() && route.bases.length === 1 ? `, ${q}` : "";
+        const found = await places.searchText({ query: `top sights and things to do in ${b.name}${city}${country ? `, ${country}` : ""}`, near: { lat: b.lat, lng: b.lng }, radiusM: 15_000, maxResults: 20, minRating: 4 }, { signal: ctx.signal });
         registry.add(found);
         return [b.id, found.map(placeForModel)] as const;
       } catch {
@@ -53,11 +83,12 @@ export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx):
     tools: [placesSearchTool(registry), placesDetailsTool(registry)], web: { searches: fromPack.length >= 6 ? 2 : 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
     content: userContent(
       {
-        route: { name: route.name, bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng })) },
+        route: { name: route.name, bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng, why: b.why })) },
+        promisedHighlights: route.highlights, destination: brief.destination?.query ?? null,
         tripStart: brief.dates.start, tripEnd: brief.dates.end, travelMonth: month ? monthName(month) : null, travelers: brief.travelers, pace: brief.pace, interests: brief.interests,
         hard: brief.hard, rawPrompt: brief.rawPrompt, budgetLevel: brief.budget.level,
         taste: Object.fromEntries(Object.entries(taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
-        candidateSights,
+        candidateSights, poolTarget: candidateSights ? Object.fromEntries(route.bases.map((b) => [b.id, wantedFor(b.nights)])) : null,
       },
       fromPack.length ? {
         label: "destination_pack",
@@ -77,20 +108,32 @@ export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx):
         seen.add(e.id);
         activities.push({ ...e, priority: clamp01(r.priority), sources: e.sources.map((s) => ({ ...s, retrievedAt: ctx.now })) });
       }
-      for (const a of w.additions) {
+      for (const a of [...w.additions].sort((x, y) => y.priority - x.priority)) {
         const place = registry.get(a.placeId);
         if (!place || !baseIds.has(a.baseId)) continue;
         if (place.businessStatus && place.businessStatus !== "OPERATIONAL") continue;
+        if (!a.operatesOnTripDates) continue;
+        // Meals are the Food Scout's job: a restaurant is never also an activity (it would be planned and paid for twice).
+        if (place.types.some((t) => EATERY.has(t)) && !place.types.some((t) => SIGHT.has(t))) continue;
+        // An activity belongs to its base: something hours away is not a stop on that day.
+        const base = route.bases.find((b) => b.id === a.baseId);
+        if (base && distanceKm(base, place) > 60) continue;
+        // Two entries for one spot (a viewpoint and the beach below it) would send the traveler to the same place twice.
+        if (activities.some((x) => x.baseId === a.baseId && distanceKm(x, place) < 0.15)) continue;
         const id = `${a.baseId}-${slug(place.name)}`.slice(0, 80);
         if (seen.has(id) || fromPack.some((e) => slug(e.name) === slug(place.name))) continue;
         const maps: Source[] = place.googleMapsUri ? [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }] : [];
         const sources = [...maps, ...ledger.stamp(a.sources, { strict: true })].slice(0, 4);
         if (sources.length === 0) continue;
-        const openDays = [...new Set(a.openDays.map((d) => Math.round(d)).filter((d) => d >= 0 && d <= 6))];
+        const stated = [...new Set(a.openDays.map((d) => Math.round(d)).filter((d) => d >= 0 && d <= 6))];
+        // Google's own opening periods are the truth when it lists them; the model's reading is the fallback (shows, tours, markets).
+        const listed = summarizeOpening(place);
+        const openDays = listed ? listed.openDays ?? [] : stated;
+        const openHours = listed ? listed.openHours : HHMM.test(a.openTime) && HHMM.test(a.closeTime) ? { open: a.openTime, close: a.closeTime } : null;
         const parsed = Activity.safeParse({
           id, baseId: a.baseId, placeId: place.placeId, name: place.name, blurb: a.blurb.trim(), lat: place.lat, lng: place.lng, durationMin: Math.max(15, Math.round(a.durationMin)),
           bestTime: a.bestTime, openDays: openDays.length > 0 && openDays.length < 7 ? openDays : null,
-          openHours: HHMM.test(a.openTime) && HHMM.test(a.closeTime) ? { open: a.openTime, close: a.closeTime } : null,
+          openHours,
           price: a.priceUsd >= 0 ? { amount: Math.round(a.priceUsd * 100) / 100, currency: "USD", basis: "per_person", freshness: "estimate", checkedAt: ctx.now } : null,
           needsBooking: a.needsBooking, priority: clamp01(a.priority), energy: clamp01(a.energy), indoor: a.indoor,
           photos: place.photoRefs.slice(0, 2).map((ref) => photoUrl(ref)), traitTags: toTraitTags(a.traitTags), sources,
@@ -110,6 +153,12 @@ export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx):
         }
       }
       if (activities.length < 3) throw new Error("Fewer than 3 usable activities. Additions need a placeId that places_search returned in this run and a baseId from the route; ranked ids must be pack experience ids.");
+      // The solver can only build good days from a real pool: too few candidates leaves afternoons empty.
+      const thin = candidateSights === null ? [] : route.bases.filter((b) => activities.filter((x) => x.baseId === b.id).length < wantedFor(b.nights));
+      if (thin.length > 0 && !topUpAsked) {
+        topUpAsked = true;
+        throw new Error(`Too few activities: ${thin.map((b) => `${b.name} has ${activities.filter((x) => x.baseId === b.id).length}, needs at least ${wantedFor(b.nights)}`).join("; ")}. Add more from candidateSights and your earlier places_search results (placeId copied exactly), covering mornings, afternoons and evenings, and return the complete list again.`);
+      }
       return { activities: activities.sort((x, y) => y.priority - x.priority) };
     },
   });
