@@ -1,0 +1,100 @@
+import type { AgentInput, Finding } from "@trip/protocol";
+import { isIsoDate, weekday, weekdayName, shortDate } from "../shared/dates";
+import { resolvePack } from "../shared/pack";
+import { money } from "../shared/text";
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const toMin = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+/**
+ * Checks that need no judgment: weekdays, opening hours, deadlines, budget arithmetic. They run in code in both
+ * modes, so the model never has to work out which weekday a date falls on.
+ */
+export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
+  const { brief, route, days, logistics, budget, scope } = input;
+  const pack = resolvePack(null, brief, route);
+  const findings: Finding[] = [];
+  const byId = new Map((pack?.experiences ?? []).map((e) => [e.id, e]));
+
+  // Weekday and opening-hours checks on every scheduled activity.
+  for (const day of days) {
+    if (!isIsoDate(day.date)) continue;
+    const dow = weekday(day.date);
+    for (const item of day.items) {
+      const act = item.activityId ? byId.get(item.activityId) : undefined;
+      if (!act) continue;
+      if (act.openDays && !act.openDays.includes(dow)) {
+        const runs = act.openDays.map((d) => DAY_NAMES[d]).join(" and ");
+        const swap = act.id === "dragon-bridge-fire-show" ? "the Han River night cruise" : "something open that day";
+        findings.push({
+          id: `closed-${act.id}-day-${day.index + 1}`, severity: "warning", slotId: "days",
+          title: `${act.name} does not run on ${weekdayName(day.date)}s`,
+          detail: `${act.name} runs on ${runs} only; day ${day.index + 1} is a ${weekdayName(day.date)}.`,
+          fix: { label: `Swap for ${swap}`, instruction: `Replace ${act.name} on day ${day.index + 1} with ${swap}.` }, sources: act.sources.slice(0, 1),
+        });
+      } else if (act.openHours && (toMin(item.start) < toMin(act.openHours.open) - 5 || toMin(item.start) >= toMin(act.openHours.close))) {
+        findings.push({
+          id: `hours-${act.id}-day-${day.index + 1}`, severity: "warning", slotId: "days",
+          title: `${act.name} is closed at ${item.start}`,
+          detail: `It is open ${act.openHours.open} to ${act.openHours.close}; the plan has it at ${item.start}.`,
+          fix: { label: "Move it into opening hours", instruction: `Move ${act.name} on day ${day.index + 1} to between ${act.openHours.open} and ${act.openHours.close}.` }, sources: act.sources.slice(0, 1),
+        });
+      }
+    }
+  }
+
+  // The Dragon Bridge story: a Da Nang night that is not a weekend gets the river cruise instead, and the Critic says so.
+  const show = byId.get("dragon-bridge-fire-show");
+  const daNangDays = days.filter((d) => d.baseId === "da-nang" && isIsoDate(d.date));
+  if (show && daNangDays.length > 0 && !findings.some((f) => f.id.startsWith("closed-dragon-bridge"))) {
+    const nights = daNangDays.slice(0, Math.max(1, route.bases.find((b) => b.id === "da-nang")?.nights ?? 1));
+    const scheduled = days.some((d) => d.items.some((i) => i.activityId === show.id));
+    const anyWeekend = nights.some((d) => show.openDays?.includes(weekday(d.date)));
+    if (!scheduled && !anyWeekend) {
+      const first = nights[0]!;
+      const cruise = days.some((d) => d.items.some((i) => i.activityId === "han-river-night-cruise"));
+      findings.push({
+        id: "dragon-bridge-weekday", severity: "info", slotId: "days",
+        title: "No Dragon Bridge show on your Da Nang night",
+        detail: `The Dragon Bridge fire show runs on weekend nights; your Da Nang night is a ${weekdayName(first.date)}. ${cruise ? "Swapped for a Han River night cruise, which passes under the lit bridge." : "A Han River night cruise is the best substitute."}`,
+        fix: cruise ? null : { label: "Add the river cruise", instruction: `Add the Han River night cruise on the evening of day ${first.index + 1}.` }, sources: show.sources.slice(0, 1),
+      });
+    }
+  }
+
+  // Pace check on the arrival day after a long-haul flight.
+  const firstDay = days[0];
+  if (firstDay && input.flights && (input.flights.outbound.durationHours ?? 0) >= 12) {
+    const active = firstDay.items.filter((i) => i.type === "activity" || i.type === "anchor").length;
+    if (active > 3) {
+      findings.push({ id: "arrival-day-heavy", severity: "warning", slotId: "days", title: "Day 1 is heavy after a long-haul flight", detail: `You land after about ${Math.round(input.flights.outbound.durationHours ?? 0)} hours of travel and day 1 has ${active} stops.`, fix: { label: "Make day 1 lighter", instruction: "Make day 1 slower: keep one easy evening activity." }, sources: [] });
+    }
+  }
+
+  if (scope === "final") {
+    const visa = logistics.find((i) => i.category === "entry" && /visa/i.test(`${i.id} ${i.title}`));
+    if (visa && visa.choice !== "done") {
+      findings.push({
+        id: "evisa-pending", severity: "warning", slotId: "logistics",
+        title: visa.deadline ? `e-visa by ${shortDate(visa.deadline)}` : "e-visa still to apply for",
+        detail: `Entry needs an approved e-visa before you fly.${visa.deadline ? ` Apply by ${shortDate(visa.deadline)} to leave room for processing.` : ""}${visa.choice === "remind" ? " A reminder is set." : ""}`,
+        fix: null, sources: visa.sources.slice(0, 1),
+      });
+    }
+    const insurance = logistics.find((i) => i.category === "insurance");
+    if (insurance && (insurance.choice === "skip" || insurance.choice === null)) {
+      findings.push({ id: "insurance-skipped", severity: "warning", slotId: "logistics", title: "Insurance skipped", detail: "You are travelling without medical or cancellation cover. It can still be added before departure.", fix: null, sources: insurance.sources.slice(0, 1) });
+    }
+    if (budget.cap !== null && budget.total > budget.cap) {
+      findings.push({ id: "over-budget", severity: "warning", slotId: "review", title: `${money(budget.total - budget.cap)} over budget`, detail: `The plan totals ${money(budget.total)} against a cap of ${money(budget.cap)}. Stays are the easiest place to save.`, fix: { label: "Find cheaper stays", instruction: "cheaper" }, sources: [] });
+    }
+    if (!input.flights) {
+      findings.push({ id: "flights-open", severity: "info", slotId: "flights", title: "Flights not chosen yet", detail: "Arrival and departure times are assumed until flights are picked.", fix: null, sources: [] });
+    }
+  }
+
+  return findings;
+}

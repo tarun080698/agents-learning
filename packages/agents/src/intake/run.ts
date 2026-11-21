@@ -1,0 +1,98 @@
+import { findPack } from "@trip/knowledge";
+import type { AgentInput, AgentOutput, Assumption, Blocker } from "@trip/protocol";
+import { z } from "zod";
+import { structuredCall, userContent, type RunCtx } from "../claude";
+import { defaultCap } from "../shared/brief";
+import { addDays, diffDays, isIsoDate } from "../shared/dates";
+import { airportForCity } from "../shared/gazetteer";
+import { SYSTEM } from "./prompt";
+
+/** Kept small on purpose: this call gates the first reply, and its latency is mostly output tokens. */
+const Wire = z.object({
+  destination: z.string(), country: z.string(), originCity: z.string(), originAirport: z.string(), originFrom: z.enum(["message", "memory", "none"]),
+  startDate: z.string(), endDate: z.string(), dateHint: z.string(), nights: z.number(),
+  adults: z.number(), children: z.number(), travelersStated: z.boolean(),
+  budgetLevel: z.enum(["low", "mid", "high"]), budgetCapUsd: z.number(), budgetStated: z.boolean(),
+  pace: z.enum(["relaxed", "moderate", "packed", "unknown"]),
+  interests: z.array(z.string()), dietary: z.array(z.string()), accessibility: z.array(z.string()), avoid: z.array(z.string()), mustDo: z.array(z.string()),
+  passportCountry: z.string(), title: z.string(), ack: z.string(),
+});
+
+const clean = (s: string) => s.trim();
+const list = (items: string[]) => [...new Set(items.map((s) => s.trim().toLowerCase()).filter(Boolean))];
+const dollars = (n: number) => "$" + n.toLocaleString("en-US");
+
+function partyLabel(adults: number, children: number): string {
+  if (children === 0) return adults === 1 ? "Solo" : adults === 2 ? "Two travelers" : adults + " adults";
+  return adults + (adults === 1 ? " adult, " : " adults, ") + children + (children === 1 ? " child" : " children");
+}
+
+export async function run(input: AgentInput<"intake">, ctx: RunCtx): Promise<AgentOutput<"intake">> {
+  ctx.note("reading your request");
+  return structuredCall({
+    agent: "intake", run: ctx, system: SYSTEM, wire: Wire, maxTokens: 4_000,
+    content: userContent({ message: input.prompt, today: input.today, memories: input.memories }),
+    toOutput: (w) => {
+      const patch: Record<string, unknown> = { rawPrompt: input.prompt };
+      // Chips and blockers are written in code so they always read the same way and always match the brief.
+      const assumptions: Assumption[] = [];
+
+      const destination = clean(w.destination);
+      if (destination) {
+        const pack = findPack(destination + " " + w.country);
+        patch.destination = { query: destination, country: clean(w.country) || pack?.country || null, packId: pack?.id ?? null };
+      }
+
+      // Dates and trip length are reconciled here so they can never disagree.
+      let start = isIsoDate(w.startDate) && w.startDate.slice(0, 10) >= input.today ? w.startDate.slice(0, 10) : null;
+      let end = start && isIsoDate(w.endDate) && w.endDate.slice(0, 10) > start ? w.endDate.slice(0, 10) : null;
+      let nights = Number.isFinite(w.nights) && w.nights >= 1 ? Math.min(60, Math.round(w.nights)) : null;
+      if (start && end) nights = diffDays(start, end);
+      else if (start && nights) end = addDays(start, nights);
+      if (!start) end = null;
+      const hint = clean(w.dateHint);
+      if (start || hint) patch.dates = { start, end, hint: start ? null : hint || null };
+      if (nights) patch.nights = nights;
+
+      const adults = Math.max(1, Math.round(w.adults) || 1), children = Math.max(0, Math.round(w.children) || 0);
+      patch.travelers = { adults, children };
+      assumptions.push({ field: "travelers", label: partyLabel(adults, children), confidence: w.travelersStated ? 0.9 : 0.55, source: w.travelersStated ? "stated" : "default" });
+
+      const city = clean(w.originCity), airportRaw = clean(w.originAirport).toUpperCase();
+      const airport = /^[A-Z]{3}$/.test(airportRaw) ? airportRaw : city ? airportForCity(city) : null;
+      const hasOrigin = Boolean(city || airport);
+      if (hasOrigin) {
+        patch.origin = { city: city || null, airport };
+        const fromMemory = w.originFrom === "memory";
+        assumptions.push({ field: "origin", label: "From " + (airport ?? city), confidence: fromMemory ? 0.8 : 0.9, source: fromMemory ? "memory" : "stated" });
+      }
+
+      const cap = w.budgetCapUsd > 0 ? Math.round(w.budgetCapUsd) : null;
+      patch.budget = { level: w.budgetLevel, cap: cap ?? (nights ? defaultCap(nights, adults, w.budgetLevel) : null), currency: "USD" };
+      const levelLabel = (w.budgetLevel === "low" ? "Low" : w.budgetLevel === "high" ? "High" : "Mid") + " budget";
+      assumptions.push(cap
+        ? { field: "budget", label: "Under " + dollars(cap), confidence: 0.95, source: "stated" }
+        : { field: "budget", label: levelLabel, confidence: w.budgetStated ? 0.85 : 0.5, source: w.budgetStated ? "stated" : "default" });
+
+      if (w.pace !== "unknown") {
+        patch.pace = w.pace;
+        assumptions.push({ field: "pace", label: w.pace.charAt(0).toUpperCase() + w.pace.slice(1) + " pace", confidence: 0.7, source: "inferred" });
+      }
+      const interests = list(w.interests);
+      if (interests.length) patch.interests = interests;
+      const hard = { dietary: list(w.dietary), accessibility: list(w.accessibility), avoid: list(w.avoid), mustDo: list(w.mustDo) };
+      if (Object.values(hard).some((v) => v.length)) patch.hard = hard;
+      if (clean(w.passportCountry)) patch.passportCountry = clean(w.passportCountry);
+
+      // Only what truly stops research, most important first, never more than two questions.
+      const blockers: Blocker[] = [];
+      if (!destination) blockers.push("destination");
+      if (!start) blockers.push("dates");
+      // Flights cannot be researched without a home airport, and nothing sensible can be assumed for it.
+      if (!hasOrigin) blockers.push("origin");
+      if (!nights && !start) blockers.push("nights");
+
+      return { briefPatch: patch, assumptions, blockers: blockers.slice(0, 2), title: clean(w.title) || (destination ? destination + " trip" : "New trip"), ack: clean(w.ack) };
+    },
+  });
+}

@@ -1,0 +1,155 @@
+import type { Base, DestinationPack, RouteData, Source, TasteProfile, Trait } from "@trip/protocol";
+import { monthName, monthOf } from "../shared/dates";
+import { findGazetteer } from "../shared/gazetteer";
+import { mockNow } from "../shared/mock";
+import { resolvePack, sourcesForBase } from "../shared/pack";
+import { joinList, numberWord, slug, source } from "../shared/text";
+import type { MockFn } from "../shared/types";
+
+type Shape = { id: string; title: string; data: RouteData; sources: Source[] };
+type PackRoute = DestinationPack["routes"][number];
+
+const TRADEOFFS: Record<string, { pros: string[]; cons: string[] }> = {
+  north: { pros: ["The country's best street food", "A night among the islands of Ha Long Bay"], cons: ["Cool and often misty from January to March", "About 2.5 hours by road each way to the bay"] },
+  central: { pros: ["One airport and no internal flights", "Old Town evenings on foot, beach 15 minutes away", "A 45-minute transfer is the only travel day"], cons: ["Skips Hanoi and Saigon", "Heavy rain and flooding from October to December"] },
+  "central-heritage": { pros: ["Three World Heritage sites in one region", "The Hai Van Pass drive"], cons: ["Hue is the wettest city in Vietnam from September to December", "Two transfers"] },
+  south: { pros: ["Big-city energy and nightlife", "Dawn floating market in the delta"], cons: ["Hot all year", "About 3.5 hours by road to Can Tho"] },
+  "north-central": { pros: ["Capital, bay and heritage coast in one trip", "Open-jaw flights save a day"], cons: ["One domestic flight", "Three or four hotel changes"] },
+  "full-length": { pros: ["Every headline sight from north to south"], cons: ["Two domestic flights", "A fast pace with five or six bases"] },
+  "north-mountains": { pros: ["Terraced valleys and village treks", "Karst rivers in Ninh Binh"], cons: ["A 5.5-hour road journey to Sapa each way", "Cold and cloudy in winter"] },
+};
+
+/** Months when a region is at its best / worst (used for the season note and a small ranking nudge). */
+const GOOD: Record<string, number[]> = { north: [3, 4, 10, 11, 12], central: [2, 3, 4, 5, 6, 7, 8], south: [12, 1, 2, 3, 4] };
+const BAD: Record<string, number[]> = { north: [6, 7, 8], central: [10, 11], south: [9] };
+
+function maxBasesFor(nights: number): number {
+  return nights <= 4 ? 2 : nights <= 7 ? 3 : nights <= 10 ? 4 : 6;
+}
+
+function allocate(pack: DestinationPack, route: PackRoute, nights: number): Base[] {
+  const picked: { base: DestinationPack["bases"][number]; nights: number }[] = [];
+  let used = 0;
+  for (const id of route.baseIds) {
+    const base = pack.bases.find((b) => b.id === id);
+    if (!base || picked.length >= maxBasesFor(nights)) continue;
+    const min = Math.max(1, Math.round(base.idealNights.min));
+    if (picked.length > 0 && used + min > nights) continue;
+    picked.push({ base, nights: Math.min(min, Math.max(1, nights - used)) });
+    used += picked[picked.length - 1]!.nights;
+  }
+  let guard = 0;
+  while (used < nights && guard++ < 100) {
+    const next = picked.find((p) => p.nights < p.base.idealNights.max) ?? picked[0]!;
+    next.nights += 1;
+    used += 1;
+  }
+  return picked.map(({ base, nights: n }) => ({ id: base.id, name: base.name, nights: n, lat: base.lat, lng: base.lng, why: base.character.split(". ")[0]!.replace(/\.$/, "") + "." }));
+}
+
+function tasteScore(tags: Partial<Record<Trait, number>>, taste: TasteProfile): number {
+  let score = 0;
+  for (const [trait, value] of Object.entries(tags) as [Trait, number][]) {
+    const t = taste.traits[trait];
+    if (!t) continue;
+    score += (t.mean - 0.5) * (value - 0.5) * (1 - t.uncertainty * 0.5);
+  }
+  return score;
+}
+
+function packShapes(pack: DestinationPack, nights: number, month: number | null, taste: TasteProfile, avoid: string[]): { shapes: Shape[]; recommendedId: string; because: string } {
+  const fit = (r: PackRoute) => (nights < r.minNights ? r.minNights - nights : nights > r.maxNights ? nights - r.maxNights : 0);
+  const regionOf = (r: PackRoute) => pack.bases.find((b) => b.id === r.baseIds[0])?.region ?? "";
+  const allowed = pack.routes.filter((r) => !avoid.some((a) => a.length > 2 && (r.name.toLowerCase().includes(a) || r.baseIds.some((b) => b.includes(slug(a))))));
+  const scored = (allowed.length >= 2 ? allowed : pack.routes)
+    .map((r) => {
+      const region = regionOf(r);
+      const season = month ? (GOOD[region]?.includes(month) ? 0.08 : BAD[region]?.includes(month) ? -0.12 : 0) : 0;
+      const simple = r.entryAirport === r.exitAirport && r.baseIds.length <= 2 ? 0.05 : 0;
+      return { r, miss: fit(r), score: tasteScore(r.traitTags, taste) + season + simple };
+    })
+    .sort((a, b) => a.miss - b.miss || b.score - a.score || a.r.id.localeCompare(b.r.id));
+  const chosen = scored.slice(0, 3);
+  const shapes: Shape[] = chosen.map(({ r }) => {
+    const bases = allocate(pack, r, nights);
+    const region = regionOf(r);
+    const last = pack.bases.find((b) => b.id === bases[bases.length - 1]!.id);
+    const trimmed = bases.length < r.baseIds.length;
+    const exit = !trimmed || bases.some((b) => pack.bases.find((pb) => pb.id === b.id)?.nearestAirport === r.exitAirport) ? r.exitAirport : last?.nearestAirport ?? r.exitAirport;
+    const seasonText = month ? pack.seasons.find((s) => s.month === month)?.byRegion[region] : null;
+    const highlights = pack.experiences.filter((e) => bases.some((b) => b.id === e.baseId)).sort((a, b) => b.priority - a.priority).slice(0, 4).map((e) => e.name);
+    const data: RouteData = {
+      kind: "route", name: r.name, bases, entryAirport: r.entryAirport, exitAirport: exit,
+      seasonNote: seasonText ? `${monthName(month!)}: ${seasonText}` : r.pitch,
+      highlights, tradeoffs: TRADEOFFS[r.id] ?? { pros: [r.pitch], cons: [] }, traitTags: r.traitTags,
+    };
+    const sources = [...bases.flatMap((b) => sourcesForBase(pack, b.id, 1)), pack.sources[0]!].filter((s, i, all) => all.findIndex((x) => x.url === s.url) === i);
+    return { id: `route-${r.id}`, title: `${r.name} · ${bases.map((b) => `${b.name} ${b.nights}N`).join(" + ")}`, data, sources };
+  });
+  const top = chosen.slice().sort((a, b) => a.miss - b.miss || b.score - a.score)[0]!;
+  const rec = shapes.find((s) => s.id === `route-${top.r.id}`)!;
+  const tastes: string[] = [];
+  const mean = (t: Trait) => taste.traits[t]?.mean ?? 0.5;
+  if (mean("beach") < 0.45 || mean("culture") > 0.55) tastes.push("old towns");
+  if (mean("early_bird") < 0.45 || mean("pace") < 0.45) tastes.push("slow mornings");
+  if (mean("beach") > 0.55) tastes.push("beach time");
+  if (mean("food_adventure") > 0.55) tastes.push("street food");
+  const lead = tastes.length ? `because you chose ${joinList(tastes.slice(0, 2))}` : `because it fits ${numberWord(nights)} nights without rushing`;
+  const logistics = rec.data.entryAirport === rec.data.exitAirport && rec.data.bases.length <= 2 ? "; one airport and no internal flights" : "";
+  const because = `I'd go ${rec.data.name.toLowerCase()}, ${lead}${logistics}.`;
+  return { shapes, recommendedId: rec.id, because };
+}
+
+function genericShapes(query: string, nights: number, retrievedAt: string): { shapes: Shape[]; recommendedId: string; because: string } {
+  const gaz = findGazetteer(query);
+  const name = gaz?.name ?? query;
+  const first = gaz?.bases[0] ?? { id: slug(query) || "base", name: query, lat: 0, lng: 0 };
+  const second = gaz?.bases[1] ?? null;
+  const airport = gaz?.airport ?? "XXX";
+  const sources = [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(name.replace(/ /g, "_"))}`, `${name} travel guide (Wikivoyage)`, retrievedAt)];
+  const single: Shape = {
+    id: `route-${slug(first.name)}-base`, title: `${first.name} · ${nights}N in one base`,
+    data: {
+      kind: "route", name: `${first.name} base`, bases: [{ ...first, nights, why: `One base for all ${numberWord(nights)} nights, with day trips.` }],
+      entryAirport: airport, exitAirport: airport, seasonNote: "Season not checked in mock mode.", highlights: [`${first.name} on foot`, "A day trip out of town"],
+      tradeoffs: { pros: ["No hotel changes", "Unhurried"], cons: ["Sees less of the country"] }, traitTags: { pace: 0.3, walkability: 0.7, culture: 0.6 },
+    },
+    sources,
+  };
+  const shapes: Shape[] = [single];
+  if (second && nights >= 3) {
+    const n2 = Math.max(1, Math.round(nights / 3));
+    shapes.push({
+      id: `route-${slug(first.name)}-${slug(second.name)}`, title: `${first.name} ${nights - n2}N + ${second.name} ${n2}N`,
+      data: {
+        kind: "route", name: `${first.name} and ${second.name}`,
+        bases: [{ ...first, nights: nights - n2, why: "The main base." }, { ...second, nights: n2, why: "A change of scene for the last nights." }],
+        entryAirport: airport, exitAirport: airport, seasonNote: "Season not checked in mock mode.", highlights: [`${first.name} highlights`, `${second.name} highlights`],
+        tradeoffs: { pros: ["Two contrasting places"], cons: ["One travel day"] }, traitTags: { pace: 0.6, novelty: 0.5, culture: 0.6 },
+      },
+      sources,
+    });
+  } else {
+    shapes.push({
+      id: `route-${slug(first.name)}-highlights`, title: `${first.name} · packed highlights`,
+      data: { ...single.data, name: `${first.name} highlights`, highlights: [`Every headline sight in ${first.name}`, "Two day trips"], tradeoffs: { pros: ["Sees the most"], cons: ["Early starts", "Little downtime"] }, traitTags: { pace: 0.85, crowds: 0.7, culture: 0.7 } },
+      sources,
+    });
+  }
+  return { shapes, recommendedId: shapes[0]!.id, because: `I'd keep it to one base, because ${numberWord(nights)} nights go further without a travel day.` };
+}
+
+export const mock: MockFn<"strategist"> = (input) => {
+  const { brief, taste } = input;
+  const nights = Math.max(1, brief.nights ?? 4);
+  const month = brief.dates.start ? monthOf(brief.dates.start) : null;
+  const pack = resolvePack(input.pack, brief);
+  const query = brief.destination?.query ?? "your destination";
+  const result = pack && pack.routes.length >= 2
+    ? packShapes(pack, nights, month, taste, brief.hard.avoid.map((a) => a.toLowerCase()))
+    : genericShapes(query, nights, mockNow());
+  return {
+    output: result,
+    notes: [pack ? `reading the ${pack.destination} pack` : `sketching routes for ${query}`, `fitting bases into ${numberWord(nights)} nights`, month ? `checking ${monthName(month)} weather by region` : "comparing shapes"],
+  };
+};

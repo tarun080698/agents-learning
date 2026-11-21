@@ -1,0 +1,91 @@
+import type { DayPlan, DiningPick } from "@trip/protocol";
+import { mockNow } from "../shared/mock";
+import { resolvePack, sourcesForBase } from "../shared/pack";
+import { source } from "../shared/text";
+import type { MockFn } from "../shared/types";
+
+interface Spot { key: string; baseId: string; name: string; lat: number; lng: number; dish: string; why: string; meal: DiningPick["meal"]; level: DiningPick["priceLevel"]; cost: number; booking: boolean; rating: number; veg: boolean }
+
+/** Long-standing, widely documented places in central Vietnam (coordinates approximate; no place ids in mock mode). */
+const SPOTS: Spot[] = [
+  { key: "banh-mi-phuong", baseId: "hoi-an", name: "Banh Mi Phuong", lat: 15.8785, lng: 108.332, dish: "Banh mi thap cam", why: "The town's best-known banh mi, two minutes from the Old Town gate; fast and filling after a long flight.", meal: "lunch", level: "$", cost: 3, booking: false, rating: 4.4, veg: false },
+  { key: "morning-glory", baseId: "hoi-an", name: "Morning Glory Original", lat: 15.8768, lng: 108.3268, dish: "Cao lau and white rose dumplings", why: "A reliable first dinner of Hoi An's signature dishes, steps from the lantern boats.", meal: "dinner", level: "$$", cost: 18, booking: true, rating: 4.5, veg: false },
+  { key: "com-ga-ba-buoi", baseId: "hoi-an", name: "Com Ga Ba Buoi", lat: 15.878, lng: 108.329, dish: "Com ga Hoi An", why: "Turmeric chicken rice from a family that has made it since the 1950s; sells out by early evening.", meal: "lunch", level: "$", cost: 4, booking: false, rating: 4.3, veg: false },
+  { key: "cao-lau-thanh", baseId: "hoi-an", name: "Cao Lau Thanh", lat: 15.881, lng: 108.327, dish: "Cao lau", why: "A one-dish stall locals rate for the noodles Hoi An is known for.", meal: "breakfast", level: "$", cost: 2, booking: false, rating: 4.6, veg: false },
+  { key: "baby-mustard", baseId: "hoi-an", name: "Baby Mustard, Tra Que", lat: 15.9015, lng: 108.3395, dish: "Herb-garden set lunch", why: "Open-sided restaurant in the herb gardens, on the way to An Bang; vegetarian dishes done properly.", meal: "lunch", level: "$$", cost: 12, booking: false, rating: 4.7, veg: true },
+  { key: "mango-mango", baseId: "hoi-an", name: "Mango Mango", lat: 15.8758, lng: 108.3262, dish: "Modern Vietnamese tasting plates", why: "A river-view table on An Hoi for one dressier dinner; ask for the terrace.", meal: "dinner", level: "$$$", cost: 45, booking: true, rating: 4.4, veg: false },
+  { key: "minh-hien", baseId: "hoi-an", name: "Minh Hien Vegetarian", lat: 15.8812, lng: 108.3285, dish: "Vegetarian cao lau", why: "A fully vegetarian kitchen cooking the local classics.", meal: "dinner", level: "$", cost: 7, booking: false, rating: 4.6, veg: true },
+  { key: "reaching-out-teahouse", baseId: "hoi-an", name: "Reaching Out Tea House", lat: 15.8772, lng: 108.3272, dish: "Vietnamese tea and coffee tasting", why: "A silent teahouse run by hearing-impaired staff in an old merchant house; the calmest hour in the Old Town.", meal: "snack", level: "$", cost: 5, booking: false, rating: 4.8, veg: true },
+  { key: "mi-quang-ba-mua", baseId: "da-nang", name: "Mi Quang Ba Mua", lat: 16.064, lng: 108.219, dish: "Mi Quang with shrimp and pork", why: "The city's reference bowl of turmeric noodles, between the Marble Mountains and the river.", meal: "lunch", level: "$", cost: 3, booking: false, rating: 4.3, veg: false },
+  { key: "be-man-seafood", baseId: "da-nang", name: "Be Man Seafood", lat: 16.072, lng: 108.246, dish: "Grilled scallops and steamed clams", why: "Pick-from-the-tank seafood on the beach road, a short ride from the bridges for the evening.", meal: "dinner", level: "$$", cost: 20, booking: false, rating: 4.2, veg: false },
+  { key: "banh-xeo-ba-duong", baseId: "da-nang", name: "Banh Xeo Ba Duong", lat: 16.057, lng: 108.216, dish: "Banh xeo and nem lui", why: "Crisp central-style pancakes at the end of an alley; busy and quick.", meal: "dinner", level: "$", cost: 6, booking: false, rating: 4.4, veg: false },
+  { key: "han-market-food-court", baseId: "da-nang", name: "Han Market food stalls", lat: 16.0685, lng: 108.2243, dish: "Bun cha ca (fish-cake noodle soup)", why: "Breakfast inside the market you are already visiting, before the airport.", meal: "breakfast", level: "$", cost: 2, booking: false, rating: 4.1, veg: false },
+];
+
+const MEALS_BY_POSITION: DiningPick["meal"][][] = [["lunch", "dinner"], ["lunch", "dinner"], ["lunch"], ["lunch", "dinner"], ["breakfast"]];
+
+function distance2(a: { lat: number; lng: number }, b: { lat: number | null; lng: number | null }): number {
+  if (b.lat === null || b.lng === null) return Number.POSITIVE_INFINITY;
+  return (a.lat - b.lat) ** 2 + (a.lng - b.lng) ** 2;
+}
+
+function mealsFor(day: DayPlan, i: number, total: number): DiningPick["meal"][] {
+  if (total === 5) return MEALS_BY_POSITION[i] ?? ["dinner"];
+  if (i === 0) return ["dinner"];
+  if (i === total - 1) return ["breakfast"];
+  return i % 2 === 1 ? ["lunch", "dinner"] : ["lunch"];
+}
+
+export const mock: MockFn<"food_scout"> = (input) => {
+  const { brief, route, days } = input;
+  const pack = resolvePack(null, brief, route);
+  const retrievedAt = mockNow();
+  const diet = brief.hard.dietary.join(" ").toLowerCase();
+  const vegOnly = /vegan|vegetarian/.test(diet);
+  const pool = SPOTS.filter((s) => !vegOnly || s.veg);
+  const used = new Set<string>();
+  const picks: DiningPick[] = [];
+  const plan: DayPlan[] = days.length > 0 ? days : route.bases.map((b, i) => ({ index: i, date: brief.dates.start ?? "1970-01-01", baseId: b.id, title: b.name, summary: "", items: [] }));
+
+  plan.forEach((day, i) => {
+    const anchor = day.items.find((it) => it.lat !== null && it.lng !== null && (it.type === "activity" || it.type === "anchor")) ?? null;
+    const base = route.bases.find((b) => b.id === day.baseId) ?? route.bases[0]!;
+    const here = anchor && anchor.lat !== null && anchor.lng !== null ? { lat: anchor.lat, lng: anchor.lng } : { lat: base.lat, lng: base.lng };
+    for (const meal of mealsFor(day, i, plan.length)) {
+      const candidates = pool
+        .filter((s) => s.baseId === day.baseId && !used.has(s.key))
+        .sort((a, b) => Number(b.meal === meal) - Number(a.meal === meal) || distance2(here, a) - distance2(here, b));
+      const spot = candidates[0];
+      if (spot) {
+        used.add(spot.key);
+        picks.push({
+          id: `dining-${spot.key}`, dayIndex: day.index, meal, name: spot.name, placeId: null, lat: spot.lat, lng: spot.lng, dish: spot.dish, why: spot.why,
+          priceLevel: spot.level, estCost: Math.round(spot.cost * Math.max(1, brief.travelers.adults + brief.travelers.children * 0.6)), needsBooking: spot.booking, rating: spot.rating, photos: [],
+          sources: pack ? sourcesForBase(pack, spot.baseId, 1) : [source("https://en.wikivoyage.org/wiki/Vietnam", "Vietnam travel guide (Wikivoyage)", retrievedAt)],
+        });
+      } else if (!SPOTS.some((s) => s.baseId === day.baseId)) {
+        const dish = pack?.dishes.find((d) => d.where.toLowerCase().includes(base.name.toLowerCase().split(" ")[0]!)) ?? null;
+        picks.push({
+          id: `dining-day-${day.index + 1}-${meal}`, dayIndex: day.index, meal, name: `Local ${meal} near ${anchor?.title ?? base.name}`, placeId: null, lat: here.lat, lng: here.lng,
+          dish: dish?.name ?? null, why: dish ? `${dish.note} Venue to be confirmed on the day.` : `A placeholder for ${meal} close to that day's route; venue to be confirmed.`,
+          priceLevel: "$", estCost: null, needsBooking: false, rating: null, photos: [],
+          sources: pack ? sourcesForBase(pack, day.baseId, 1) : [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, retrievedAt)],
+        });
+      }
+    }
+  });
+
+  if (picks.length === 0) {
+    const base = route.bases[0]!;
+    picks.push({
+      id: "dining-first-night", dayIndex: 0, meal: "dinner", name: `First-night dinner in ${base.name}`, placeId: null, lat: base.lat, lng: base.lng, dish: null,
+      why: vegOnly ? "No vegetarian venue is on file for this base yet; one will be confirmed before you travel." : "A placeholder until venues are confirmed.",
+      priceLevel: "$", estCost: null, needsBooking: false, rating: null, photos: [],
+      sources: [source(`https://en.wikivoyage.org/wiki/${encodeURIComponent(base.name.replace(/ /g, "_"))}`, `${base.name} travel guide (Wikivoyage)`, retrievedAt)],
+    });
+  }
+
+  const booking = picks.filter((p) => p.needsBooking).length;
+  const summary = `${picks.length} place${picks.length === 1 ? "" : "s"} woven into your days, all on your route. ${booking === 0 ? "None need booking ahead." : `${booking} need${booking === 1 ? "s" : ""} booking ahead.`}${vegOnly ? " All vegetarian-friendly." : ""}`;
+  return { output: { picks, summary }, notes: ["matching dishes to each day's route", "checking which tables need booking"] };
+};

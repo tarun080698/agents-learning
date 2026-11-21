@@ -1,0 +1,116 @@
+import { Activity, type AgentInput, type AgentOutput, type Source } from "@trip/protocol";
+import { photoUrl, places } from "@trip/tools";
+import { z } from "zod";
+import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
+import { isIsoDate, monthName, monthOf } from "../shared/dates";
+import { resolvePack } from "../shared/pack";
+import { slug } from "../shared/text";
+import { PlaceRegistry, placeForModel, placesDetailsTool, placesSearchTool } from "../shared/tools";
+import { SourceLedger, WireSource, WireTags, toTraitTags } from "../shared/wire";
+import { SYSTEM } from "./prompt";
+
+const BestTime = z.enum(["sunrise", "morning", "midday", "afternoon", "sunset", "evening", "any"]);
+const Wire = z.object({
+  ranked: z.array(z.object({ id: z.string(), priority: z.number() })),
+  additions: z.array(z.object({
+    placeId: z.string(), baseId: z.string(), blurb: z.string(), durationMin: z.number(), bestTime: BestTime, openDays: z.array(z.number()), openTime: z.string(), closeTime: z.string(),
+    priceUsd: z.number(), needsBooking: z.boolean(), priority: z.number(), energy: z.number(), indoor: z.boolean(), traitTags: WireTags, sources: z.array(WireSource),
+  })),
+});
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clamp01 = (n: number) => Math.min(1, Math.max(0, Math.round(n * 100) / 100));
+
+export async function run(input: AgentInput<"experience_curator">, ctx: RunCtx): Promise<AgentOutput<"experience_curator">> {
+  const { brief, route, taste } = input;
+  const pack = resolvePack(input.pack, brief, route);
+  const baseIds = new Set(route.bases.map((b) => b.id));
+  const fromPack = (pack?.experiences ?? []).filter((e) => baseIds.has(e.baseId));
+  const registry = new PlaceRegistry();
+  const ledger = new SourceLedger(ctx.now);
+  const month = isIsoDate(brief.dates.start) ? monthOf(brief.dates.start) : null;
+  const country = brief.destination?.country ?? pack?.country ?? "";
+  ctx.note(`collecting what is worth doing in ${route.bases.map((b) => b.name).join(" and ")}`);
+
+  // Without a pack the first look is a Places search per base, so the model starts from real venues.
+  let candidateSights: Record<string, unknown> | null = null;
+  if (fromPack.length < 3 * route.bases.length) {
+    const lists = await withRunTools(ctx, () => Promise.all(route.bases.map(async (b) => {
+      try {
+        const found = await places.searchText({ query: `top sights and things to do in ${b.name}${country ? `, ${country}` : ""}`, near: { lat: b.lat, lng: b.lng }, radiusM: 15_000, maxResults: 15, minRating: 4 }, { signal: ctx.signal });
+        registry.add(found);
+        return [b.id, found.map(placeForModel)] as const;
+      } catch {
+        return [b.id, []] as const;
+      }
+    })));
+    candidateSights = Object.fromEntries(lists);
+  }
+  if (pack) ledger.allow([...pack.sources, ...fromPack.flatMap((e) => e.sources)].map((s) => s.url));
+
+  return agentLoop({
+    agent: "experience_curator", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 4,
+    tools: [placesSearchTool(registry), placesDetailsTool(registry)], web: { searches: fromPack.length >= 6 ? 2 : 4, fetches: 1 }, onUrls: (urls) => ledger.addWeb(urls),
+    content: userContent(
+      {
+        route: { name: route.name, bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng })) },
+        tripStart: brief.dates.start, tripEnd: brief.dates.end, travelMonth: month ? monthName(month) : null, travelers: brief.travelers, pace: brief.pace, interests: brief.interests,
+        hard: brief.hard, rawPrompt: brief.rawPrompt, budgetLevel: brief.budget.level,
+        taste: Object.fromEntries(Object.entries(taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
+        candidateSights,
+      },
+      fromPack.length ? {
+        label: "destination_pack",
+        data: {
+          destination: pack!.destination,
+          experiences: fromPack.map((e) => ({ id: e.id, baseId: e.baseId, name: e.name, blurb: e.blurb, durationMin: e.durationMin, bestTime: e.bestTime, openDays: e.openDays, openHours: e.openHours, priceUsd: e.price?.amount ?? null, priority: e.priority, energy: e.energy, indoor: e.indoor, traitTags: e.traitTags })),
+          seasons: month ? pack!.seasons.filter((s) => s.month === month) : pack!.seasons, events: pack!.events,
+        },
+      } : undefined,
+    ),
+    toOutput: (w) => {
+      const activities: Activity[] = [];
+      const seen = new Set<string>();
+      for (const r of w.ranked) {
+        const e = fromPack.find((x) => x.id === r.id);
+        if (!e || seen.has(e.id)) continue;
+        seen.add(e.id);
+        activities.push({ ...e, priority: clamp01(r.priority), sources: e.sources.map((s) => ({ ...s, retrievedAt: ctx.now })) });
+      }
+      for (const a of w.additions) {
+        const place = registry.get(a.placeId);
+        if (!place || !baseIds.has(a.baseId)) continue;
+        if (place.businessStatus && place.businessStatus !== "OPERATIONAL") continue;
+        const id = `${a.baseId}-${slug(place.name)}`.slice(0, 80);
+        if (seen.has(id) || fromPack.some((e) => slug(e.name) === slug(place.name))) continue;
+        const maps: Source[] = place.googleMapsUri ? [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }] : [];
+        const sources = [...maps, ...ledger.stamp(a.sources, { strict: true })].slice(0, 4);
+        if (sources.length === 0) continue;
+        const openDays = [...new Set(a.openDays.map((d) => Math.round(d)).filter((d) => d >= 0 && d <= 6))];
+        const parsed = Activity.safeParse({
+          id, baseId: a.baseId, placeId: place.placeId, name: place.name, blurb: a.blurb.trim(), lat: place.lat, lng: place.lng, durationMin: Math.max(15, Math.round(a.durationMin)),
+          bestTime: a.bestTime, openDays: openDays.length > 0 && openDays.length < 7 ? openDays : null,
+          openHours: HHMM.test(a.openTime) && HHMM.test(a.closeTime) ? { open: a.openTime, close: a.closeTime } : null,
+          price: a.priceUsd >= 0 ? { amount: Math.round(a.priceUsd * 100) / 100, currency: "USD", basis: "per_person", freshness: "estimate", checkedAt: ctx.now } : null,
+          needsBooking: a.needsBooking, priority: clamp01(a.priority), energy: clamp01(a.energy), indoor: a.indoor,
+          photos: place.photoRefs.slice(0, 2).map((ref) => photoUrl(ref)), traitTags: toTraitTags(a.traitTags), sources,
+        });
+        if (!parsed.success) continue;
+        seen.add(id);
+        activities.push(parsed.data);
+      }
+      // If the model returned too little, the pack's own top experiences fill the pool rather than failing the slot.
+      if (activities.length < 3) {
+        for (const e of [...fromPack].sort((x, y) => y.priority - x.priority)) {
+          if (activities.length >= 6) break;
+          if (!seen.has(e.id)) {
+            seen.add(e.id);
+            activities.push({ ...e, sources: e.sources.map((s) => ({ ...s, retrievedAt: ctx.now })) });
+          }
+        }
+      }
+      if (activities.length < 3) throw new Error("Fewer than 3 usable activities. Additions need a placeId that places_search returned in this run and a baseId from the route; ranked ids must be pack experience ids.");
+      return { activities: activities.sort((x, y) => y.priority - x.priority) };
+    },
+  });
+}

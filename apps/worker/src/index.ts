@@ -1,1 +1,64 @@
-console.log("worker: not implemented yet");
+import { AGENT_META, isMock, isRetryable, runAgent } from "@trip/agents";
+import { createDb, workerApi } from "@trip/engine";
+import { closeToolCache } from "@trip/tools";
+import type postgres from "postgres";
+import { jsonLog, redact, runWorker, type CostRow } from "./loop";
+
+type Db = postgres.Sql;
+
+const queueName = (): string => process.env.AGENT_TASKS_QUEUE || "agent_tasks";
+
+async function recordCost(db: Db, row: CostRow): Promise<void> {
+  const u = row.usage;
+  await db`
+    insert into cost_ledger (trip_id, run_id, task_id, agent, model, input_tokens, output_tokens, cache_read_tokens, searches, api_calls, usd)
+    select t.trip_id, t.run_id, t.id, ${row.agent}, ${u.model}, ${u.inputTokens}, ${u.outputTokens}, ${u.cacheReadTokens}, ${u.searches}, ${u.apiCalls}, ${u.usd.toFixed(5)}
+    from tasks t where t.id = ${row.taskId}`;
+}
+
+async function extendVisibility(db: Db, msgId: number, seconds: number): Promise<void> {
+  await db`select pgmq.set_vt(${queueName()}, ${msgId}::bigint, ${seconds}::integer)`;
+}
+
+async function main(): Promise<void> {
+  const db = createDb();
+  const controller = new AbortController();
+  let signals = 0;
+  const stop = (name: string) => {
+    signals += 1;
+    jsonLog("worker.signal", { signal: name });
+    if (signals > 1) process.exit(1);
+    controller.abort();
+  };
+  process.on("SIGINT", () => stop("SIGINT"));
+  process.on("SIGTERM", () => stop("SIGTERM"));
+
+  const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
+  try {
+    await runWorker<Db>({
+      db,
+      api: workerApi,
+      runAgent,
+      isMock,
+      isRetryable,
+      timeoutMs: (agent) => AGENT_META[agent]?.timeoutMs ?? 90_000,
+      recordCost,
+      extendVisibility,
+      signal: controller.signal,
+      concurrency: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 8,
+      pollMs: 250,
+      vtSeconds: 180,
+    });
+  } finally {
+    await closeToolCache().catch(() => {});
+    await db.end({ timeout: 5 }).catch(() => {});
+  }
+}
+
+main().then(
+  () => process.exit(0),
+  (error: unknown) => {
+    jsonLog("worker.crash", { error: redact(error instanceof Error ? `${error.name}: ${error.message}` : String(error)) });
+    process.exit(1);
+  },
+);

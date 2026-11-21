@@ -10,10 +10,15 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "photos": "tsx --env-file=../../.env.local scripts/resolve-photos.ts",
+    "photos:check": "tsx --env-file=../../.env.local scripts/check-photo.ts"
   },
   "dependencies": {
-    "zod": "^4.1.0",
-    "@trip/protocol": "workspace:*"
+    "@trip/protocol": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@trip/tools": "workspace:*"
   }
 }
