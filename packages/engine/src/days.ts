@@ -24,12 +24,26 @@ export function groupCost(price: Price | null | undefined, travelers: number): n
   return Math.round((price.basis === "per_person" ? price.amount * people : price.amount) * 100) / 100;
 }
 
-/** Re-prices scheduled activities for the party (the solver copies the listed price as is). */
+/** The sentence the solver writes when a stop's price carries the ride to it: a rewritten note must not lose it. */
+const RIDE_NOTE = /About \$\d+ of the price is the (?:car|train or bus) [a-z ]+\./;
+export function keepRide(written: string | null | undefined, solved: string | null): string | null {
+  if (written == null) return solved;
+  const ride = RIDE_NOTE.exec(solved ?? "")?.[0];
+  return ride && !written.includes(ride) ? `${written.trim()} ${ride}`.trim() : written;
+}
+
+/**
+ * Re-prices scheduled activities for the party. The solver copies the listed price as is and, for a stop out of town,
+ * adds the ride there and back (already priced for the party): the ticket is scaled, the ride is kept.
+ */
 export function withGroupCosts(days: DayPlan[], activities: Activity[], travelers: number): DayPlan[] {
   const byId = new Map(activities.map((a) => [a.id, a] as const));
   return days.map((d) => ({ ...d, items: d.items.map((it) => {
     const a = it.activityId ? byId.get(it.activityId) : undefined;
-    return a ? { ...it, cost: groupCost(a.price, travelers) } : it;
+    if (!a) return it;
+    const ride = Math.max(0, (it.cost ?? 0) - (a.price?.amount ?? 0));
+    const ticket = groupCost(a.price, travelers);
+    return { ...it, cost: ticket === null && ride === 0 ? null : Math.round(((ticket ?? 0) + ride) * 100) / 100 };
   }) }));
 }
 
@@ -142,6 +156,19 @@ export function describeDay(d: DayPlan): string {
   return `${parts.join(". ")}.`;
 }
 
+/** A plain title that is always true: the day's first stops by name, or what kind of day it is. */
+export function titleDay(d: DayPlan): string {
+  const stops = d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => i.title);
+  const short = (t: string): string => (t.length > 34 ? `${t.slice(0, 33).trimEnd()}…` : t);
+  if (stops.length >= 2) return `${short(stops[0] ?? "")} and ${short(stops[1] ?? "")}`;
+  if (stops.length === 1) return short(stops[0] ?? "");
+  if (d.items.some((i) => i.type === "departure")) return "Heading home";
+  if (d.items.some((i) => i.type === "arrival")) return "Arrival day";
+  const move = d.items.find((i) => i.type === "transfer");
+  if (move) return move.title.replace(/^Transfer to /, "On to ");
+  return "A free day";
+}
+
 /**
  * True when a written summary still describes the day: every clock time it mentions belongs to one of the day's
  * items, and it names no activity that is not on that day. The solver may re-pack after the text was written.
@@ -176,7 +203,8 @@ const GENERIC = new Set(["the", "a", "an", "of", "on", "in", "at", "to", "and", 
 
 function narrate(days: DayPlan[], out: ComposerOut, only: number | null, allNames: string[] = []): DayPlan[] {
   return days.map((d) => {
-    const fallbackTitle = d.title?.trim() ? d.title : `Day ${d.index + 1}`;
+    // "Day 3" is only the placeholder a re-packed day carries until its story is rewritten: never show it as a title.
+    const fallbackTitle = d.title?.trim() && !/^Day \d+$/.test(d.title.trim()) ? d.title : titleDay(d);
     if (only != null && d.index !== only) return { ...d, title: fallbackTitle };
     const n = out.days.find((x) => x.index === d.index);
     if (!n) return { ...d, title: fallbackTitle };
@@ -187,7 +215,7 @@ function narrate(days: DayPlan[], out: ComposerOut, only: number | null, allName
       ...d,
       title: holds ? n.title.trim() || fallbackTitle : fallbackTitle,
       summary: holds ? written : describeDay(d),
-      items: d.items.map((it) => ({ ...it, note: n.itemNotes[it.id] ?? it.note })),
+      items: d.items.map((it) => ({ ...it, note: keepRide(n.itemNotes[it.id], it.note) })),
     };
   });
 }

@@ -45,6 +45,8 @@ export interface JourneyResult {
   dossier: Dossier | null;
   shared: Dossier | null;
   shareToken: string | null;
+  /** True when the trip was planned by someone else (through the UI) and read back afterwards: times include their thinking. */
+  observed?: boolean;
 }
 
 export interface TravelerOptions {
@@ -72,7 +74,7 @@ export class JourneyStalled extends Error {
   }
 }
 
-function summarize(card: Card, options: Record<string, TripOption>): string {
+export function summarize(card: Pick<Card, "payload">, options: Record<string, TripOption>): string {
   const p = card.payload;
   switch (p.type) {
     case "user_message": return p.text;

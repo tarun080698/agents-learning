@@ -101,6 +101,11 @@ async function tripFacts(db: Db, tripId: string, t0: number): Promise<{ tasks: T
 
 async function trial(db: Db, persona: Persona, ownerId: string, o: { think: number; judge: boolean }): Promise<TrialReport> {
   const journey = await runJourney(db, persona, ownerId, { thinkScale: o.think, log: (l) => console.log(l) });
+  return assess(db, persona, journey, { judge: o.judge });
+}
+
+/** Checks in code, the judge's read and the cost of one finished journey (driven here, or planned elsewhere and read back). */
+export async function assess(db: Db, persona: Persona, journey: JourneyResult, o: { judge: boolean }): Promise<TrialReport> {
   const t0 = Date.parse(journey.startedAt);
   const facts = await tripFacts(db, journey.tripId, t0);
   const shareUrl = journey.shareToken ? `${WEB}/share/${journey.shareToken}` : null;
@@ -146,8 +151,8 @@ async function trial(db: Db, persona: Persona, ownerId: string, o: { think: numb
   return { persona: persona.id, label: persona.label, journey, checks, verdict, judgeError, tasks: facts.tasks, cost: { tripUsd: facts.tripUsd, judgeUsd, byAgent }, shareUrl, status };
 }
 
-const sec = (ms: number | null | undefined): string => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
-const usd = (n: number): string => `$${n.toFixed(2)}`;
+export const sec = (ms: number | null | undefined): string => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
+export const usd = (n: number): string => `$${n.toFixed(2)}`;
 
 function describePlan(r: TrialReport): string[] {
   const v = r.journey.view;
@@ -169,7 +174,7 @@ function describePlan(r: TrialReport): string[] {
   return lines;
 }
 
-function summaryMd(reports: TrialReport[], startedAt: string): string {
+export function summaryMd(reports: TrialReport[], startedAt: string): string {
   const out: string[] = [];
   const total = reports.reduce((s, r) => s + r.cost.tripUsd + r.cost.judgeUsd, 0);
   out.push(`# Trial runs ${startedAt}`, "", `Spend: ${usd(total)} (trips ${usd(reports.reduce((s, r) => s + r.cost.tripUsd, 0))}, judge ${usd(reports.reduce((s, r) => s + r.cost.judgeUsd, 0))})`, "");
@@ -178,12 +183,12 @@ function summaryMd(reports: TrialReport[], startedAt: string): string {
     const f = (sev: string): number => r.checks.filter((c) => !c.pass && c.severity === sev).length;
     const s = r.verdict?.scores;
     const dd = (sev: string, kind?: string): number => (r.verdict?.defects ?? []).filter((d) => d.severity === sev && (!kind || d.kind === kind)).length;
-    out.push(`| ${r.persona} | ${r.status.toUpperCase()}${r.journey.locked ? "" : " (not locked)"} | ${sec(r.journey.timeline.lockMs)} | ${sec(r.journey.timeline.waitMs)} | ${f("blocker")}/${f("major")}/${f("minor")} | ${s ? [s.wouldBook, s.routeLogic, s.flightSanity, s.stayQuality, s.dayPlan, s.food, s.logistics, s.value].join("/") : r.judgeError ? "judge failed" : "-"} | ${dd("blocker")}/${dd("major", "error")}/${dd("major", "quality")}/${dd("minor")} | ${usd(r.cost.tripUsd)} | ${r.shareUrl ?? r.journey.tripId} |`);
+    out.push(`| ${r.persona} | ${r.status.toUpperCase()}${r.journey.locked ? "" : " (not locked)"} | ${sec(r.journey.timeline.lockMs)} | ${r.journey.observed ? "-" : sec(r.journey.timeline.waitMs)} | ${f("blocker")}/${f("major")}/${f("minor")} | ${s ? [s.wouldBook, s.routeLogic, s.flightSanity, s.stayQuality, s.dayPlan, s.food, s.logistics, s.value].join("/") : r.judgeError ? "judge failed" : "-"} | ${dd("blocker")}/${dd("major", "error")}/${dd("major", "quality")}/${dd("minor")} | ${usd(r.cost.tripUsd)} | ${r.shareUrl ?? r.journey.tripId} |`);
   }
   for (const r of reports) {
     const t = r.journey.timeline;
     out.push("", `## ${r.persona}: ${r.label} (${r.status.toUpperCase()})`, "", `> ${r.journey.prompt}`, "", `Trip \`${r.journey.tripId}\`${r.shareUrl ? ` · ${r.shareUrl}` : ""}${r.journey.error ? `\n\n**Journey error:** ${r.journey.error}` : ""}`, "");
-    out.push(`**Timeline** first reply ${sec(t.firstReplyMs)} · ask ${sec(t.askMs)} · route ${sec(t.routeMs)} · flights ${sec(t.flightsMs)} · stays ${Object.entries(t.stayMs).map(([k, v]) => `${k.replace("stay:", "")} ${sec(v)}`).join(", ") || "-"} · days ${sec(t.daysMs)} · dining ${sec(t.diningMs)} · checklist ${sec(t.checklistMs)} · review ${sec(t.reviewMs)} · **lock ${sec(t.lockMs)}** (waiting on the engine ${sec(t.waitMs)}, thinking ${sec(t.thinkMs)}; longest wait ${sec(t.longestWait?.ms)} before ${t.longestWait?.endedBy ?? "-"})`, "");
+    out.push(`**Timeline** first reply ${sec(t.firstReplyMs)} · ask ${sec(t.askMs)} · route ${sec(t.routeMs)} · flights ${sec(t.flightsMs)} · stays ${Object.entries(t.stayMs).map(([k, v]) => `${k.replace("stay:", "")} ${sec(v)}`).join(", ") || "-"} · days ${sec(t.daysMs)} · dining ${sec(t.diningMs)} · checklist ${sec(t.checklistMs)} · review ${sec(t.reviewMs)} · **lock ${sec(t.lockMs)}** ${r.journey.observed ? "(planned through the UI and read back from the trip's own record: the times include the person's thinking)" : `(waiting on the engine ${sec(t.waitMs)}, thinking ${sec(t.thinkMs)}; longest wait ${sec(t.longestWait?.ms)} before ${t.longestWait?.endedBy ?? "-"})`}`, "");
     out.push("**Plan**", ...describePlan(r), "");
     const failed = r.checks.filter((c) => !c.pass);
     out.push(`**Checks** ${r.checks.filter((c) => c.pass).length}/${r.checks.length} passed`);
@@ -253,7 +258,10 @@ async function main(): Promise<void> {
   process.exit(reports.every((r) => r.status === "pass") ? 0 : 1);
 }
 
-main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.stack ?? e.message : String(e));
-  process.exit(1);
-});
+// Only when this file is the command being run (judge-trip.ts imports the pieces above).
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e: unknown) => {
+    console.error(e instanceof Error ? e.stack ?? e.message : String(e));
+    process.exit(1);
+  });
+}

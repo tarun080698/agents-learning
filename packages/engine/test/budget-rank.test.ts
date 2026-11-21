@@ -50,8 +50,10 @@ describe("budget for 1 and for 4 travelers", () => {
         expect(other?.cost ?? null).toBe(it.cost ?? null); // transfers, meals and arrivals carry no per-head price
         continue;
       }
-      expect(it.cost).toBe(a.price ? a.price.amount : null);
-      expect(other?.cost).toBe(a.price ? (a.price.basis === "per_person" ? a.price.amount * 4 : a.price.amount) : null);
+      // Tickets scale with the party; the ride to a stop out of town is priced per car (or per seat) and kept as it is.
+      const rideIn = (note: string | null | undefined): number => Number(/About \$(\d+) of the price/.exec(note ?? "")?.[1] ?? 0);
+      expect(it.cost).toBe(a.price || rideIn(it.note) ? (a.price?.amount ?? 0) + rideIn(it.note) : null);
+      expect(other?.cost).toBe(a.price || rideIn(other?.note) ? (a.price ? (a.price.basis === "per_person" ? a.price.amount * 4 : a.price.amount) : 0) + rideIn(other?.note) : null);
       if (a.price) checked += 1;
     }
     expect(checked).toBeGreaterThanOrEqual(3);
@@ -80,7 +82,8 @@ describe("budget for 1 and for 4 travelers", () => {
       return s + (a?.price ? (a.price.basis === "per_person" ? a.price.amount * 4 : a.price.amount) : 0);
     }, 0);
     // Transfers (airport rides, the move between bases) are priced per car and counted once, whatever the party.
-    const rides = schedule(4).flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? 0 : i.cost ?? 0), 0);
+    // So is the car to a stop out of town, which is carried in that stop's price and named in its note.
+    const rides = schedule(4).flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? Number(/About \$(\d+) of the price/.exec(i.note ?? "")?.[1] ?? 0) : i.cost ?? 0), 0);
     expect(rides).toBeGreaterThan(0);
     expect(line(b, "days")).toBeCloseTo(expectedDays + rides, 2);
     expect(line(b, "days") - rides).toBeGreaterThan((line(solo, "days") - rides) * 3);

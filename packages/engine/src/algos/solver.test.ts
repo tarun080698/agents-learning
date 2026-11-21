@@ -67,7 +67,9 @@ function expectFeasible(r: Solved, pool: Activity[] = activities): void {
       }
       expect(it.lat).toBe(a.lat);
       expect(it.lng).toBe(a.lng);
-      expect(it.cost).toBe(a.price ? a.price.amount : null);
+      // The listed price, plus the ride there and back when the stop is out of town (the note says how much).
+      const ride = Number(/About \$(\d+) of the price/.exec(it.note ?? "")?.[1] ?? 0);
+      expect(it.cost).toBe(a.price || ride ? (a.price?.amount ?? 0) + ride : null);
       // Shows, sunsets and sunrises are never moved to another time of day, whatever else gives.
       if (a.bestTime === "sunrise" || a.bestTime === "sunset" || a.bestTime === "evening") expect(it.note ?? "").not.toMatch(/Outside its usual|Usually best in the/);
     }
@@ -134,7 +136,7 @@ describe("solveDays: Vietnam central route", () => {
     const last = r.days[4];
     const dep = last?.items[last.items.length - 1];
     expect(dep).toMatchObject({ type: "departure", title: "Depart from DAD", start: "10:50", end: "13:30" });
-    expect(dep?.note).toBe("Leave for the airport (about 24 min). Flight leaves at 13:30.");
+    expect(dep?.note).toBe("Leave for the airport (about 24 min, priced as a taxi). Flight leaves at 13:30.");
     for (const it of last?.items.slice(0, -1) ?? []) expect(toMin(it.end)).toBeLessThanOrEqual(toMin("10:50"));
     expect(last?.items.some((i) => i.type === "meal")).toBe(false); // no lunch fits before 10:50
   });
@@ -353,7 +355,9 @@ describe("solveDays: hints and edge cases", () => {
   it("flags stops that need booking", () => {
     const r = solveDays(solveArgs());
     expect(allStops(r).find((i) => i.activityId === "cooking-class")?.note).toContain("Book ahead");
-    expect(allStops(r).find((i) => i.activityId === "my-son")?.note).toBeNull();
+    // My Son needs no booking; its only note is the car out there and back.
+    expect(allStops(r).find((i) => i.activityId === "my-son")?.note ?? "").not.toContain("Book ahead");
+    expect(allStops(r).find((i) => i.activityId === "my-son")?.note).toMatch(/^About \$\d+ of the price is the car there and back\.$/);
   });
 
   it("returns everything unused for an empty pool or zero nights without throwing", () => {

@@ -169,6 +169,26 @@ function airportRide(airportCode: string, stay: Point, args: SolveArgs): { cost:
   const transit = Math.round(seat * party);
   return transit < taxi ? { cost: transit, how: `priced on the airport train or bus; a taxi is about $${taxi}` } : { cost: taxi, how: "priced as a taxi" };
 }
+/** On the day of the flight home, an early dinner must start at least this long after lunch ended to be worth having. */
+const EARLY_DINNER_GAP_MIN = 120;
+/** A stop this far from where the traveler is (as the crow flies) is a ride, not a walk or a short hop. */
+const FAR_RIDE_KM = 8;
+/**
+ * The ride to a stop out of town. Where cars are cheap it is a car; elsewhere the cheaper of a train or bus seat for
+ * each traveler and a taxi, as a traveler would choose. Null when the stop is near enough not to count.
+ */
+function dayRide(km: number, args: SolveArgs): { cost: number; how: "car" | "train or bus" } | null {
+  if (!Number.isFinite(km) || km < FAR_RIDE_KM) return null;
+  const taxi = legCost(km, args);
+  if (taxi === null) return null;
+  const tier = costTier(AIRPORTS[args.route.entryAirport.trim().toUpperCase()]?.country ?? null);
+  const road = km * 1.3;
+  if (road > 70) return { cost: taxi, how: "train or bus" };
+  if (tier === "low") return { cost: taxi, how: "car" };
+  const seat = tier === "high" ? 5 + road * 0.2 : 3 + road * 0.1;
+  const transit = Math.round(seat * Math.max(1, args.partySize ?? 1));
+  return transit < taxi ? { cost: transit, how: "train or bus" } : { cost: taxi, how: "car" };
+}
 function rideCost(airportCode: string, stay: Point, args: SolveArgs): number | null {
   return airportRide(airportCode, stay, args)?.cost ?? null;
 }
@@ -275,11 +295,13 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       const bags = start >= hm(17)
         ? " A late flight: ask the stay for a late check-out or a day room, or have them hold your bags (a luggage locker near your last stop works too), and be back for them by then."
         : start > hm(12) ? " Check out in the morning and have the stay hold your bags (or use a luggage locker near your last stop); be back for them by then." : "";
+      const rideOut = airportRide(airport, home, args);
+      const rideHow = rideOut ? `, ${rideOut.how}` : "";
       after.push(item({
         id: `d${i}-departure`, type: "departure", title: `Depart from ${airport}`, start: fmtMin(start), end: fmtMin(Math.max(start, Math.min(depAbs, MIN_PER_DAY - 1))),
         note: dep?.min == null
-          ? `Leave for the airport (about ${transfer} min). Departure time not confirmed: planned around an early-evening flight.${bags}`
-          : `Leave for the airport (about ${transfer} min). ${depAbs >= MIN_PER_DAY ? `Flight leaves at ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `Flight leaves at ${fmtMin(depAbs)}`}.${bags}`,
+          ? `Leave for the airport (about ${transfer} min${rideHow}). Departure time not confirmed: planned around an early-evening flight.${bags}`
+          : `Leave for the airport (about ${transfer} min${rideHow}). ${depAbs >= MIN_PER_DAY ? `Flight leaves at ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `Flight leaves at ${fmtMin(depAbs)}`}.${bags}`,
         cost: rideCost(airport, home, args),
       }));
     }
@@ -640,10 +662,29 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
       const m = p.node.meal;
       return fed.some((f) => (f.end - f.start >= 90 || (f.node.kind === "act" && IS_A_MEAL.test(f.node.act.name))) && f.start < m.windowEnd + 30 && f.end > m.windowStart - 60);
     };
-    // An early dinner before the flight home is only worth having when lunch was hours ago: where lunch is late,
-    // a second meal an hour after it is dropped.
+    // An early dinner before the flight home is only worth having when lunch was a while ago: a second meal within
+    // two hours of a late lunch is dropped, one later than that is kept (the flight may land near midnight).
     const lunchEnd = r.placed.find((p) => p.node.kind === "meal" && p.node.meal.key === "lunch")?.end ?? null;
-    const tooSoon = (p: Placed): boolean => d.last && p.node.kind === "meal" && p.node.meal.key === "dinner" && p.start < hm(18) && lunchEnd !== null && p.start - lunchEnd < 150;
+    const tooSoon = (p: Placed): boolean => d.last && p.node.kind === "meal" && p.node.meal.key === "dinner" && p.start < hm(18) && lunchEnd !== null && p.start - lunchEnd < EARLY_DINNER_GAP_MIN;
+    // A stop out of town needs a ride there, on to the next far stop, and back to the stay. The plan says so and the
+    // price of the stop carries it, so the total is never silent about a day that needs a car or a train.
+    const rideOf = new Map<string, { cost: number; note: string }>();
+    const stops = r.placed.flatMap((p) => (p.node.kind === "act" ? [p.node.act] : []));
+    const located = (pt: { lat: number; lng: number }): boolean => Number.isFinite(pt.lat) && Number.isFinite(pt.lng) && !(pt.lat === 0 && pt.lng === 0);
+    if (located(d.home)) {
+      let from: { lat: number; lng: number } = d.home;
+      stops.forEach((a, k) => {
+        if (!located(a)) return;
+        const there = dayRide(haversineKm(from, a), args);
+        const back = k === stops.length - 1 && !d.last ? dayRide(haversineKm(a, d.home), args) : null;
+        from = a;
+        const cost = (there?.cost ?? 0) + (back?.cost ?? 0);
+        if (cost <= 0) return;
+        const how = (there ?? back)?.how === "car" ? "the car" : "the train or bus";
+        const legs = there && back ? "there and back" : there ? "to get here" : "back to your stay";
+        rideOf.set(a.id, { cost, note: `About $${cost} of the price is ${how} ${legs}.` });
+      });
+    }
     const flexible: DayItem[] = r.placed.filter((p) => !covered(p) && !tooSoon(p)).map((p) => {
       if (p.node.kind === "meal") return item({ id: `d${d.index}-${p.node.meal.key}`, type: "meal", title: p.node.meal.title, start: fmtMin(p.start), end: fmtMin(p.end) });
       const a = p.node.act;
@@ -653,8 +694,8 @@ export function solveDaysWith(args: SolveArgs, options: SolveOptions): { days: D
         title: a.name, start: fmtMin(p.start), end: fmtMin(p.end),
         activityId: a.id, placeId: a.placeId, lat: a.lat, lng: a.lng,
         travelMinFromPrev: p.travel,
-        note: [a.needsBooking ? "Book ahead." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
-        cost: a.price ? a.price.amount : null,
+        note: [a.needsBooking ? "Book ahead." : null, rideOf.get(a.id)?.note ?? null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
+        cost: a.price || rideOf.has(a.id) ? (a.price?.amount ?? 0) + (rideOf.get(a.id)?.cost ?? 0) : null,
       });
     });
     // A full day with nothing fixed is a day off, and reads as one.

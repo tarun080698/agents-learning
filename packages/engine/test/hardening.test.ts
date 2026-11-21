@@ -20,10 +20,11 @@ async function toReview(tripId: string): Promise<View> {
 }
 
 const dayCost = (v: View): number => v.budget.lines.find((l) => l.slotId === "days")?.amount ?? 0;
-/** What the scheduled activities cost the party (transfers are priced per car and do not scale with it). */
+/** What the scheduled activities cost the party in tickets (transfers and the car to a far stop are priced per car and do not scale with it). */
 const activityCost = (v: View): number => {
   const o = v.options[slotOf(v, "days").decision?.optionId ?? ""];
-  return o && o.data.kind === "days" ? o.data.days.flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? i.cost ?? 0 : 0), 0) : 0;
+  const ride = (note: string | null): number => Number(/About \$(\d+) of the price/.exec(note ?? "")?.[1] ?? 0);
+  return o && o.data.kind === "days" ? o.data.days.flatMap((d) => d.items).reduce((s, i) => s + (i.activityId ? (i.cost ?? 0) - ride(i.note) : 0), 0) : 0;
 };
 
 describe("flight sanity checks in the journey", () => {
@@ -472,7 +473,7 @@ describe("price re-check before locking (real mode)", () => {
       expect(days[0]?.items[1]?.note).toContain("About 55 min from the airport, door to door");
       expect(days[0]?.items[1]?.note).toContain("leave your bags at the stay");
       const last = days[days.length - 1]?.items ?? [];
-      expect(last[last.length - 1]?.note).toContain("Leave for the airport (about 55 min).");
+      expect(last[last.length - 1]?.note).toContain("Leave for the airport (about 55 min, priced as a taxi).");
     } finally {
       configureEngine({ transferMinutes: null });
     }

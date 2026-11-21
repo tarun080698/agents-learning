@@ -9,7 +9,7 @@ import { buildPacking } from "../src/algos/dossier";
 import { countryName, normalizeBrief } from "../src/brief";
 import { sameThing, stayBand } from "../src/context";
 import { defaultStartForMonth, monthChips, monthFromHint } from "../src/dates";
-import { describeDay, summaryHolds } from "../src/days";
+import { describeDay, keepRide, summaryHolds, titleDay, withGroupCosts } from "../src/days";
 import { checkFlight, type FlightCheckContext } from "../src/flights";
 import { honestRoles } from "../src/ranking";
 
@@ -159,6 +159,14 @@ describe("one plan, said once", () => {
     expect(sameThing("Han River night cruise", "Han River Night Cruise")).toBe(true);
     expect(sameThing("Han River night cruise", "Marble Mountains")).toBe(false);
     expect(sameThing("Art Institute of Chicago", "Chicago Cultural Center")).toBe(false);
+    // Sharing only the kind of place is not being the same place: two markets on two nights are two markets.
+    expect(sameThing("Arpora Saturday Night Market", "Hilltop Friday Night Market")).toBe(false);
+    expect(sameThing("Anjuna Night Market", "Arpora Night Market")).toBe(false);
+    expect(sameThing("Vagator beach sunset walk", "Vagator Beach Sunset Point", ["Vagator"])).toBe(false);
+    expect(sameThing("Vagator beach sunset walk", "Vagator Beach Sunset Point", ["Vagator"], true)).toBe(true);
+    expect(sameThing("Arpora Saturday Night Market", "Saturday Night Market, Arpora")).toBe(true);
+    expect(sameThing("Night Market", "The night market")).toBe(true);
+    expect(sameThing("Chapora Fort", "Chapora fort at sunset")).toBe(true);
   });
 
   it("replaces a day summary that names a time or a stop the day does not have", () => {
@@ -380,6 +388,83 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     expect(min(dinner!.start)).toBeGreaterThanOrEqual(20 * 60 + 30);
   });
 
+  it("prices the ride to a stop out of town into that stop, and says so, so the total is not silent about it", () => {
+    const hoiAn = RouteData.parse({ kind: "route", name: "Hoi An", bases: [{ id: "hoi-an", name: "Hoi An", nights: 3, lat: 15.8801, lng: 108.338, why: "" }], entryAirport: "DAD", exitAirport: "DAD", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const longHaul = flight(leg({ from: "JFK", to: "DAD", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-21T00:50", arriveLocal: "2027-02-22T10:40", durationHours: 21.8 }), leg({ from: "DAD", to: "JFK", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-25T12:10", arriveLocal: "2027-02-25T20:50", durationHours: 20.7 }), 1120, "1 stop via ICN · Korean Air");
+    const stop = (id: string, lat: number, lng: number, price: number | null): Activity => Activity.parse({ id, baseId: "hoi-an", name: id, blurb: "", lat, lng, durationMin: 120, bestTime: "any", priority: 0.9, energy: 0.3, sources: [], ...(price === null ? {} : { price: { amount: price, currency: "USD", basis: "total", freshness: "estimate", checkedAt: AT } }) });
+    // My Son is about 30 km inland; the old town is on the doorstep.
+    const r = solveDays({ startDate: "2027-02-22", route: hoiAn, flights: longHaul, stays: [], activities: [stop("my-son", 15.764, 108.124, 6), stop("old-town", 15.8775, 108.3285, 5)], anchors: [], pace: "balanced" as const });
+    const items = r.days.flatMap((d) => d.items);
+    const far = items.find((i) => i.activityId === "my-son")!;
+    const near = items.find((i) => i.activityId === "old-town")!;
+    expect(far).toBeDefined();
+    expect(near.cost).toBe(5);
+    expect(near.note ?? "").not.toContain("of the price is");
+    // The ticket is $6; the rest is the car out and back, at a believable rate for the country.
+    expect(far.cost).toBeGreaterThan(6 + 20);
+    expect(far.cost).toBeLessThan(6 + 80);
+    expect(far.note).toContain(`About $${(far.cost ?? 0) - 6} of the price is the car there and back.`);
+
+    // For a party of four the ticket counts four times and the car once; a rewritten note keeps the sentence about the car.
+    const acts = [stop("my-son", 15.764, 108.124, 6), stop("old-town", 15.8775, 108.3285, 5)].map((a) => ({ ...a, price: a.price ? { ...a.price, basis: "per_person" as const } : a.price }));
+    const four = withGroupCosts(r.days, acts, 4).flatMap((d) => d.items);
+    expect(four.find((i) => i.activityId === "my-son")?.cost).toBe(6 * 4 + ((far.cost ?? 0) - 6));
+    expect(four.find((i) => i.activityId === "old-town")?.cost).toBe(20);
+    expect(keepRide("Go at opening, before the tour buses.", far.note)).toBe(`Go at opening, before the tour buses. About $${(far.cost ?? 0) - 6} of the price is the car there and back.`);
+    expect(keepRide(null, far.note)).toBe(far.note);
+    expect(keepRide("Near your stay.", null)).toBe("Near your stay.");
+  });
+
+  it("prices a far stop on the train or bus where a taxi would cost more, and prices it even when the sight is free", () => {
+    const kyoto = RouteData.parse({ kind: "route", name: "Kyoto", bases: [{ id: "kyoto", name: "Kyoto", nights: 3, lat: 35.0116, lng: 135.7681, why: "" }], entryAirport: "KIX", exitAirport: "KIX", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const fl = flight(leg({ from: "LAX", to: "KIX", airline: "ANA", departLocal: "2027-04-04T11:00", arriveLocal: "2027-04-05T15:30", durationHours: 12.5 }), leg({ from: "KIX", to: "LAX", airline: "ANA", departLocal: "2027-04-08T17:00", arriveLocal: "2027-04-08T10:30", durationHours: 10.5 }), 1400, "Nonstop · ANA");
+    const nara = Activity.parse({ id: "nara-park", baseId: "kyoto", name: "Nara Park", blurb: "", lat: 34.685, lng: 135.843, durationMin: 180, bestTime: "any", priority: 0.9, energy: 0.3, sources: [] });
+    const r = solveDays({ startDate: "2027-04-05", route: kyoto, flights: fl, stays: [], activities: [nara], anchors: [], pace: "balanced" as const, partySize: 2 });
+    const it = r.days.flatMap((d) => d.items).find((i) => i.activityId === "nara-park")!;
+    expect(it).toBeDefined();
+    expect(it.note).toContain("the train or bus there and back");
+    // Two seats each way, not two taxis at ninety dollars.
+    expect(it.cost).toBeGreaterThan(20);
+    expect(it.cost).toBeLessThan(80);
+  });
+
+  it("titles a day from what it holds when its written title was thrown out, never a bare day number", () => {
+    const it0 = (type: DayPlan["items"][number]["type"], title: string, start: string): DayPlan["items"][number] => ({ id: title, type, title, start, end: start, activityId: null, placeId: null, lat: null, lng: null, travelMinFromPrev: null, note: null, cost: null });
+    const day = (items: DayPlan["items"]): DayPlan => ({ index: 2, date: "2027-02-24", baseId: "hoi-an", title: "Day 3", summary: "", items });
+    expect(titleDay(day([it0("activity", "Marble Mountains", "08:00"), it0("meal", "Lunch", "12:00"), it0("activity", "My Son Sanctuary", "13:15")]))).toBe("Marble Mountains and My Son Sanctuary");
+    expect(titleDay(day([it0("anchor", "Lantern boat on the Hoai River", "19:40")]))).toBe("Lantern boat on the Hoai River");
+    expect(titleDay(day([it0("transfer", "Transfer to Da Nang", "08:30"), it0("meal", "Lunch", "12:30")]))).toBe("On to Da Nang");
+    expect(titleDay(day([it0("departure", "Depart from DAD", "09:05")]))).toBe("Heading home");
+    expect(titleDay(day([it0("meal", "Lunch", "12:30")]))).toBe("A free day");
+  });
+
+  it("says how the ride to the airport on the way home is priced, as the ride in does", () => {
+    const lis = RouteData.parse({ kind: "route", name: "Lisbon", bases: [{ id: "lisbon", name: "Lisbon", nights: 2, lat: 38.7108, lng: -9.1376, why: "" }], entryAirport: "LIS", exitAirport: "LIS", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const fl = flight(leg({ from: "BOS", to: "LIS", airline: "TAP Air Portugal", departLocal: "2027-05-13T17:45", arriveLocal: "2027-05-14T05:20", durationHours: 6.6 }), leg({ from: "LIS", to: "BOS", airline: "TAP Air Portugal", departLocal: "2027-05-16T18:00", arriveLocal: "2027-05-16T20:35", durationHours: 7.6 }), 1800, "Nonstop · TAP Air Portugal");
+    const r = solveDays({ startDate: "2027-05-14", route: lis, flights: fl, stays: [], activities: [], anchors: [], pace: "relaxed" as const, partySize: 2 });
+    const home = r.days.flatMap((d) => d.items).find((i) => i.type === "departure")!;
+    const inbound = r.days.flatMap((d) => d.items).find((i) => i.type === "transfer")!;
+    expect(inbound.note).toMatch(/priced (on the airport train or bus|as a taxi)/);
+    expect(home.note).toMatch(/Leave for the airport \(about \d+ min, priced (on the airport train or bus; a taxi is about \$\d+|as a taxi)\)/);
+    expect(home.cost).toBe(inbound.cost);
+  });
+
+  it("keeps an early dinner before a late flight home when lunch ended two hours or more before it", () => {
+    // Goa, last day: beaches run lunch to 13:20-14:20, the car for a 21:40 flight leaves at 18:10. Dinner is at about 16:35.
+    const goa = RouteData.parse({ kind: "route", name: "North Goa", bases: [{ id: "vagator", name: "Vagator", nights: 3, lat: 15.5932, lng: 73.7525, why: "" }], entryAirport: "GOX", exitAirport: "GOX", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const fl = flight(leg({ from: "BOM", to: "GOX", airline: "Air India Express", departLocal: "2026-12-18T05:35", arriveLocal: "2026-12-18T06:50", durationHours: 1.3 }), leg({ from: "GOX", to: "BOM", airline: "Air India Express", departLocal: "2026-12-21T21:40", arriveLocal: "2026-12-21T23:00", durationHours: 1.3 }), 173, "Nonstop · Air India Express");
+    const beach = (id: string, lat: number, lng: number, durationMin: number): Activity => Activity.parse({ id, baseId: "vagator", name: id, blurb: "", lat, lng, durationMin, bestTime: "any", priority: 0.9, energy: 0.3, sources: [] });
+    const r = solveDays({ startDate: "2026-12-18", route: goa, flights: fl, stays: [], activities: [beach("dream-beach", 15.602, 73.737, 90), beach("ashvem", 15.642, 73.716, 180), beach("chapora-fort", 15.606, 73.736, 75)], anchors: [], pin: [{ activityId: "dream-beach", dayIndex: 3 }, { activityId: "ashvem", dayIndex: 3 }, { activityId: "chapora-fort", dayIndex: 3 }], pace: "balanced" as const, airportTransferMin: { arrival: 59, departure: 53 } });
+    const last = r.days[3]!;
+    const lunch = last.items.find((i) => i.title === "Lunch");
+    const dinner = last.items.find((i) => i.title === "Dinner");
+    const leaving = last.items.find((i) => i.type === "departure")!;
+    expect(lunch).toBeDefined();
+    expect(dinner).toBeDefined();
+    expect(min(dinner!.start) - min(lunch!.end)).toBeGreaterThanOrEqual(120);
+    expect(min(dinner!.end)).toBeLessThanOrEqual(min(leaving.start));
+  });
+
   it("does not serve an early dinner an hour after a late lunch on the day of the flight home", () => {
     const bcn = RouteData.parse({ kind: "route", name: "Barcelona", bases: [{ id: "barcelona", name: "Barcelona", nights: 2, lat: 41.3874, lng: 2.1686, why: "" }], entryAirport: "BCN", exitAirport: "BCN", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
     const hop = flight(leg({ from: "LHR", to: "BCN", airline: "Vueling", departLocal: "2026-12-11T09:55", arriveLocal: "2026-12-11T13:10", durationHours: 2.3 }), leg({ from: "BCN", to: "LHR", airline: "Vueling", departLocal: "2026-12-13T20:50", arriveLocal: "2026-12-13T22:05", durationHours: 2.3 }), 130, "Nonstop · Vueling");
@@ -388,7 +473,7 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     const last = r.days[2]!;
     const lunch = last.items.find((i) => i.title === "Lunch");
     const dinner = last.items.find((i) => i.title === "Dinner");
-    if (lunch && dinner) expect(min(dinner.start) - min(lunch.end)).toBeGreaterThanOrEqual(150);
+    if (lunch && dinner) expect(min(dinner.start) - min(lunch.end)).toBeGreaterThanOrEqual(120);
     expect(last.items.filter((i) => i.type === "meal").length).toBeGreaterThanOrEqual(1);
   });
 

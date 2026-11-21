@@ -124,25 +124,50 @@ const NAME_NOISE = new Set(["the", "a", "an", "of", "on", "in", "at", "to", "and
 const nameTokens = (name: string): Set<string> =>
   new Set(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)).filter((w) => w.length > 1 && !NAME_NOISE.has(w)));
 
-/** Two names for the same thing ("Lantern boats on the Hoai River" / "Hoai River lantern boat"). */
-export function sameThing(a: string, b: string, ignore: string[] = []): boolean {
+const WEEKDAYS = new Set(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
+/** Words that say what kind of place it is, not which one: two "night markets" or two "sunset points" are not thereby the same. */
+const KIND_WORDS = new Set([
+  ...WEEKDAYS, "night", "market", "bazaar", "flea", "beach", "museum", "gallery", "old", "new", "town", "city", "center", "centre", "walk", "walking", "foot", "sunset", "sunrise",
+  "view", "viewpoint", "point", "park", "garden", "temple", "church", "cathedral", "fort", "castle", "palace", "bridge", "river", "lake", "hill", "island", "village", "square",
+  "street", "food", "cooking", "clas", "boat", "cruise", "morning", "afternoon", "evening", "day", "local", "national", "central", "main", "show", "festival",
+]);
+
+/**
+ * Two names for the same thing ("Lantern boats on the Hoai River" / "Hoai River lantern boat"). They must share a
+ * word that is particular to the place: the Friday night market and the Saturday night market are two markets.
+ * With `loose`, sharing only the kind of place is enough (the caller then checks they are in the same spot).
+ */
+export function sameThing(a: string, b: string, ignore: string[] = [], loose = false): boolean {
   // Words every name in a town shares (the town itself) say nothing about whether two things are the same.
   const skip = new Set(ignore.flatMap((n) => [...nameTokens(n)]));
   const x = new Set([...nameTokens(a)].filter((t) => !skip.has(t)));
   const y = new Set([...nameTokens(b)].filter((t) => !skip.has(t)));
   if (x.size === 0 || y.size === 0) return false;
+  const dayOf = (set: Set<string>): string | undefined => [...set].find((t) => WEEKDAYS.has(t));
+  const dx = dayOf(x), dy = dayOf(y);
+  if (dx && dy && dx !== dy) return false;
   let shared = 0;
-  for (const t of x) if (y.has(t)) shared++;
+  let particular = 0;
+  for (const t of x) if (y.has(t)) { shared++; if (!KIND_WORDS.has(t)) particular++; }
   const small = Math.min(x.size, y.size);
-  return shared >= 2 ? shared / small >= 0.5 : small === 1 && shared === 1 && x.size === y.size;
+  const overlap = shared >= 2 ? shared / small >= 0.5 : small === 1 && shared === 1 && x.size === y.size;
+  if (!overlap) return false;
+  return loose || particular > 0 || (x.size === y.size && shared === x.size);
 }
 
 const baseNames = (s: TripState): string[] => s.options.flatMap((o) => (o.data.kind === "route" ? o.data.bases.map((b) => b.name) : []));
 
 /** The pool activity an accepted find duplicates, when the curated pool already holds the same thing. */
-export function poolTwin(s: TripState, d: { id: string; title: string; baseId?: string }): AgentInput<"composer">["activities"][number] | null {
+export function poolTwin(s: TripState, d: { id: string; title: string; baseId?: string; location?: { lat: number; lng: number } | null }): AgentInput<"composer">["activities"][number] | null {
   const pool = s.meta.activities?.items ?? [];
-  return pool.find((a) => a.id === d.id) ?? pool.find((a) => (!d.baseId || a.baseId === d.baseId) && sameThing(a.name, d.title, baseNames(s))) ?? null;
+  const here = (a: { baseId: string }): boolean => !d.baseId || a.baseId === d.baseId;
+  // Names that share only the kind of place ("beach sunset walk" / "beach sunset point") are one thing when they are in one spot.
+  const at = d.location ?? null;
+  const sameSpot = (a: { lat: number; lng: number }): boolean => at !== null && Math.hypot((a.lat - at.lat) * 111, (a.lng - at.lng) * 111 * Math.cos((at.lat * Math.PI) / 180)) <= 0.4;
+  return pool.find((a) => a.id === d.id)
+    ?? pool.find((a) => here(a) && sameThing(a.name, d.title, baseNames(s)))
+    ?? pool.find((a) => here(a) && sameSpot(a) && sameThing(a.name, d.title, baseNames(s), true))
+    ?? null;
 }
 
 /** Pool activity ids the traveler turned down as a discovery. */
