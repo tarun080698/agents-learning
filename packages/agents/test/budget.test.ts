@@ -233,3 +233,43 @@ describe("the carrier and the airport a flight really uses", () => {
     expect(eachNote("Great for one", 12, 1)).toBe("Great for one");
   });
 });
+
+describe("the restaurant pool and the matcher", () => {
+  it("turns a Google place into a candidate table and matches meals from the pool in code", async () => {
+    const { toCandidate } = await import("../src/food_scout/run");
+    const { matchMeals, shutAt, suitsDiet } = await import("@trip/knowledge");
+    const place = (placeId: string, name: string, types: string[], lat: number, rating: number, priceLevel: number | null, periods: { day: number; open: string; close: string | null }[] = []) => ({
+      placeId, name, address: null, lat, lng: 108.3285, rating, reviewCount: 800, priceLevel, types, photoRefs: [], businessStatus: "OPERATIONAL", googleMapsUri: `https://maps.google.com/?cid=${placeId}`,
+      ...(periods.length ? { regularOpeningHours: { weekdayDescriptions: [], periods } } : {}),
+    });
+    const everyDay = (open: string, close: string) => [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, open, close }));
+    const raw = [
+      place("a", "Morning Glory Vietnamese Kitchen", ["vietnamese_restaurant", "restaurant"], 15.8776, 4.6, 2, everyDay("10:00", "22:00")),
+      place("b", "Hoi An Roastery", ["cafe", "coffee_shop"], 15.8777, 4.7, 1, everyDay("07:00", "18:00")),
+      place("c", "Seafood Grill Far Away", ["seafood_restaurant", "restaurant"], 16.05, 4.9, 3, everyDay("11:00", "23:00")),
+      place("d", "Minh Hien Vegetarian", ["vegetarian_restaurant", "restaurant"], 15.8779, 4.5, 1, everyDay("09:00", "21:00")),
+      place("e", "Closed On Mondays Bistro", ["restaurant"], 15.8775, 4.8, 2, [2, 3, 4, 5, 6, 0].map((day) => ({ day, open: "11:00", close: "22:00" }))),
+      place("f", "Japanese Bridge", ["tourist_attraction"], 15.8771, 4.5, null),
+    ];
+    const pool = raw.map((x) => toCandidate(x as never)).filter((x): x is NonNullable<typeof x> => x !== null);
+    expect(pool.map((c) => c.placeId)).toEqual(["a", "b", "c", "d", "e"]); // a bridge is not a table
+    expect(pool[0]).toMatchObject({ tags: expect.arrayContaining(["vietnamese"]), hours: expect.arrayContaining([{ day: 1, open: 600, close: 1320 }]) });
+    expect(shutAt(pool[4]!, 1, 12 * 60)).toBe(true);
+    expect(suitsDiet(pool[2]!, ["vegetarian"])).toBe(false);
+
+    const oldTown = { lat: 15.8775, lng: 108.3285 };
+    const slot = (dayIndex: number, meal: "lunch" | "dinner", startMin: number) => ({ dayIndex, meal, weekday: 1, startMin, from: oldTown, to: null, gapBefore: 30, gapAfter: null });
+    const got = matchMeals([slot(0, "lunch", 12 * 60), slot(0, "dinner", 18 * 60 + 30), slot(1, "lunch", 12 * 60)], pool, { budget: "mid", dietary: [] });
+    // Three meals, three different tables, all a walk away; the far seafood grill and the bistro shut on Mondays are never used.
+    expect(got).toHaveLength(3);
+    expect(new Set(got.map((m) => m.table.placeId)).size).toBe(3);
+    expect(got.every((m) => m.minutesFrom <= 20)).toBe(true);
+    expect(got.map((m) => m.table.placeId)).not.toContain("c");
+    expect(got.map((m) => m.table.placeId)).not.toContain("e");
+    expect(got.find((m) => m.slot.meal === "dinner")?.table.tags).not.toContain("cafe"); // a cafe is not dinner
+    // A vegetarian gets the vegetarian kitchen, never the grill.
+    expect(matchMeals([slot(0, "dinner", 18 * 60 + 30)], pool, { budget: "low", dietary: ["vegetarian"] })[0]?.table.placeId).toBe("d");
+    // Nothing within twenty minutes: the slot is left open rather than sent across the province.
+    expect(matchMeals([{ ...slot(0, "lunch", 12 * 60), from: { lat: 15.3, lng: 108.9 } }], pool, { budget: "mid", dietary: [] })).toEqual([]);
+  });
+});

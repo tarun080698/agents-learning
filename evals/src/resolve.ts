@@ -1,13 +1,14 @@
 import type { Db } from "@trip/engine";
-import type { Activity, DayPlan } from "@trip/protocol";
+import { AIRPORTS, costTier } from "@trip/knowledge";
+import type { Activity, DayPlan, DiningCandidate } from "@trip/protocol";
 import { readCarrier } from "../../packages/agents/src/flight_scout/run";
 import { perHead } from "../../packages/agents/src/logistics_officer/run";
 import { LONG_EXIT_MIN, longExitNote } from "../../packages/engine/src/results";
 import { mealCost } from "../../packages/agents/src/food_scout/run";
-import { mergeDining, reachablePicks } from "../../packages/engine/src/algos/meals";
+import { mergeDining, reachablePicks, tablesFor } from "../../packages/engine/src/algos/meals";
 import { allActivities } from "../../packages/engine/src/context";
 import { describeDay, requestedHints, solve, titleDay } from "../../packages/engine/src/days";
-import { totalText } from "../../packages/engine/src/faults";
+import { totalText, truthful } from "../../packages/engine/src/faults";
 import { loadState, type SolverHints } from "../../packages/engine/src/state";
 import { money } from "../../packages/engine/src/text";
 import { distanceKm } from "@trip/knowledge";
@@ -21,7 +22,7 @@ import type { JourneyResult } from "./traveler";
  * built now. Days whose stops did not move keep their written title and summary; the others get plain, true ones.
  * The tables chosen for meals are kept where the meal still exists; a meal that is new has no table yet.
  */
-export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Activity[] } = {}): Promise<{ changedDays: number[]; before: DayPlan[]; after: DayPlan[]; droppedTables: number }> {
+export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Activity[]; tables?: DiningCandidate[] } = {}): Promise<{ changedDays: number[]; before: DayPlan[]; after: DayPlan[]; droppedTables: number }> {
   const view = journey.view;
   if (!view) throw new Error("no trip view to re-solve");
   const routeOpt = chosen(view, "route");
@@ -98,14 +99,17 @@ export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Ac
     if (dining && dining.data.kind === "dining") dining.data = { ...dining.data, picks };
   }
   // What a meal costs a head, as the Food Scout now caps it; and only the tables the new days still reach.
+  const tier = costTier(AIRPORTS[route.entryAirport.trim().toUpperCase()]?.country ?? null);
+  const tablePool = o.tables ?? (dining && dining.data.kind === "dining" ? dining.data.pool ?? [] : []);
+  picks = tablesFor(solved.days, picks, { pool: tablePool, budget: view.trip.brief.budget.level, dietary: view.trip.brief.hard.dietary, people, tier, now: new Date().toISOString() });
   picks = reachablePicks(solved.days, picks.map((x) => ({ ...x, estCost: x.estCost == null ? x.estCost : mealCost(x.estCost, x.priceLevel, people, route.entryAirport, view.trip.brief.budget.level) })));
   if (dining && dining.data.kind === "dining") dining.data = { ...dining.data, picks };
   const merged = mergeDining(solved.days, picks);
   const stops = (d: DayPlan | undefined): string => (d ? d.items.filter((i) => i.type === "activity" || i.type === "anchor").map((i) => i.activityId ?? i.title).join("|") : "");
-  const after = merged.map((d) => {
+  const after = truthful(merged.map((d) => {
     const old = before.find((x) => x.index === d.index);
     return old && stops(old) === stops(d) ? { ...d, title: old.title, summary: old.summary } : { ...d, title: titleDay(d), summary: describeDay(d) };
-  });
+  }));
   const sig = (d: DayPlan | undefined): string => (d ? d.items.map((i) => `${i.type}:${i.title}@${i.start}-${i.end}:${i.cost ?? ""}`).join("|") : "");
   const changedDays = after.filter((d) => sig(d) !== sig(before.find((x) => x.index === d.index))).map((d) => d.index + 1);
 

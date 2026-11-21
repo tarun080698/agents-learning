@@ -9,7 +9,8 @@ import { buildPacking } from "../src/algos/dossier";
 import { countryName, headForRoute, normalizeBrief } from "../src/brief";
 import { sameThing, sharesWord, stayBand } from "../src/context";
 import { defaultStartForMonth, monthChips, monthFromHint } from "../src/dates";
-import { describeDay, requestedHints, statedStart, summaryHolds, titleDay, withGroupCosts, withRequested } from "../src/days";
+import { describeDay, requestedHints, statedStart, summaryHolds, titleDay, unmet, withGroupCosts, withRequested } from "../src/days";
+import { truthful } from "../src/faults";
 import { LATEST_MEAL_START, labelOpenMeals, reachablePicks, rideFirst, settleDay } from "../src/algos/meals";
 import { intercity, minVisit } from "../src/algos/solver";
 import { rangeChips } from "../src/dates";
@@ -829,6 +830,60 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     expect(rangeChips("2027-03", "2026-11-21", 2).map((c) => c.value)).toEqual(["2027-03-05..2027-03-07", "2027-03-12..2027-03-14", "2027-03-26..2027-03-28"]);
     // "Late February" by itself defaults to the last full week.
     expect(defaultStartForMonth("2027-02", "2026-11-21", 4, "late February")).toBe("2027-02-22");
+  });
+
+  it("keeps the day of landing realistic: rest after a long flight, and an evening arrival is check-in, dinner and one short stop at most", () => {
+    const hoiAn = RouteData.parse({ kind: "route", name: "Hoi An", bases: [{ id: "hoi-an", name: "Hoi An", nights: 3, lat: 15.8801, lng: 108.338, why: "" }], entryAirport: "DAD", exitAirport: "DAD", seasonNote: "", highlights: [], tradeoffs: { pros: [], cons: [] }, traitTags: {} });
+    const act = (id: string, durationMin: number, o: Record<string, unknown> = {}): Activity => Activity.parse({ id, baseId: "hoi-an", name: id, blurb: "Paper lanterns set afloat from a rowing boat. Go just after dark. Bring small notes.", lat: 15.877, lng: 108.328, durationMin, bestTime: "any", priority: 0.9, energy: 0.1, sources: [], ...o });
+    const home = leg({ from: "DAD", to: "JFK", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-25T13:00", arriveLocal: "2027-02-25T22:30", durationHours: 22 });
+    // Vietnam, live: landed 17:40 after a day in the air, and the lantern boat was five minutes after reaching the hotel.
+    const evening = flight(leg({ from: "JFK", to: "DAD", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-21T17:00", arriveLocal: "2027-02-22T17:40", durationHours: 24 }), home, 1100, "1 stop");
+    const boat = act("lantern-boat", 45, { bestTime: "evening", openHours: { open: "17:30", close: "21:30" } });
+    const pool = [boat, act("old-town", 150), act("market", 60)];
+    const late = solveDays({ startDate: "2027-02-22", route: hoiAn, flights: evening, stays: [], activities: pool, anchors: [], pace: "packed" as const });
+    const first = late.days[0]!;
+    const atStay = min(first.items.find((i) => i.type === "transfer")!.end);
+    const stops = first.items.filter((i) => i.type === "activity" || i.type === "anchor");
+    expect(stops.length).toBeLessThanOrEqual(1);
+    for (const st of stops) {
+      expect(min(st.start)).toBeGreaterThanOrEqual(atStay + 150);
+      expect(min(st.end)).toBeLessThanOrEqual(21 * 60);
+      expect(min(st.end) - min(st.start)).toBeLessThanOrEqual(45);
+    }
+    expect(late.unusedActivityIds).toEqual([]); // what did not go on the first evening is on another day
+    // A morning landing after the same flight: nothing for two and a half hours after the stay, nothing past 21:00.
+    const morning = flight(leg({ from: "JFK", to: "DAD", via: ["ICN"], airline: "Korean Air", departLocal: "2027-02-21T00:50", arriveLocal: "2027-02-22T10:40", durationHours: 21.8 }), home, 1100, "1 stop");
+    const day = solveDays({ startDate: "2027-02-22", route: hoiAn, flights: morning, stays: [], activities: pool, anchors: [], pace: "packed" as const }).days[0]!;
+    const reached = min(day.items.find((i) => i.type === "transfer")!.end);
+    for (const st of day.items.filter((i) => i.type === "activity")) {
+      expect(min(st.start)).toBeGreaterThanOrEqual(reached + 150);
+      expect(min(st.end)).toBeLessThanOrEqual(21 * 60);
+    }
+    // Every stop says what you do there, in the curator's own words.
+    const any = late.days.flatMap((d) => d.items).find((i) => i.type === "activity")!;
+    expect(any.description).toBe("Paper lanterns set afloat from a rowing boat. Go just after dark.");
+  });
+
+  it("checks every change request against the plan that came back, and never keeps a summary that contradicts the times", () => {
+    const it3 = (id: string, start: string, end: string): DayPlan["items"][number] => ({ id, type: "activity", title: id, start, end, activityId: id, placeId: null, lat: null, lng: null, travelMinFromPrev: null, note: null, cost: null });
+    const day = (index: number, ids: string[], summary = ""): DayPlan => ({ index, date: "2027-05-14", baseId: "lisbon", title: "", summary, items: ids.map((id, k) => it3(id, `${String(9 + k * 2).padStart(2, "0")}:00`, `${String(10 + k * 2).padStart(2, "0")}:30`)) });
+    const pool = [{ id: "jeronimos", name: "Jerónimos Monastery" }, { id: "hilltop", name: "Hill Top" }, { id: "castle", name: "Castelo de São Jorge" }];
+    const before = [day(0, ["castle", "hilltop"]), day(1, ["jeronimos"])];
+    // Lisbon and Goa, live: "move Jerónimos to day 1" and "remove Hill Top" came back unchanged and nobody said so.
+    const asked = requestedHints("Move Jerónimos Monastery to day 1; remove Hill Top; make day 1 lighter", before, pool);
+    expect(asked).toMatchObject({ drop: ["hilltop"], pin: [{ activityId: "jeronimos", dayIndex: 0 }], maxStops: { "0": 1 } });
+    expect(unmet(asked, before, [day(0, ["jeronimos"]), day(1, ["castle"])], pool)).toEqual([]);
+    const ignored = unmet(asked, before, before, pool);
+    expect(ignored).toHaveLength(3);
+    expect(ignored[0]).toContain("Jerónimos Monastery could not go on day 1");
+    expect(ignored[1]).toBe("Hill Top is still on the plan");
+    expect(ignored[2]).toContain("day 1 still has 2 stops");
+
+    // Bali, live: the summary said dinner at 19:40 after the day had been re-timed.
+    const told = truthful([{ ...day(0, ["castle"]), summary: "Castle at 9:00, then dinner back in town at 19:40." }]);
+    expect(told[0]!.summary).toBe("Morning: castle.");
+    const fine = truthful([{ ...day(0, ["castle"]), summary: "Castle at 9:00 before the crowds." }]);
+    expect(fine[0]!.summary).toBe("Castle at 9:00 before the crowds.");
   });
 
   it("titles the trip after the places the chosen route really goes to", () => {

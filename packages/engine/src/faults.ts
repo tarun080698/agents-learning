@@ -1,6 +1,10 @@
 import type { DayPlan, Finding, FlightData } from "@trip/protocol";
 import { algos } from "./algos";
-import { mergeDining, OPEN_MEAL } from "./algos/meals";
+import { costTier } from "@trip/knowledge";
+import type { DiningPick } from "@trip/protocol";
+import { AIRPORTS } from "./airports";
+import { mergeDining, OPEN_MEAL, tablesFor } from "./algos/meals";
+import { describeDay } from "./days";
 import { chosenOption, likelyOption, orderedSlots } from "./slots";
 import { EngineError } from "./errors";
 import { emitCard, retireCard } from "./ops";
@@ -24,7 +28,29 @@ export function planDays(s: TripState): DayPlan[] {
   const days = chosenOption(s, "days") ?? likelyOption(s, "days");
   if (!days || days.data.kind !== "days") return [];
   const dining = chosenOption(s, "dining");
-  return dining && dining.data.kind === "dining" ? mergeDining(days.data.days, dining.data.picks) : days.data.days;
+  return dining && dining.data.kind === "dining" ? truthful(mergeDining(days.data.days, planTables(s, days.data.days))) : days.data.days;
+}
+
+/** The tables for the days as they stand: the chosen picks still in reach, and open meals matched again from the pool. */
+export function planTables(s: TripState, days: DayPlan[]): DiningPick[] {
+  const dining = chosenOption(s, "dining");
+  if (!dining || dining.data.kind !== "dining") return [];
+  const route = chosenOption(s, "route");
+  const b = s.trip.brief;
+  const tier = costTier(route && route.data.kind === "route" ? AIRPORTS[route.data.entryAirport.trim().toUpperCase()]?.country ?? null : null);
+  return tablesFor(days, dining.data.picks, { pool: dining.data.pool ?? [], budget: b.budget.level, dietary: b.hard.dietary, people: Math.max(1, b.travelers.adults + b.travelers.children), tier, now: s.clock() });
+}
+
+/**
+ * A day's written summary and title are kept only while every clock time they mention is still one of the day's own
+ * times; once tables or rides have moved things, the day is described from its items instead. Never a contradiction.
+ */
+export function truthful(days: DayPlan[]): DayPlan[] {
+  return days.map((d) => {
+    const clock = new Set(d.items.flatMap((i) => [i.start, i.end]).map((t) => t.replace(/^0/, "")));
+    const times = `${d.title} ${d.summary}`.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/g) ?? [];
+    return times.every((t) => clock.has(t.replace(/^0/, ""))) ? d : { ...d, summary: describeDay(d) };
+  });
 }
 
 /** Scheduled things that cost money and have no price: the stops whose note says so. */

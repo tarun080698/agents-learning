@@ -1,4 +1,5 @@
-import type { DayPlan, DiningPick } from "@trip/protocol";
+import { cuisineOf, headCost, matchMeals, type MealSlot } from "@trip/knowledge";
+import type { DayPlan, DiningCandidate, DiningPick } from "@trip/protocol";
 import { defaultTravelMinutes } from "./geo";
 
 const mealOf = (title: string): DiningPick["meal"] | null => (/^dinner\b/i.test(title) ? "dinner" : /^lunch\b/i.test(title) ? "lunch" : /^breakfast\b/i.test(title) ? "breakfast" : null);
@@ -8,10 +9,52 @@ const mealOf = (title: string): DiningPick["meal"] | null => (/^dinner\b/i.test(
  * the day reads as one plan instead of a schedule plus a separate restaurant list. The meal keeps no cost of its
  * own: dining is counted once, on the dining line. Pure; the stored day plan is never changed.
  */
-export function mergeDining(days: DayPlan[], picks: DiningPick[]): DayPlan[] {
-  if (picks.length === 0) return days;
-  // A table chosen for an earlier shape of the day, which today's day cannot reach in the time it leaves, is not kept.
+export interface Rematch { pool: DiningCandidate[]; budget: "low" | "mid" | "high"; dietary: string[]; people: number; tier: "low" | "medium" | "high"; now: string }
+
+/**
+ * The tables for a day plan as it stands now: the chosen ones the day still reaches, plus, for any lunch or dinner
+ * left without one, the best match from the pool the Food Scout gathered (open then, within reach, in budget, right
+ * for the diet, not a repeat). Chosen in code, so a day that changed never waits on a model for somewhere to eat. Pure.
+ */
+export function tablesFor(days: DayPlan[], picks: DiningPick[], re?: Rematch): DiningPick[] {
   const kept = reachablePicks(days, picks);
+  if (!re || re.pool.length === 0) return kept;
+  const slots: MealSlot[] = [];
+  for (const d of named(days, kept)) {
+    const items = settleDay(d.items);
+    items.forEach((it, k) => {
+      if (it.type !== "meal" || it.placeId || it.title.includes("·") || !/^(lunch|dinner)$/i.test(it.title.trim())) return;
+      const at = (x: DayPlan["items"][number] | undefined): { lat: number; lng: number } | null => (x && x.lat != null && x.lng != null ? { lat: x.lat, lng: x.lng } : null);
+      const prev = items.slice(0, k).reverse().find((x) => at(x) !== null && x.type !== "arrival");
+      const next = items.slice(k + 1).find((x) => at(x) !== null && x.type !== "departure");
+      const home = items.find((x) => x.type === "transfer" && at(x) !== null) ?? days.flatMap((x) => x.items).find((x) => x.type === "transfer" && at(x) !== null);
+      slots.push({
+        dayIndex: d.index, meal: /^dinner/i.test(it.title) ? "dinner" : "lunch", weekday: new Date(`${d.date}T12:00:00Z`).getUTCDay(), startMin: toMin(it.start),
+        from: at(prev) ?? at(home), to: at(next), gapBefore: prev ? Math.max(20, toMin(it.start) - toMin(prev.end)) : null, gapAfter: next ? Math.max(20, toMin(next.start) - toMin(it.end)) : null,
+      });
+    });
+  }
+  if (slots.length === 0) return kept;
+  const found = matchMeals(slots, re.pool, { budget: re.budget, dietary: re.dietary, taken: kept.map((p) => p.placeId ?? "").filter(Boolean), minutes: (km) => (km < 1.2 ? Math.max(3, Math.round((km / 5) * 60)) : Math.round((km / (km <= 8 ? 22 : 35)) * 60 + 10)) });
+  const extra: DiningPick[] = found.map((m) => {
+    const each = headCost(m.table.priceLevel, re.tier, re.budget);
+    const level = (m.table.priceLevel ?? 2) <= 1 ? "$" as const : (m.table.priceLevel ?? 2) === 2 ? "$$" as const : "$$$" as const;
+    const kind = cuisineOf(m.table);
+    return {
+      id: `dining-d${m.slot.dayIndex + 1}-${m.slot.meal}-${m.table.placeId.slice(-8)}`, dayIndex: m.slot.dayIndex, meal: m.slot.meal, name: m.table.name, placeId: m.table.placeId, lat: m.table.lat, lng: m.table.lng, dish: null,
+      why: `${kind !== "other" ? `${kind[0]?.toUpperCase()}${kind.slice(1)} · ` : ""}${m.table.rating ? `rated ${m.table.rating}${m.table.reviewCount ? ` by ${m.table.reviewCount.toLocaleString("en-US")}` : ""}, ` : ""}${m.minutesFrom <= 12 ? `${Math.max(3, m.minutesFrom)} min from where you are` : "on your way"}. ≈ $${each} each.`,
+      priceLevel: level, estCost: each * Math.max(1, re.people), needsBooking: m.special, rating: m.table.rating, photos: m.table.photo ? [m.table.photo] : [],
+      sources: m.table.mapsUrl ? [{ url: m.table.mapsUrl, title: `${m.table.name} on Google Maps`, retrievedAt: re.now }] : [{ url: "about:trip-engine", title: "Matched from the Food Scout's list", retrievedAt: re.now }],
+    };
+  });
+  return [...kept, ...extra];
+}
+
+export function mergeDining(days: DayPlan[], picks: DiningPick[], re?: Rematch): DayPlan[] {
+  if (picks.length === 0) return days;
+  // A table chosen for an earlier shape of the day, which today's day cannot reach in the time it leaves, is not kept;
+  // a meal left open is matched again from the pool.
+  const kept = tablesFor(days, picks, re);
   return named(days, kept).map((d) => ({ ...d, items: labelOpenMeals(rideFirst(settleDay(d.items))) }));
 }
 

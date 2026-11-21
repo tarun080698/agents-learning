@@ -1,6 +1,6 @@
-import type { AgentInput, AgentOutput, DiningPick, Source } from "@trip/protocol";
+import type { AgentInput, AgentOutput, DiningCandidate, DiningPick, Source } from "@trip/protocol";
 import { AIRPORTS, costTier } from "@trip/knowledge";
-import { isOpenAt, photoUrl, places } from "@trip/tools";
+import { isOpenAt, photoUrl, places, type PlaceLite } from "@trip/tools";
 import { z } from "zod";
 import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { AGENT_META } from "../meta";
@@ -169,7 +169,32 @@ export async function run(input: AgentInput<"food_scout">, ctx: RunCtx): Promise
     seen.add(id);
     p.id = id;
   }
-  return { picks, summary: countedSummary(picks, "") };
+  // One pool for the whole trip: every restaurant any call saw, so the engine can match a meal again in code.
+  const pool = new Map<string, DiningCandidate>();
+  for (const part of parts) for (const c of part?.pool ?? []) pool.set(c.placeId, c);
+  return { picks, summary: countedSummary(picks, ""), ...(pool.size > 0 ? { pool: [...pool.values()] } : {}) };
+}
+
+const FOOD_TYPE = /restaurant|food|cafe|coffee|bakery|bar$|pub|meal|bistro|diner|deli|brasserie|steak|pizza|sushi|ramen|noodle/;
+const TAG_WORDS = /\b(vietnamese|japanese|sushi|ramen|italian|pizza|indian|goan|seafood|portuguese|french|thai|chinese|korean|mexican|american|burger|steak|indonesian|balinese|spanish|tapas|mediterranean|cafe|bakery|vegetarian|vegan|bbq|noodle|street|grill|fish)\b/g;
+
+/** A place from Google as a candidate table: what it serves read from its types and name, its hours in minutes. */
+export function toCandidate(place: PlaceLite): DiningCandidate | null {
+  if (!place.placeId || (place.businessStatus && place.businessStatus !== "OPERATIONAL") || !place.types.some((t) => FOOD_TYPE.test(t))) return null;
+  const said = `${place.types.join(" ").replace(/_/g, " ")} ${place.name} ${place.editorialSummary ?? ""}`.toLowerCase().replace(/coffee shop/g, "cafe");
+  const tags = [...new Set(said.match(TAG_WORDS) ?? [])];
+  const mins = (t: string | null): number | null => (t && /^\d{2}:\d{2}$/.test(t) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null);
+  const periods = place.regularOpeningHours?.periods ?? [];
+  const hours = periods.length === 0 ? null : periods.flatMap((x) => {
+    const open = mins(x.open);
+    if (open === null) return [];
+    const close = mins(x.close);
+    return [{ day: x.day, open, close: close === null || close <= open ? 24 * 60 : close }];
+  });
+  return {
+    placeId: place.placeId, name: place.name, lat: place.lat, lng: place.lng, rating: place.rating, reviewCount: place.reviewCount, priceLevel: place.priceLevel, tags, hours,
+    mapsUrl: place.googleMapsUri ?? null, photo: place.photoRefs[0] ? photoUrl(place.photoRefs[0]) : null,
+  };
 }
 
 type Spot = { title: string; lat: number | null; lng: number | null; type: string; start: string; end: string };
@@ -241,6 +266,10 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
     try {
       const list = await places.searchText({ query: `best ${diet ? `${diet} ` : ""}local restaurants in ${base.name}${country ? `, ${country}` : ""}`, near: { lat: base.lat, lng: base.lng }, radiusM: 6_000, includedType: "restaurant", minRating: 4.2, maxResults: 20 }, { signal: ctx.signal });
       registry.add(list);
+      // The pool for matching in code is wider than what the model reads: casual places and cafes too, a little further out.
+      const more = await Promise.all([`casual places to eat and street food in ${base.name}${country ? `, ${country}` : ""}`, `cafes and bakeries for breakfast and lunch in ${base.name}${country ? `, ${country}` : ""}`, `${diet ? `${diet} ` : ""}dinner restaurants in ${base.name}${country ? `, ${country}` : ""}`].map((query) =>
+        places.searchText({ query, near: { lat: base.lat, lng: base.lng }, radiusM: 8_000, minRating: 4, maxResults: 20 }, { signal: ctx.signal }).catch(() => [])));
+      for (const extra of more) registry.add(extra);
       known.push(...list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY"));
       return [base.id, mine(list.filter((x) => x.businessStatus !== "CLOSED_PERMANENTLY")).slice(0, 15).map(placeForFood)];
     } catch {
@@ -349,7 +378,8 @@ async function runFor(input: AgentInput<"food_scout">, ctx: RunCtx, homes: Map<s
       }
       picks.sort((a, b) => a.dayIndex - b.dayIndex);
       // The card states counts, so that sentence is always written in code; the model adds at most one short remark.
-      return { picks, summary: countedSummary(picks, w.summary.trim().split(/(?<=[.!?])\s+/)[0] ?? "") };
+      const pool = registry.all().map(toCandidate).filter((c): c is DiningCandidate => c !== null);
+      return { picks, summary: countedSummary(picks, w.summary.trim().split(/(?<=[.!?])\s+/)[0] ?? ""), ...(pool.length > 0 ? { pool } : {}) };
     },
   });
 }

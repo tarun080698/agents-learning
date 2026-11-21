@@ -213,8 +213,22 @@ export function intercity(km: number, country: string | null, people = 1): { mod
   return { mode: "train or coach", minutes: round5(((km * 1.3) / 80) * 60 + 20), cost: Math.round(each * people) };
 }
 
+/** One line on what you do at a stop: the curator's own words, cut to the first two sentences, never blank. */
+export function whatYouDo(a: { name: string; blurb: string; durationMin: number; indoor?: boolean }): string {
+  const said = a.blurb.trim().replace(/\s+/g, " ");
+  if (said) {
+    const two = said.match(/^(.+?[.!?])(\s+.+?[.!?])?/);
+    const line = (two ? `${two[1]}${two[2] ?? ""}` : said).trim();
+    return line.length > 220 ? `${line.slice(0, 217).trimEnd()}…` : line;
+  }
+  const hours = a.durationMin >= 90 ? `about ${Math.round(a.durationMin / 30) / 2} h` : `about ${a.durationMin} min`;
+  return `${a.indoor ? "A visit inside" : "Time at"} ${a.name}: allow ${hours}.`;
+}
+
 /** Checking out and collecting bags, and the slack kept before it. */
 const CHECK_OUT_MIN = 15;
+/** After a long flight, the time kept free once the traveler reaches the stay. */
+const ARRIVAL_REST_MIN = 150;
 const BREAKFAST_MIN = 45;
 /** A day the traveler asked to lighten winds down by this hour (their own additions excepted). */
 const QUIET_BY = hm(21);
@@ -440,7 +454,15 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     const limit = typeof most === "number" && Number.isFinite(most) ? { stops: Math.max(0, Math.min(most, cap?.stops ?? most)), minutes: cap?.minutes ?? LIGHT_DAY_CAP.minutes } : cap;
     const lightened = typeof most === "number" || (asked !== null && asked <= 0.5);
     const bfEnd = breakfast ? toMin(breakfast.end) + 15 : 0;
-    out.push({ index: i, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: Math.max(firstStop, bfEnd), end, last, meals, energyBudget, cap: limit, breakfast, quietBy: lightened ? QUIET_BY : null, setByTraveler: asked !== null || typeof most === "number" });
+    // The day of landing. After eight hours or more in the air nothing is timed within two and a half hours of reaching
+    // the stay, and nothing the planner chose runs past 21:00. Reaching the stay after 16:00 leaves the evening for
+    // checking in and dinner, with at most one short stop close by.
+    const landed = i === 0 && before.length > 0 && args.flights != null;
+    const longFlight = landed && flown !== null && flown >= 8;
+    const settleBy = longFlight ? leave + ARRIVAL_REST_MIN : 0;
+    const eveningArrival = landed && leave >= hm(16);
+    const arrivalLimit = eveningArrival ? { stops: Math.min(1, limit?.stops ?? 1), minutes: Math.min(45, limit?.minutes ?? 45) } : limit;
+    out.push({ index: i, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: Math.max(firstStop, bfEnd, settleBy), end, last, meals, energyBudget, cap: arrivalLimit, breakfast, quietBy: lightened || longFlight ? QUIET_BY : null, setByTraveler: asked !== null || typeof most === "number" });
   }
   return out;
 }
@@ -859,6 +881,7 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
         title: a.name, start: fmtMin(p.start), end: fmtMin(p.end),
         activityId: a.id, placeId: a.placeId, lat: a.lat, lng: a.lng,
         travelMinFromPrev: p.travel,
+        description: whatYouDo(a),
         note: [a.needsBooking ? "Book ahead." : null, a.price ? null : fixed.get(a.id)?.type === "anchor" && (a.bestTime === "evening" || a.openHours !== null) ? "Ticket not included: price not confirmed." : a.indoor || a.needsBooking || HAS_HOURS.test(a.name) ? "Ticket price not confirmed." : null, a.openDays === null && a.openHours === null && (a.indoor || HAS_HOURS.test(a.name)) ? "Opening days not confirmed: check before you go." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
         cost: a.price ? a.price.amount : null,
       });

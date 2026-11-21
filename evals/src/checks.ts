@@ -490,6 +490,39 @@ export function runChecks(input: CheckInput): CheckResult[] {
     }
     add("days.intercity_transfer_sane", "major", moves.length === 0, moves.length ? short(moves) : "moves between bases are timed and priced like the journeys they are");
 
+    // 14. A day is named stops that say what you do there; meals have tables; words agree with times; what was accepted is there.
+    const allStops = days.flatMap((d) => d.items.filter(isStop).map((it) => ({ d, it })));
+    const blank = allStops.filter(({ it }) => !(it.description ?? "").trim());
+    add("days.stops_say_what_you_do", "major", blank.length === 0, blank.length ? `${blank.length} of ${allStops.length} stops have no line on what you do there: ${short(blank.map(({ d, it }) => `day ${d.index + 1} ${it.title}`))}` : "every stop says what you do there");
+    const long = allStops.filter(({ it }) => toMin(it.end) - toMin(it.start) > 150 && (it.waypoints ?? []).length < 2);
+    add("days.long_stops_have_waypoints", "minor", long.length === 0, long.length ? `stops over 2.5 h with no named waypoints: ${short(long.map(({ d, it }) => `day ${d.index + 1} ${it.title} (${toMin(it.end) - toMin(it.start)} min)`))}` : "no long stop is left as one block");
+    const mealItems = days.flatMap((d) => d.items.filter((it) => it.type === "meal" && /^(lunch|dinner)/i.test(it.title)).map((it) => ({ ...it, dayIndex: d.index })));
+    const picked = (it: { dayIndex: number; title: string }): boolean => dining.some((x) => x.dayIndex === it.dayIndex && x.meal === (/^dinner/i.test(it.title) ? "dinner" : "lunch"));
+    const placeless = mealItems.filter((it) => /your pick/i.test(it.title) || (!it.placeId && !it.title.includes("·") && !picked(it)));
+    const share = mealItems.length ? placeless.length / mealItems.length : 0;
+    add("dining.placeless_meal_ratio", "major", share <= 0.1, `${placeless.length} of ${mealItems.length} lunches and dinners have no restaurant (${Math.round(share * 100)}%; at most 10% allowed)`);
+    const lies: string[] = [];
+    for (const d of days) {
+      const clock = new Set(d.items.flatMap((it) => [it.start, it.end]).map((x) => x.replace(/^0/, "")));
+      for (const x of `${d.title} ${d.summary}`.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/g) ?? []) if (!clock.has(x.replace(/^0/, ""))) lies.push(`day ${d.index + 1} says ${x}, which is no item's time`);
+    }
+    add("days.summary_matches_times", "major", lies.length === 0, lies.length ? short(lies) : "every time a summary mentions is a time on that day");
+    const lost: string[] = [];
+    for (const c of view.feed) {
+      const pl = c.payload;
+      if (pl.type !== "discovery" || pl.accepted !== true) continue;
+      const on = days.flatMap((d) => d.items).some((it) => it.activityId === pl.discoveryId || it.title.toLowerCase() === pl.title.toLowerCase() || (it.type === "anchor" && it.title.toLowerCase().split(" ").filter((w) => w.length > 3 && pl.title.toLowerCase().includes(w)).length >= 2));
+      if (!on) lost.push(pl.title);
+    }
+    add("discovery.accepted_on_plan", "major", lost.length === 0, lost.length ? `accepted and not on the plan: ${short(lost)}` : "every accepted find is on the plan");
+    if (first && flights?.outbound.arriveLocal && (flights.outbound.durationHours ?? 0) >= 8) {
+      const reached = first.items.find((it) => it.type === "transfer");
+      const firstStops = first.items.filter(isStop);
+      const bad = reached ? firstStops.filter((it) => toMin(it.start) < toMin(reached.end) + 150 || (it.type === "activity" && toMin(it.end) > 21 * 60)) : [];
+      const evening = reached && toMin(reached.end) >= 16 * 60 ? firstStops.filter((it) => it.type === "activity").length > 1 : false;
+      add("days.arrival_day_rule", "major", bad.length === 0 && !evening, bad.length || evening ? `after a ${flights.outbound.durationHours} h flight: ${[...bad.map((it) => `${it.title} at ${it.start} (the stay is reached at ${reached?.end})`), evening ? "more than one stop on an evening arrival" : ""].filter(Boolean).join("; ")}` : "the day of landing leaves time to rest and ends by 21:00");
+    }
+
     if (route.bases.length > 1) {
       const missingTransfer: string[] = [];
       for (let idx = 1; idx < days.length; idx++) {

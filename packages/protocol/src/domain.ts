@@ -230,6 +230,10 @@ export const DayItem = z.object({
   travelMinFromPrev: z.number().nullable().default(null),
   note: z.string().nullable().default(null),
   cost: z.number().nullable().default(null), // USD, per traveler group
+  /** Optional: one line on what you do here (what to see, eat or try, a tip). */
+  description: z.string().nullable().optional(),
+  /** Optional: the named places inside a long stop (a walk, a beach day), each with a line. */
+  waypoints: z.array(z.object({ name: z.string(), note: z.string() })).optional(),
 });
 export type DayItem = z.infer<typeof DayItem>;
 
@@ -264,7 +268,13 @@ export const DiningPick = z.object({
   sources: z.array(Source).default([]),
 });
 export type DiningPick = z.infer<typeof DiningPick>;
-export const DiningData = z.object({ kind: z.literal("dining"), picks: z.array(DiningPick) });
+/** A real restaurant or cafe the Food Scout found near a base: the pool meals are matched from in code. */
+export const DiningCandidate = z.object({
+  placeId: z.string(), name: z.string(), lat: z.number(), lng: z.number(), rating: z.number().nullable(), reviewCount: z.number().nullable(), priceLevel: z.number().nullable(),
+  tags: z.array(z.string()), hours: z.array(z.object({ day: z.number(), open: z.number(), close: z.number() })).nullable(), mapsUrl: z.string().nullable(), photo: z.string().nullable(),
+});
+export type DiningCandidate = z.infer<typeof DiningCandidate>;
+export const DiningData = z.object({ kind: z.literal("dining"), picks: z.array(DiningPick), /** Optional: every candidate found, so a meal can be re-matched in code when the day changes. */ pool: z.array(DiningCandidate).optional() });
 export type DiningData = z.infer<typeof DiningData>;
 
 export const ChecklistItem = z.object({

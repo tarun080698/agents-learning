@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Action } from "./actions";
-import {
+import { DiningCandidate,
   Activity, Assumption, Base, Blocker, Booking, Brief, ChecklistItem, DayPlan, DiningPick, Finding, FlightData,
   LatLng, Price, RouteData, Source, StayData, TasteProfile, Trait, TraitTags,
 } from "./domain";
@@ -63,7 +63,7 @@ export const ExperienceCuratorIn = z.object({ brief: Brief, taste: TasteProfile,
 export const ExperienceCuratorOut = z.object({ activities: z.array(Activity).min(3) });
 
 export const FoodScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, days: z.array(DayPlan) });
-export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string() });
+export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string(), pool: z.array(DiningCandidate).optional() });
 
 export const LogisticsOfficerIn = z.object({ brief: Brief, route: RouteData });
 export const LogisticsOfficerOut = z.object({

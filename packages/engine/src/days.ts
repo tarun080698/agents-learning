@@ -212,6 +212,29 @@ export function requestedHints(text: string, days: DayPlan[], activities: { id: 
   return hints;
 }
 
+/**
+ * What was asked of the days and does not hold in the plan that came back, each with its reason: a stop that was to
+ * move is not on that day, a day that was to be lighter has as many stops as before. (A removal always holds: it is
+ * enforced when the plan is built.) Pure.
+ */
+export function unmet(asked: SolverHints, before: DayPlan[], after: DayPlan[], activities: { id: string; name: string }[]): string[] {
+  const out: string[] = [];
+  const nameOf = (id: string): string => activities.find((a) => a.id === id)?.name ?? id;
+  const stops = (d: DayPlan | undefined): number => (d ? d.items.filter((i) => i.type === "activity" || i.type === "anchor").length : 0);
+  for (const p of asked.pin) {
+    const on = after.find((d) => d.items.some((i) => i.activityId === p.activityId));
+    if (!on) out.push(`${nameOf(p.activityId)} does not fit on day ${p.dayIndex + 1} (its opening hours or the day's fixed times leave no room), so it is off the plan for now`);
+    else if (on.index !== p.dayIndex) out.push(`${nameOf(p.activityId)} could not go on day ${p.dayIndex + 1} (closed that day, or no room around what is fixed), so it is on day ${on.index + 1}`);
+  }
+  for (const id of asked.drop) if (after.some((d) => d.items.some((i) => i.activityId === id))) out.push(`${nameOf(id)} is still on the plan`);
+  for (const [day, most] of Object.entries(asked.maxStops ?? {})) {
+    const was = stops(before.find((d) => d.index === Number(day)));
+    const now = stops(after.find((d) => d.index === Number(day)));
+    if (was >= 2 && now > most) out.push(`day ${Number(day) + 1} still has ${now} stops, because the ones left are things you added or pinned yourself`);
+  }
+  return out;
+}
+
 /** The Composer's hints with what the request names laid over them: a named removal or move always wins. */
 export function withRequested(hints: SolverHints | null, asked: SolverHints): SolverHints | null {
   if (asked.drop.length === 0 && asked.pin.length === 0 && Object.keys(asked.energyBudgetByDay).length === 0 && Object.keys(asked.maxStops ?? {}).length === 0) return hints;
@@ -387,12 +410,16 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
   } else {
     let schedule = dm.schedule;
     const written = out.solverHints ?? (dm.refine ? heuristicHints(dm.refine.text, null) : null);
-    const hints: SolverHints | null = dm.refine ? withRequested(written, requestedHints(dm.refine.text, dm.schedule, allActivities(s))) : written;
+    const asked = dm.refine ? requestedHints(dm.refine.text, dm.schedule, allActivities(s)) : null;
+    const hints: SolverHints | null = asked ? withRequested(written, asked) : written;
     if (hints && (Object.keys(hints.energyBudgetByDay).length > 0 || hints.drop.length > 0 || hints.pin.length > 0 || Object.keys(hints.maxStops ?? {}).length > 0)) {
       s.meta.daysHints = mergeHints(s.meta.daysHints, hints);
       const gone = new Set(hints.drop);
       // Checked after the solve: nothing the traveler asked to remove is left on any day.
       schedule = solve(s, R.data).days.map((d) => ({ ...d, items: d.items.filter((i) => !i.activityId || !gone.has(i.activityId)) }));
+      // Each thing asked for is checked against the plan that came back; what could not be done is said, with the reason.
+      const missed = asked ? unmet(asked, seen, schedule, allActivities(s)) : [];
+      if (missed.length > 0) say(s, `I could not do all of that: ${missed.join("; ")}.`);
     }
     days = narrate(schedule, out, null, names);
   }

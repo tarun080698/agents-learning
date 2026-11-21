@@ -441,7 +441,7 @@ function onFood(s: TripState, task: TaskRec, out: AgentOutput<"food_scout">): vo
   const wasStale = slot.status === "stale" && !!prior;
   clearOptions(s, "dining", { remove: false, includeChosen: true });
   const opt: OptionRec = {
-    id: s.uuid(), slotId: "dining", role: "best_fit", title: `${out.picks.length} places to eat`, because: out.summary || null, data: { kind: "dining", picks: out.picks },
+    id: s.uuid(), slotId: "dining", role: "best_fit", title: `${out.picks.length} places to eat`, because: out.summary || null, data: { kind: "dining", picks: out.picks, ...(out.pool && out.pool.length > 0 ? { pool: out.pool } : {}) },
     scores: null, sources, status: "proposed", rejection: null, runId: task.runId, srcId: null, ord: Math.max(-1, ...s.options.map((o) => o.ord)) + 1, createdAt: s.clock(),
   };
   s.options.push(opt);

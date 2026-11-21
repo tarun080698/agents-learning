@@ -65,3 +65,4 @@ export {
 } from "./airports";
 export { cleanPlaceName, findPlaceMentions, locatePlace, normalizePlace, reconcileOrigin, resolveOrigin, type LocatedPlace, type OriginRef, type PlaceMention } from "./places";
 export { costTier, currencyOf, nightlyBand, type CostTier } from "./costs";
+export { matchMeals, cuisineOf, shutAt, suitsDiet, headCost, type Table, type MealSlot, type Match, type MatchOptions } from "./dining";

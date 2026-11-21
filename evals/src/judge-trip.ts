@@ -13,7 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb } from "@trip/engine";
-import { ExperienceCuratorOut } from "@trip/protocol";
+import { ExperienceCuratorOut, FoodScoutOut } from "@trip/protocol";
 import { failures } from "./checks";
 import { loadJourney, personaAsPlayed } from "./existing";
 import { PERSONAS, personaById } from "./personas";
@@ -52,7 +52,9 @@ async function main(): Promise<void> {
     if (process.argv.includes("--resolve")) {
       const poolFile = arg("pool");
       const pool = poolFile ? ExperienceCuratorOut.parse(JSON.parse(readFileSync(poolFile, "utf8"))).activities : undefined;
-      const r = await resolveDays(db, loaded.journey, { pool });
+      const tablesFile = arg("tables");
+      const tables = tablesFile ? FoodScoutOut.parse(JSON.parse(readFileSync(tablesFile, "utf8"))).pool : undefined;
+      const r = await resolveDays(db, loaded.journey, { pool, tables });
       console.log(`re-solved: ${r.changedDays.length ? `days ${r.changedDays.join(", ")} changed` : "no day changed"}${r.droppedTables ? `; ${r.droppedTables} tables no longer reachable were dropped (the Food Scout would be asked again)` : ""}`);
       for (const d of r.after) console.log(`  day ${d.index + 1} ${d.date}: ${d.items.map((i) => `${i.start}-${i.end} ${i.type === "activity" ? "" : `(${i.type}) `}${i.title}${i.cost != null ? ` $${i.cost}` : ""}`).join("; ")}`);
     }

@@ -24,7 +24,7 @@ const stay: StayData = {
   price: { amount: 210, currency: "USD", basis: "per_night", freshness: "estimate", checkedAt: AT }, walkMinToCenter: 4, facts: [], photos: ["/api/photo?ref=x"], traitTags: {}, bookingUrl: "https://loophotel.example/",
 };
 const item = (id: string, type: DayPlan["items"][number]["type"], title: string, start: string, end: string, at: { lat: number; lng: number } | null = null): DayPlan["items"][number] =>
-  ({ id, type, title, start, end, activityId: type === "activity" ? id : null, placeId: null, lat: at?.lat ?? null, lng: at?.lng ?? null, travelMinFromPrev: null, note: null, cost: null });
+  ({ id, type, title, start, end, activityId: type === "activity" ? id : null, ...(type === "activity" ? { description: `What you do at ${title}.` } : {}), placeId: null, lat: at?.lat ?? null, lng: at?.lng ?? null, travelMinFromPrev: null, note: null, cost: null });
 const art = { lat: 41.8796, lng: -87.6237 };
 const days: DayPlan[] = [
   { index: 0, date: "2027-03-12", baseId: "loop", title: "Arrival", summary: "", items: [item("a", "arrival", "Arrive at ORD", "09:35", "10:35"), item("t", "transfer", "Transfer", "10:35", "11:25"), item("l0", "meal", "Lunch", "12:00", "13:00"), item("art", "activity", "Art Institute", "13:30", "16:00", art), item("d0", "meal", "Dinner", "18:30", "19:30")] },
@@ -148,6 +148,23 @@ describe("trial checks", () => {
     const gap = runChecks(build({ days: marked, dining: dining.filter((p) => !(p.dayIndex === 1 && p.meal === "dinner")) }));
     expect(gap.find((x) => x.id === "dining.open_meals_said")).toMatchObject({ pass: false, severity: "minor" });
     expect(gap.find((x) => x.id === "dining.covers_every_meal")?.pass).toBe(true);
+  });
+
+  it("catch a plan of blank stops, tableless meals and words that contradict the clock", () => {
+    const blank = days.map((d) => ({ ...d, items: d.items.map((i) => ({ ...i, description: null })) }));
+    expect(failed(build({ days: blank }))).toContain("days.stops_say_what_you_do");
+    // Two of five lunches and dinners left as "your pick": 40%, over the 10% allowed.
+    const open = days.map((d) => ({ ...d, items: d.items.map((i) => (i.type === "meal" && d.index === 1 ? { ...i, title: `${i.title} near Skydeck: your pick` } : i)) }));
+    const res = runChecks(build({ days: open, dining: dining.filter((p) => p.dayIndex !== 1) })).find((x) => x.id === "dining.placeless_meal_ratio");
+    expect(res).toMatchObject({ pass: false, severity: "major" });
+    expect(res?.evidence).toContain("2 of 5");
+    expect(runChecks(build()).find((x) => x.id === "dining.placeless_meal_ratio")?.pass).toBe(true);
+    const lie = days.map((d) => (d.index === 1 ? { ...d, summary: "Skydeck at 14:00, dinner at 19:40." } : d));
+    expect(failed(build({ days: lie }))).toContain("days.summary_matches_times");
+    // An accepted find that is nowhere on the plan.
+    const lost = build();
+    lost.view.feed = [{ id: "f", tripId: "t", slotId: null, state: "answered", payload: { type: "discovery", discoveryId: "d-sunrise", title: "Sunrise walk on the lakefront", detail: "", addLabel: "Add", accepted: true }, score: {}, shownAt: AT, createdAt: AT }] as never;
+    expect(failed(lost)).toContain("discovery.accepted_on_plan");
   });
 
   it("read the hour a find names, and time a hop the way people move", () => {
