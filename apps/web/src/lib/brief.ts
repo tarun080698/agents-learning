@@ -1,6 +1,28 @@
-import type { Brief } from "@trip/protocol";
+import type { Assumption, Brief } from "@trip/protocol";
 import { airportByCode } from "./airports";
 import { addDays, dateRange, diffDays, plural } from "./format";
+
+/** The field the engine files the display currency under among a brief's assumptions. */
+export const DISPLAY_FIELD = "displayCurrency";
+
+/**
+ * The assumption chips with the display currency among them. The engine lists it once the traveler has named one
+ * ("Prices in EUR", stated). A currency it took from where they fly from is only on the brief, so that one is
+ * added here, as the default it is. Nothing is added when prices show in the trip's own currency.
+ */
+export function withDisplayAssumption(assumptions: Assumption[], brief: Brief): Assumption[] {
+  if (assumptions.some((a) => a.field === DISPLAY_FIELD)) return assumptions;
+  const base = brief.budget.currency.toUpperCase();
+  const shown = brief.budget.displayCurrency?.toUpperCase();
+  if (!shown || shown === base) return assumptions;
+  return [...assumptions, { field: DISPLAY_FIELD, label: `Prices in ${shown}`, confidence: 0.6, source: "default" }];
+}
+
+/** The `edit_brief` patch for showing prices in `code`: the trip's own currency clears the choice. */
+export function displayCurrencyPatch(brief: Brief, code: string): { budget: { displayCurrency: string | null } } {
+  const want = code.trim().toUpperCase();
+  return { budget: { displayCurrency: want === brief.budget.currency.toUpperCase() ? null : want } };
+}
 
 /** The editable part of a brief, as the "Trip details" form holds it. */
 export interface BriefDraft {

@@ -67,11 +67,16 @@ describe("limits: per-trip spend guard", () => {
       memory_answer: { type: "memory_answer", cardId: "c", choice: "remember" }, gate: { type: "gate", cardId: "c", accept: true }, reopen: { type: "reopen", slotId: "s" },
       waive: { type: "waive", slotId: "s" }, bring_own: { type: "bring_own", slotId: "s", details: {} }, undo: { type: "undo" }, lock: { type: "lock" },
       amend: { type: "amend", text: "t" }, focus: { type: "focus", slotId: "s" }, explain: { type: "explain", slotId: "s" },
+      booking_submit: { type: "booking_submit", text: "Booking reference: ZX8K2P" }, booking_mark: { type: "booking_mark", slotId: "flights" },
+      booking_resolve: { type: "booking_resolve", bookingId: "b", choice: "attach" }, booking_remove: { type: "booking_remove", bookingId: "b" },
+      archive: { type: "archive", archived: true }, debrief_start: { type: "debrief_start" },
+      debrief_answer: { type: "debrief_answer", cardId: "c", bestId: null, issues: [], pace: "right" }, vibe_pick: { type: "vibe_pick", cardId: "c", picks: [] },
+      hesitate: { type: "hesitate", cardId: "c" },
     };
     const by = (k: string) => Object.values(kinds).filter((a) => researchKind(a) === k).map((a) => a.type).sort();
     expect(by("elective")).toEqual(["amend", "discovery", "edit_brief", "gate", "refine", "reject", "reopen", "say"]);
-    expect(by("none")).toEqual(["checklist_set", "explain", "focus", "lock", "undo"]);
-    expect(by("progress")).toEqual(["accept", "answer", "bring_own", "choose", "delegate", "duel_pick", "express", "memory_answer", "notice_choice", "waive"]);
+    expect(by("none")).toEqual(["archive", "booking_mark", "booking_remove", "checklist_set", "debrief_start", "explain", "focus", "hesitate", "lock", "undo"]);
+    expect(by("progress")).toEqual(["accept", "answer", "booking_resolve", "booking_submit", "bring_own", "choose", "debrief_answer", "delegate", "duel_pick", "express", "memory_answer", "notice_choice", "vibe_pick", "waive"]);
     // declining never costs anything
     expect(researchKind({ type: "gate", cardId: "c", accept: false })).toBe("none");
     expect(researchKind({ type: "discovery", cardId: "c", accept: false })).toBe("none");

@@ -83,6 +83,10 @@ export const AGENT_META: Record<AgentId, AgentMeta> = {
     name: "Memory Keeper", persona: "Archivist. Never saves a guess silently.",
     model: "claude-haiku-5-5", effort: "low", fast: false, timeoutMs: 15_000, tools: [], maxSearches: 0, maxFetches: 0, mockDelayFactor: 0.3,
   },
+  booking_assistant: {
+    name: "Booking Assistant", persona: "The closer. Reads a confirmation and says exactly what was booked.",
+    model: "claude-haiku-5-5", effort: "low", fast: false, thinking: "off", timeoutMs: 45_000, tools: [], maxSearches: 0, maxFetches: 0, mockDelayFactor: 0.8,
+  },
   pack_builder: {
     name: "Pack Builder", persona: "Patient researcher with a fact-checker on its shoulder.",
     model: "claude-haiku-5-5", effort: "medium", fast: false, timeoutMs: 240_000, tools: ["places_search", ...WEB], maxSearches: 10, maxFetches: 6, mockDelayFactor: 2,

@@ -85,6 +85,53 @@ test.describe("keyboard only", () => {
     expect(await actionFrom(page, () => page.keyboard.press("Enter"))).toEqual({ type: "lock" });
   });
 
+  test("the cards around the plan can be answered without a mouse: vibe board, debrief, bookings", async ({ page }) => {
+    // vibe board: every photo is a toggle button; Space picks, Enter on the send button answers
+    await openFixture(page, "scenario=vibe&until=c-vibe");
+    await skipToCurrent(page, "c-vibe");
+    await page.keyboard.press("Tab");
+    await expect(page.locator('[data-testid="vibe-tile"][data-id="v-lanterns"]')).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.locator('[data-testid="vibe-tile"][data-id="v-street"]')).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-testid="vibe-tile"][aria-pressed="true"]')).toHaveCount(2);
+    await tabTo(page, /^That's my vibe$/);
+    expect(await actionFrom(page, () => page.keyboard.press("Enter"))).toEqual({ type: "vibe_pick", cardId: "c-vibe", picks: ["v-lanterns", "v-street"] });
+
+    // debrief: chips, a text field, chips, send
+    await openFixture(page, "scenario=after&until=c-debrief");
+    await skipToCurrent(page, "c-debrief");
+    await tabTo(page, /^Cooking class with a market visit$/);
+    await page.keyboard.press("Enter");
+    await tabTo(page, /^Too crowded$/);
+    await page.keyboard.press("Space");
+    await tabTo(page, /^Anything else that did not work$/);
+    await page.keyboard.type("Too many transfers");
+    await tabTo(page, /^About right$/);
+    await page.keyboard.press("Enter");
+    await tabTo(page, /^Send$/);
+    expect(await actionFrom(page, () => page.keyboard.press("Enter"))).toEqual({ type: "debrief_answer", cardId: "c-debrief", bestId: "d2-4", issues: ["crowds"], pace: "right", note: "Too many transfers" });
+
+    // bookings: open the list from the reveal card, mark an item as booked, close with Escape
+    await openFixture(page, "state=done");
+    await page.getByTestId("attach-confirmation").focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "Your bookings" });
+    await expect(sheet).toBeVisible();
+    await tabTo(page, /^Mark as booked$/, 8);
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("booking-code")).toBeVisible();
+    await tabTo(page, /^$/, 2); // the code field (no text of its own)
+    await page.keyboard.type("ZX8K2P");
+    expect(await actionFrom(page, () => page.keyboard.press("Enter"))).toEqual({ type: "booking_mark", slotId: "flights", code: "ZX8K2P" });
+    await expect(sheet.locator('[data-testid="bookable"][data-slot="flights"]')).toHaveAttribute("data-booked", "true");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(page.getByTestId("attach-confirmation")).toBeFocused(); // focus returns to where the list was opened
+  });
+
   test("after a keyboard answer, focus moves to the next step instead of falling back to the top", async ({ page }) => {
     await openFixture(page, "until=c-route");
     await page.keyboard.press("2"); // answers the route card; the duel above it is the step still open
@@ -240,7 +287,7 @@ for (const scheme of ["light", "dark"] as const) {
 
 test.describe("touch targets", () => {
   test.beforeEach(({ isMobile }) => { test.skip(!isMobile, "measured at phone width"); });
-  for (const path of ["/dev/studio?map=static", "/dev/studio?map=static&state=done", "/dev/dossier?map=static", "/dev/dossier?map=static&tab=stays", "/dev/share?map=static", "/", "/login"]) {
+  for (const path of ["/dev/studio?map=static", "/dev/studio?map=static&state=done", "/dev/studio?map=static&scenario=after", "/dev/studio?map=static&scenario=vibe", "/dev/studio?map=static&scenario=mismatch", "/dev/studio?map=static&scenario=archived", "/dev/dossier?map=static", "/dev/dossier?map=static&tab=stays", "/dev/dossier?map=static&tab=booking", "/dev/dossier?map=static&tab=updates", "/dev/share?map=static", "/", "/login"]) {
     test(`every control is at least 44 by 44 px: ${path}`, async ({ page }) => {
       await page.goto(path);
       await page.waitForLoadState("networkidle");

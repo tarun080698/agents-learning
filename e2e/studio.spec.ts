@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CARD_TYPES, actionFrom, card, expectNoHorizontalScroll, openFixture, watchConsole } from "./helpers";
+import { CARD_SCENARIO, CARD_TYPES, actionFrom, card, expectNoHorizontalScroll, openFixture, postFrom, watchConsole } from "./helpers";
 
 /** Fixture Studio (/dev/studio): no engine, no auth. Actions POST to a validating echo route. */
 test.describe("studio fixture", () => {
@@ -8,8 +8,13 @@ test.describe("studio fixture", () => {
   test.afterEach(async () => { expect(errors(), "console errors").toEqual([]); });
 
   test("renders every card type", async ({ page }) => {
+    // the two cards that only appear around the plan have their own fixture scenarios
+    for (const [type, query] of Object.entries(CARD_SCENARIO)) {
+      await openFixture(page, query);
+      await expect(page.locator(`[data-card-type="${type}"]`).first(), type).toBeAttached();
+    }
     await openFixture(page);
-    for (const type of CARD_TYPES) await expect(page.locator(`[data-card-type="${type}"]`).first(), type).toBeAttached();
+    for (const type of CARD_TYPES.filter((t) => !(t in CARD_SCENARIO))) await expect(page.locator(`[data-card-type="${type}"]`).first(), type).toBeAttached();
     // every option kind gets its own body
     await expect(card(page, "c-route").getByText("Hoi An 3N + Da Nang 1N")).toBeVisible();
     await expect(card(page, "c-flights").getByText("21h 36m").first()).toBeVisible();
@@ -382,7 +387,7 @@ test.describe("studio fixture", () => {
   });
 
   test("layout: nothing overflows horizontally", async ({ page, isMobile }) => {
-    for (const q of ["", "state=early", "state=done"]) {
+    for (const q of ["", "state=early", "state=done", "scenario=after", "scenario=vibe", "scenario=mismatch", "scenario=archived", "scenario=intake"]) {
       await openFixture(page, q);
       await expectNoHorizontalScroll(page);
     }
@@ -396,3 +401,241 @@ test.describe("studio fixture", () => {
     }
   });
 });
+
+/** Everything around the plan: the first reply, the vibe board, bookings, the monitor's notices, the debrief. */
+test.describe("studio fixture: after the plan", () => {
+  let errors: () => string[];
+  test.beforeEach(async ({ page }) => { errors = watchConsole(page); });
+  test.afterEach(async () => { expect(errors(), "console errors").toEqual([]); });
+
+  test("first reply: the traveler's sentence and a named thinking row are there before any card, and stay under the early reply", async ({ page }) => {
+    await openFixture(page, "scenario=intake");
+    await expect(page.locator('[data-card-type="user_message"]')).toContainText("Plan a trip for me to Vietnam");
+    await expect(page.locator("[data-card-id]")).toHaveCount(1);
+    // the same words the shell showed before the first view arrived: no change of text when the view lands
+    await expect(page.getByTestId("typing-row")).toContainText("Intake Analyst");
+    await expect(page.getByTestId("typing-row")).toContainText("Reading your idea");
+
+    await openFixture(page, "scenario=reply");
+    await expect(page.locator('[data-card-type="message"]')).toContainText("Vietnam in four nights");
+    const row = page.getByTestId("typing-row");
+    await expect(row).toContainText("Reading your idea");
+    const order = await page.evaluate(() => {
+      const msg = document.querySelector('[data-card-type="message"]')?.getBoundingClientRect().bottom ?? 0;
+      const typing = document.querySelector('[data-testid="typing-row"]')?.getBoundingClientRect().top ?? 0;
+      return typing >= msg;
+    });
+    expect(order, "the thinking row sits under the early reply").toBe(true);
+  });
+
+  test("vibe board: tap several photos, send them in one action, fold to the picked labels", async ({ page }) => {
+    await openFixture(page, "scenario=vibe&until=c-vibe");
+    const board = card(page, "c-vibe");
+    await expect(board.getByTestId("vibe-tile")).toHaveCount(8);
+    await expect(board.getByTestId("vibe-send")).toBeDisabled();
+    await board.locator('[data-id="v-lanterns"]').click();
+    await board.locator('[data-id="v-hike"]').click();
+    await board.locator('[data-id="v-beach"]').click();
+    await board.locator('[data-id="v-beach"]').click(); // tapping again takes it back
+    await expect(board.locator('[data-id="v-lanterns"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(board.locator('[data-id="v-beach"]')).toHaveAttribute("aria-pressed", "false");
+    await expect(board).toContainText("2 photos picked");
+    const action = await actionFrom(page, () => board.getByTestId("vibe-send").click());
+    expect(action).toEqual({ type: "vibe_pick", cardId: "c-vibe", picks: ["v-lanterns", "v-hike"] });
+    await expect(board).toHaveAttribute("data-card-state", "answered");
+    await expect(board.locator("[data-collapsed]")).toContainText("Lantern-lit old town, Sunrise hike");
+    await expectNoHorizontalScroll(page);
+  });
+
+  test("vibe board: skip sends no picks; a tile without a photo still has a designed placeholder", async ({ page }) => {
+    await openFixture(page, "scenario=vibe&until=c-vibe");
+    const board = card(page, "c-vibe");
+    await expect(board.locator('[data-id="v-hike"] [data-photo="fallback"]')).toBeVisible();
+    expect(await actionFrom(page, () => board.getByTestId("vibe-skip").click())).toEqual({ type: "vibe_pick", cardId: "c-vibe", picks: [] });
+    await expect(board.locator("[data-collapsed]")).toContainText("Skipped");
+  });
+
+  test("hesitate: a quiet signal, once per card, with no toast, no thinking row and no veil", async ({ page }) => {
+    const sent: unknown[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/dev/actions") sent.push(r.postDataJSON()); });
+    // nothing waits for an answer on a locked plan: no signal, however long the pause
+    await page.goto("/dev/studio?map=static&state=done&until=c-reveal&hesitate=400");
+    await expect(page.locator('[data-testid="studio"][data-hydrated="true"]')).toBeVisible();
+    await page.waitForTimeout(1200);
+    expect(sent, "a locked plan has no step to hesitate on").toEqual([]);
+
+    // the route card is the current step and everything is quiet: the signal goes out after the delay
+    await page.goto("/dev/studio?map=static&until=c-route&hesitate=400");
+    await expect(page.locator('[data-testid="studio"][data-hydrated="true"]')).toBeVisible();
+    await expect.poll(() => sent.length, { timeout: 5000 }).toBe(1);
+    expect(sent[0]).toEqual({ type: "hesitate", cardId: "c-route" });
+    await expect(page.getByTestId("studio")).toHaveAttribute("data-pending", "0");
+    await expect(page.getByTestId("toasts").getByRole("status")).toHaveCount(0);
+    await expect(page.getByTestId("toasts").getByRole("alert")).toHaveCount(0);
+    await expect(card(page, "c-route").getByRole("status")).toHaveCount(0); // no "reworking" veil on the card
+    await page.waitForTimeout(1500);
+    expect(sent, "sent once for this card, not on every quiet stretch").toHaveLength(1);
+  });
+
+  test("hesitate is off on fixture pages unless a test asks for it", async ({ page }) => {
+    const sent: unknown[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/dev/actions") sent.push(r.postDataJSON()); });
+    await openFixture(page, "until=c-route");
+    await page.waitForTimeout(1200);
+    expect(sent).toEqual([]);
+  });
+
+  test("status reads the same everywhere on a locked trip, and follows the trip after the lock", async ({ page }) => {
+    await openFixture(page, "state=done");
+    await expect(page.getByTestId("trip-status")).toHaveText("Ready · v1");
+    await expect(page.getByTestId("reveal-status")).toHaveText("Ready · v1");
+    await expect(page.getByTestId("reveal-booking")).toHaveText("0 of 3 booked");
+
+    await openFixture(page, "scenario=after");
+    await expect(page.getByTestId("studio")).toHaveAttribute("data-trip-status", "completed");
+    await expect(page.getByTestId("trip-status")).toHaveText("Completed · v1");
+    await expect(page.getByTestId("reveal-status")).toHaveText("Completed · v1");
+    await expect(page.getByTestId("reveal-booking")).toHaveText("2 of 3 booked");
+    // a finished trip is still a locked one: nothing is "thinking", undo and express stay off
+    await expect(page.getByTestId("express")).toBeDisabled();
+    await expect(page.getByTestId("undo")).toBeDisabled();
+  });
+
+  test("I'm back: offered on a locked trip until the debrief exists", async ({ page }) => {
+    await openFixture(page, "state=done");
+    expect(await actionFrom(page, () => page.getByTestId("im-back").click())).toEqual({ type: "debrief_start" });
+    await openFixture(page, "scenario=after"); // the debrief card is already in the feed
+    await expect(page.getByTestId("debrief")).toBeVisible();
+    await expect(page.getByTestId("im-back")).toHaveCount(0);
+  });
+
+  test("debrief: three steps on one card, sent as one answer, then a one-line summary", async ({ page }) => {
+    await openFixture(page, "scenario=after");
+    const debrief = card(page, "c-debrief");
+    await expect(debrief).toContainText("Welcome back. How was it?");
+    await expect(debrief.getByTestId("debrief-send")).toBeDisabled();
+    await debrief.locator('[data-testid="debrief-best"][data-id="d2-4"]').click();
+    await debrief.locator('[data-testid="debrief-best"][data-id="d1-5"]').click(); // one best part: the second pick replaces the first
+    await expect(debrief.locator('[data-testid="debrief-best"][aria-pressed="true"]')).toHaveCount(1);
+    await debrief.locator('[data-testid="debrief-issue"][data-value="rushed"]').click();
+    await debrief.locator('[data-testid="debrief-issue"][data-value="early"]').click();
+    await debrief.getByTestId("debrief-note").fill("The airport transfer took too long");
+    await expect(debrief.getByTestId("debrief-send")).toBeDisabled(); // the pace is the one thing that is needed
+    await debrief.locator('[data-testid="debrief-pace"][data-value="too_packed"]').click();
+    const action = await actionFrom(page, () => debrief.getByTestId("debrief-send").click());
+    expect(action).toEqual({ type: "debrief_answer", cardId: "c-debrief", bestId: "d1-5", issues: ["rushed", "early"], pace: "too_packed", note: "The airport transfer took too long" });
+    await expect(debrief).toHaveAttribute("data-card-state", "answered");
+    await expect(debrief.locator("[data-collapsed]")).toContainText("Pace: too packed");
+    await expect(debrief.locator("[data-collapsed]")).toContainText("Lantern boat on the Thu Bon river");
+    // the follow-up is an ordinary memory prompt
+    const memory = card(page, "c-memory-pace");
+    expect(await actionFrom(page, () => memory.locator('[data-memory="remember"]').click())).toEqual({ type: "memory_answer", cardId: "c-memory-pace", choice: "remember" });
+    await expect(memory.locator("[data-collapsed]")).toContainText("Remembered for next time");
+    await expectNoHorizontalScroll(page);
+  });
+
+  test("monitor findings arrive as ordinary notices; a booking mismatch offers its three ways out", async ({ page }) => {
+    await openFixture(page, "scenario=after");
+    await expect(card(page, "c-monitor")).toContainText("Heavy rain likely on Day 3 in Hoi An");
+    await expect(card(page, "c-monitor").getByRole("button")).toHaveCount(0);
+
+    await openFixture(page, "scenario=mismatch");
+    const notice = card(page, "c-mismatch");
+    await expect(notice).toContainText("This confirmation does not match Stay · Hoi An");
+    await expect(notice).toContainText("Confirmation is for Feb 23–26, the plan has Feb 22–25.");
+    await expect(notice.locator("[data-choice]")).toHaveText(["Attach anyway", "Update the plan to match", "Discard"]);
+    expect(await actionFrom(page, () => notice.locator('[data-choice="update_plan"]').click())).toEqual({ type: "notice_choice", cardId: "c-mismatch", choice: "update_plan" });
+    await expect(notice.locator("[data-collapsed]")).toContainText("Update the plan to match");
+  });
+
+  test("bookings from the Studio: the list opens in a sheet; paste, upload, mark, resolve and remove send their actions", async ({ page }) => {
+    await openFixture(page, "scenario=mismatch");
+    await page.getByTestId("attach-confirmation").click();
+    const sheet = page.getByRole("dialog", { name: "Your bookings" });
+    const panel = sheet.getByTestId("booking-panel");
+    await expect(panel.getByTestId("booking-progress")).toHaveText("1 of 3 booked");
+    const rows = panel.getByTestId("bookable");
+    await expect(rows).toHaveCount(4);
+    expect(await rows.evaluateAll((els) => els.map((el) => [el.getAttribute("data-slot"), el.getAttribute("data-item"), el.getAttribute("data-booked")].join("|")))).toEqual(["flights||true", "stay:hoi-an||false", "stay:da-nang||false", "days|cooking-class|false"]);
+    await expect(panel).toContainText("Also worth booking");
+
+    // a booked item shows what the confirmation said
+    const flights = panel.locator('[data-testid="bookable"][data-slot="flights"]');
+    for (const text of ["Booked", "Korean Air", "ZX8K2P", "Feb 21–26", "JFK → DAD · KE82, KE461", "$1,120", "non-refundable after departure", "Alex Morgan", "korean-air-e-ticket.pdf"]) await expect(flights).toContainText(text);
+    await expect(flights.getByTestId("booking-attach")).toHaveCount(0);
+
+    // a confirmation that does not match waits for one of three answers; "update the plan" is not offered for nothing
+    const hoiAn = panel.locator('[data-testid="bookable"][data-slot="stay:hoi-an"]');
+    await expect(hoiAn).toContainText("Needs a look");
+    await expect(hoiAn.getByTestId("booking-review")).toContainText("Confirmation is for Feb 23–26, the plan has Feb 22–25.");
+    await expect(hoiAn.locator("[data-resolve]")).toHaveText(["Attach anyway", "Update the plan to match", "Discard"]);
+    expect(await actionFrom(page, () => hoiAn.locator('[data-resolve="attach"]').click())).toEqual({ type: "booking_resolve", bookingId: "bk-hoi-an", choice: "attach" });
+    expect(await actionFrom(page, () => hoiAn.locator('[data-resolve="discard"]').click())).toEqual({ type: "booking_resolve", bookingId: "bk-hoi-an", choice: "discard" });
+
+    // paste text on an unbooked item: the row is the hint
+    const daNang = panel.locator('[data-testid="bookable"][data-slot="stay:da-nang"]');
+    await expect(daNang).toContainText("Not booked");
+    await daNang.getByTestId("booking-attach").click();
+    await expect(panel.getByTestId("booking-demo-note")).toHaveText("Demo data: PDFs and images are not read, paste the text instead.");
+    await expect(panel.getByTestId("booking-submit")).toBeDisabled();
+    await panel.getByTestId("booking-paste").fill("Hotel: My Khe Beachfront Hotel\nConfirmation number: MK-77102\nCheck-in: Feb 25, 2027\nCheck-out: Feb 26, 2027");
+    const pasted = await actionFrom(page, () => panel.getByTestId("booking-submit").click());
+    expect(pasted).toEqual({ type: "booking_submit", text: "Hotel: My Khe Beachfront Hotel\nConfirmation number: MK-77102\nCheck-in: Feb 25, 2027\nCheck-out: Feb 26, 2027", slotId: "stay:da-nang" });
+    await expect(panel.getByTestId("booking-pending")).toHaveText("Reading your confirmation");
+    await expect(panel.getByTestId("booking-pending")).toHaveAttribute("role", "status");
+    await expect(panel.getByTestId("booking-form")).toHaveCount(0);
+    await expect(panel.getByTestId("booking-pending")).toHaveCount(0, { timeout: 6000 }); // nothing is reading in a fixture: the row clears by itself
+
+    // upload a file with no hint: it is stored first, then submitted by its id
+    await panel.getByTestId("booking-any").click();
+    await panel.getByTestId("booking-file").setInputFiles({ name: "confirmation.txt", mimeType: "text/plain", buffer: Buffer.from("Booking reference: ZX8K2P") });
+    const upload = postFrom(page, /^\/api\/dev\/bookings$/, async () => undefined);
+    const uploaded = await actionFrom(page, () => panel.getByTestId("booking-submit").click());
+    expect((await upload).headers()["content-type"]).toContain("multipart/form-data");
+    expect(uploaded).toEqual({ type: "booking_submit", fileId: "00000000-0000-4000-8000-00000000f11e", fileName: "confirmation.txt" });
+    await expect(panel.getByTestId("booking-pending")).toBeVisible();
+
+    // a file type the reader does not take is refused before anything is sent
+    await expect(panel.getByTestId("booking-pending")).toHaveCount(0, { timeout: 6000 });
+    await panel.getByTestId("booking-any").click();
+    await panel.getByTestId("booking-file").setInputFiles({ name: "holiday.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await panel.getByTestId("booking-submit").click();
+    await expect(page.getByRole("alert").filter({ hasText: "That file type is not supported" })).toBeVisible();
+    await panel.getByRole("button", { name: "Cancel" }).click();
+
+    // mark as booked, with an optional code and provider: the row says Booked at once
+    await daNang.getByTestId("booking-mark").click();
+    await panel.getByTestId("booking-code").fill("MK-77102");
+    await panel.getByTestId("booking-provider").fill("Hotel website");
+    expect(await actionFrom(page, () => panel.getByTestId("booking-mark-submit").click())).toEqual({ type: "booking_mark", slotId: "stay:da-nang", code: "MK-77102", provider: "Hotel website" });
+    await expect(daNang).toHaveAttribute("data-booked", "true");
+    await expect(daNang).toContainText("MK-77102");
+    await expect(panel.getByTestId("booking-progress")).toHaveText("2 of 3 booked");
+
+    // an activity is marked by its item id and never moves the count
+    const cooking = panel.locator('[data-testid="bookable"][data-item="cooking-class"]');
+    await cooking.getByTestId("booking-mark").click();
+    expect(await actionFrom(page, () => panel.getByTestId("booking-mark-submit").click())).toEqual({ type: "booking_mark", slotId: "days", itemId: "cooking-class" });
+    await expect(panel.getByTestId("booking-progress")).toHaveText("2 of 3 booked");
+
+    // remove takes a booking off again
+    expect(await actionFrom(page, () => flights.getByTestId("booking-remove").click())).toEqual({ type: "booking_remove", bookingId: "bk-flights" });
+    await expect(flights).toHaveAttribute("data-booked", "false");
+    await expect(panel.getByTestId("booking-progress")).toHaveText("1 of 3 booked");
+
+    await expectNoHorizontalScroll(page);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+  });
+
+  test("an archived trip is read-only and can be restored", async ({ page }) => {
+    await openFixture(page, "scenario=archived");
+    await expect(page.getByTestId("trip-status")).toHaveText("Archived");
+    await expect(page.getByTestId("archived-banner")).toContainText("This trip is archived. It is read-only until you restore it.");
+    await expect(page.getByTestId("composer")).toHaveCount(0);
+    await expect(page.getByTestId("typing-row")).toHaveCount(0);
+    await expect(page.getByTestId("after-plan")).toHaveCount(0);
+    expect(await actionFrom(page, () => page.getByTestId("restore").click())).toEqual({ type: "archive", archived: false });
+  });
+});
+

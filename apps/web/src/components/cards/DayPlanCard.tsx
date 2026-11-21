@@ -3,9 +3,9 @@
 import type { Card, CardPayload, DayItem, DayPlan, Finding } from "@trip/protocol";
 import { AlertTriangle, ArrowRight, Car, Check, ChevronDown, Coffee, Info, MapPin, OctagonAlert, PlaneLanding, PlaneTakeoff, RefreshCcw, Star, UtensilsCrossed, Wand2, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
-import { dayPlanReopen } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { dayColor, minutes, plural, shortDate, weekday } from "@/lib/format";
+import { reopenNote } from "@/lib/reopened";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { Sources } from "../ui/Bits";
 import { Button } from "../ui/Button";
@@ -93,7 +93,8 @@ function changedLabel(days: number[]): string {
 export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card; payload: Days; collapsed: boolean; readOnly?: boolean }) {
   const { act, activeCardId, setHighlight, busyNote, markBusy, view } = useStudio();
   // A plan that was agreed and then moved by an upstream change comes back for another look: which days, and why.
-  const reopen = useMemo(() => (readOnly ? null : dayPlanReopen(view.feed, card.id)), [view.feed, card.id, readOnly]);
+  // The card says so itself (`reopened`); older cards are read from the line the Concierge said above them.
+  const reopen = useMemo(() => (readOnly || payload.accepted ? null : reopenNote(payload.reopened, view.feed, card.id)), [payload.reopened, payload.accepted, view.feed, card.id, readOnly]);
   const changedDays = useMemo(() => new Set((reopen?.days ?? []).map((n) => n - 1)), [reopen]);
   const [openDay, setOpenDay] = useState<number | null>(() => payload.days.find((d) => changedDays.has(d.index))?.index ?? payload.days[0]?.index ?? null);
   const [texts, setTexts] = useState<Record<number, string>>({});
@@ -142,7 +143,7 @@ export function DayPlanCard({ card, payload, collapsed, readOnly }: { card: Card
         <div role="status" className="mb-3 flex items-start gap-2.5 rounded-2xl border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-snug text-ink" data-testid="days-reopened">
           <RefreshCcw size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
           <p className="min-w-0">
-            <b className="font-semibold">{changedLabel(reopen.days)} changed</b> after {reopen.cause ?? "your last update"}.{" "}
+            <b className="font-semibold">{changedLabel(reopen.days)} changed</b> {reopen.why}.{" "}
             {reopen.days.length > 0 ? "They are marked below; the other days are as you left them. " : ""}Nothing goes back into the plan until you accept it.
           </p>
         </div>

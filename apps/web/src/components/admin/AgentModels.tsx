@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { AgentSettings } from "@/lib/server/agentSettings";
 import { cn } from "@/lib/cn";
+import { avgRunText } from "@/lib/insights";
 
 const usd = (n: number) => (n < 0.005 ? "$0.00" : `$${n.toFixed(2)}`);
 
@@ -67,15 +68,17 @@ export function AgentModels({ initial }: { initial: AgentSettings }) {
         {data.models.map((m) => `${m.label}: $${m.input} in / $${m.output} out per million tokens`).join(" · ")}
       </p>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] border-collapse text-left text-[14px]">
+      {/* relative: the visually hidden labels inside the table are positioned against this box, so they scroll with it instead of widening the page */}
+      <div className="relative overflow-x-auto" role="region" aria-label="Agent models, runs and spend" tabIndex={0}>
+        <table className="w-full min-w-[860px] border-collapse text-left text-[14px]">
           <thead>
             <tr className="border-b border-line text-[11.5px] uppercase tracking-[0.08em] text-ink-2">
               <th className="py-2 pr-3 font-semibold">Agent</th>
               <th className="py-2 pr-3 font-semibold">Model</th>
               <th className="py-2 pr-3 font-semibold">Effort</th>
               <th className="py-2 pr-3 text-right font-semibold">Runs · 7 d</th>
-              <th className="py-2 text-right font-semibold">Spend · 7 d</th>
+              <th className="py-2 pr-3 text-right font-semibold">Spend · 7 d</th>
+              <th className="whitespace-nowrap py-2 text-right font-semibold" title="Real runs in the last 7 days: seconds from task start to finish, and spend divided by runs">Avg per run · 7 d</th>
             </tr>
           </thead>
           <tbody>
@@ -117,7 +120,10 @@ export function AgentModels({ initial }: { initial: AgentSettings }) {
                   </select>
                 </td>
                 <td className="py-2.5 pr-3 text-right align-top tabular-nums">{a.last7d.runs}</td>
-                <td className="py-2.5 text-right align-top tabular-nums">{usd(a.last7d.usd)}</td>
+                <td className="py-2.5 pr-3 text-right align-top tabular-nums">{usd(a.last7d.usd)}</td>
+                <td className={cn("whitespace-nowrap py-2.5 text-right align-top tabular-nums", a.last7d.runs === 0 && "text-ink-3")} aria-label={a.last7d.runs === 0 ? "No runs in the last 7 days" : undefined} data-testid="agent-avg">
+                  {avgRunText(a.last7d)}
+                </td>
               </tr>
             ))}
           </tbody>

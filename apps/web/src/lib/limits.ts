@@ -112,8 +112,11 @@ export function researchKind(action: Action): ResearchKind {
       return action.accept ? "elective" : "none";
     case "answer": case "choose": case "delegate": case "express": case "accept": case "duel_pick":
     case "notice_choice": case "bring_own": case "waive": case "memory_answer":
+    // A confirmation is read by an agent, a debrief note too; resolving a mismatch may re-check the plan.
+    case "booking_submit": case "booking_resolve": case "debrief_answer": case "vibe_pick":
       return "progress";
     case "undo": case "lock": case "focus": case "explain": case "checklist_set":
+    case "booking_mark": case "booking_remove": case "archive": case "debrief_start": case "hesitate":
       return "none";
   }
 }

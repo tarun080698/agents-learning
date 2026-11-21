@@ -1,18 +1,19 @@
 "use client";
 
 import type { Action, TripView } from "@trip/protocol";
-import { ChevronDown, ChevronUp, CloudOff, MapPinned, RefreshCw } from "lucide-react";
+import { Archive, ChevronDown, ChevronUp, CloudOff, MapPinned, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { activeCardId as findActive, isAnswered, isPassive } from "@/lib/cards";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { activeCardId as findActive, isAnswered, isPassive, unplacedBookingNotices } from "@/lib/cards";
 import { cn } from "@/lib/cn";
-import { scrollBehavior } from "@/lib/format";
+import { isLockedStatus, scrollBehavior } from "@/lib/format";
 import type { ActionMeta } from "@/lib/optimistic";
 import { pinsOf } from "@/lib/map";
 import { useHydrated } from "@/lib/useHydrated";
 import { useKeyboardInset } from "@/lib/useKeyboardInset";
 import { useTripView, type TripViewSource } from "@/lib/useTripView";
+import { BookingPanel } from "../dossier/BookingPanel";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Sheet } from "../ui/Sheet";
@@ -31,6 +32,15 @@ function mapTitle(view: TripView): string | null {
   if (bases.length > 0) return bases.slice(0, 3).join(" · ");
   return view.trip.brief.destination?.query ?? null;
 }
+
+/** How long a traveler looks at the current step without touching anything before the Concierge offers a hand. */
+const HESITATE_MS = 25_000;
+/** The steps the engine has something helpful to say about. */
+const HESITATE_ON: ReadonlySet<string> = new Set(["ask", "options", "day_plan", "dining", "checklist", "review"]);
+const INTAKE_NOTE = "Reading your idea";
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
+/** Actions that are settled the moment they are sent: nobody is "working on it". */
+const QUIET_ACTIONS: ReadonlySet<string> = new Set(["checklist_set", "focus", "booking_mark", "booking_remove", "archive"]);
 
 export function StudioShell({ prompt, note }: { prompt: string | null; note: string }) {
   return (
@@ -63,7 +73,7 @@ function Problem({ title, detail, action }: { title: string; detail: string; act
 export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; mapMode?: "auto" | "static" }) {
   const toast = useToast();
   const router = useRouter();
-  const { view, status, pending, realtime, research, dispatch, refetch } = useTripView(source, toast.error);
+  const { view, status, pending, realtime, research, dispatch, signal, refetch } = useTripView(source, toast.error);
   const fixture = Boolean(source.fixture);
   const hydrated = useHydrated();
 
@@ -72,12 +82,14 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
   useKeyboardInset(root, view != null);
   const [boardOpen, setBoardOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [bookingsOpen, setBookingsOpen] = useState(false);
   const [busy, setBusy] = useState<Record<string, { note: string; sig: string; at: number }>>({});
   const initialIds = useRef<Set<string> | null>(null);
   const [prompt, setPrompt] = useState<string | null>(null);
 
-  // The prompt typed on the home page is shown at once, before the first view arrives.
-  useEffect(() => {
+  // The prompt typed on the home page is shown at once, before the first view arrives. Read before the first paint:
+  // arriving from the home page, the traveler's sentence must not blink out between that page's shell and this one.
+  useBeforePaint(() => {
     try { setPrompt(sessionStorage.getItem(`trip:${source.tripId}:prompt`)); } catch { /* storage may be unavailable */ }
   }, [source.tripId]);
 
@@ -172,7 +184,7 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
 
   const active = useMemo(() => (view ? findActive(view.feed) : null), [view]);
   const lastAnswered = useMemo(() => {
-    if (!view || view.trip.status === "ready") return null;
+    if (!view || isLockedStatus(view.trip.status) || view.trip.status === "archived") return null;
     const acted = lastActed ? view.feed.find((c) => c.id === lastActed) : null;
     if (acted && !isPassive(acted.payload) && isAnswered(acted)) return acted.id;
     for (let i = view.feed.length - 1; i >= 0; i--) {
@@ -204,22 +216,76 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
     document.getElementById(`card-${active}`)?.focus({ preventScroll: true });
   }, [active]);
 
+  const openBookings = useCallback(() => setBookingsOpen(true), []);
   const api = useMemo<StudioApi | null>(() => (view ? {
     view, fixture, pending, act, activeCardId: active, lastAnsweredId: lastAnswered, setHighlight, isLive,
-    busyNote: (id) => busy[id]?.note ?? null, markBusy, scrollToSlot,
-  } : null), [view, fixture, pending, act, active, lastAnswered, isLive, busy, markBusy, scrollToSlot]);
+    busyNote: (id) => busy[id]?.note ?? null, markBusy, scrollToSlot, openBookings,
+  } : null), [view, fixture, pending, act, active, lastAnswered, isLive, busy, markBusy, scrollToSlot, openBookings]);
+
+  // Hesitation: the current step has been on screen, untouched, for a while. One quiet signal per card and page
+  // load; the engine answers with a single Concierge line. Fixture pages send it only when ?hesitate=<ms> asks.
+  const [hesitateMs, setHesitateMs] = useState<number | null>(fixture ? null : HESITATE_MS);
+  useEffect(() => {
+    if (!fixture) { setHesitateMs(HESITATE_MS); return; }
+    const raw = window.location.pathname.startsWith("/dev/") ? new URLSearchParams(window.location.search).get("hesitate") : null;
+    const ms = raw != null && raw !== "" ? Number(raw) : NaN;
+    setHesitateMs(Number.isFinite(ms) && ms >= 50 ? ms : null);
+  }, [fixture]);
+  const hesitated = useRef<Set<string>>(new Set());
+  const activeType = active ? (view?.feed.find((c) => c.id === active)?.payload.type ?? null) : null;
+  const mayHesitate = hesitateMs != null && active != null && activeType != null && HESITATE_ON.has(activeType) && pending.length === 0 && view?.trip.status !== "archived";
+  useEffect(() => {
+    if (!mayHesitate || !active || hesitateMs == null || hesitated.current.has(active)) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const fire = () => {
+      if (document.visibilityState !== "visible" || hesitated.current.has(active)) return;
+      hesitated.current.add(active);
+      void signal({ type: "hesitate", cardId: active });
+    };
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = document.visibilityState === "visible" && !hesitated.current.has(active) ? setTimeout(fire, hesitateMs) : null;
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
+    for (const e of events) window.addEventListener(e, arm, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", arm);
+    arm();
+    return () => {
+      for (const e of events) window.removeEventListener(e, arm, { capture: true });
+      document.removeEventListener("visibilitychange", arm);
+      if (timer) clearTimeout(timer);
+    };
+  }, [mayHesitate, active, hesitateMs, signal]);
+
+  // A locked trip gets one look from the Trip Monitor when it is opened. The route does nothing unless a check is due.
+  const tripId = source.tripId;
+  const monitored = useRef(false);
+  const lockedNow = view != null && isLockedStatus(view.trip.status) && !view.trip.amending;
+  useEffect(() => {
+    if (fixture || !lockedNow || monitored.current) return;
+    monitored.current = true;
+    void fetch(`/api/trips/${encodeURIComponent(tripId)}/monitor`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: false }) })
+      .then((r) => (r.ok ? r.json() : null)).then((b: { ran?: boolean } | null) => { if (b?.ran) void refetch(); }).catch(() => {});
+  }, [fixture, lockedNow, tripId, refetch]);
+
+  // Until the intake has said what it is doing, the thinking row keeps the words it had before the first view arrived.
+  const crew = view?.crew;
+  const laneCrew = useMemo(() => (crew ?? []).map((c) => (c.id === "intake" && c.state === "working" && !c.note ? { ...c, note: INTAKE_NOTE } : c)), [crew]);
+  const feed = view?.feed;
+  const bookingNotices = useMemo(() => unplacedBookingNotices(feed ?? []), [feed]);
 
   if (status === "missing") return <Problem title="No trip here" detail="This trip does not exist, or it belongs to someone else." action={<Link href="/" className="tap inline-flex h-10 items-center rounded-full bg-ink px-5 text-[14px] font-semibold text-paper">Start a new trip</Link>} />;
   if (!view || !api) {
     if (status === "error") return <Problem title="We lost the thread" detail="The trip could not be loaded. Your decisions are saved; try again in a moment." action={<Button variant="solid" icon={<RefreshCw size={15} />} onClick={() => void refetch()}>Try again</Button>} />;
-    return <StudioShell prompt={prompt} note="Reading your idea" />;
+    return <StudioShell prompt={prompt} note={INTAKE_NOTE} />;
   }
 
   const anyWorking = view.crew.some((c) => c.state === "working");
-  const ready = view.trip.status === "ready" && !view.trip.amending;
+  const archived = view.trip.status === "archived";
+  const ready = isLockedStatus(view.trip.status) && !view.trip.amending;
   // Show the typing row whenever the traveler has nothing to act on and the plan is not finished.
-  const waitingOnEngine = !fixture && pending.some((p) => p.action.type !== "checklist_set" && p.action.type !== "focus");
-  const thinking = waitingOnEngine || (active == null && !ready);
+  const waitingOnEngine = !fixture && pending.some((p) => !QUIET_ACTIONS.has(p.action.type));
+  const thinking = !archived && (waitingOnEngine || (active == null && !ready));
   const thinkingText = anyWorking ? "Working on it" : pending.length > 0 ? "On it" : "Lining up the next step";
   const answeredCount = view.feed.filter((c) => !isPassive(c.payload) && isAnswered(c)).length;
 
@@ -272,8 +338,17 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
           </div>
         </aside>
 
-        <Lane feed={view.feed} crew={view.crew} thinking={thinking} thinkingText={thinkingText} isLive={isLive} className="desk:col-start-1 desk:row-start-2" />
+        <Lane feed={view.feed} crew={laneCrew} thinking={thinking} thinkingText={thinkingText} isLive={isLive} className="desk:col-start-1 desk:row-start-2" />
 
+        {archived ? (
+          <div className="border-t border-line bg-paper/95 px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] pt-3 desk:col-start-1 desk:row-start-3 desk:px-6 desk:pb-4" data-testid="archived-banner">
+            <div role="status" className="mx-auto flex w-full max-w-[720px] flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-[13.5px] leading-snug text-ink-2">
+              <Archive size={16} className="shrink-0 text-ink-3" aria-hidden />
+              <p className="min-w-0 flex-1"><b className="font-semibold text-ink">This trip is archived.</b> It is read-only until you restore it.</p>
+              <Button variant="solid" className="max-desk:h-11" onClick={() => void act({ type: "archive", archived: false })} data-testid="restore">Restore</Button>
+            </div>
+          </div>
+        ) : (
         <Composer
           className="desk:col-start-1 desk:row-start-3"
           onSay={(text) => void act({ type: "say", text })}
@@ -282,11 +357,20 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
           canExpress={!ready} canUndo={!ready && (answeredCount > 0 || view.progress.decided > 0)} ready={ready}
           above={<>{research !== "ok" ? <ResearchNotice level={research} /> : null}{!ready ? <FirstRunHint acted={acted} /> : null}</>}
         />
+        )}
       </div>
 
       <Sheet open={boardOpen} onClose={() => setBoardOpen(false)} title="Trip board">
         <Board view={view} onFocus={onBoardFocus} layout="list" />
         <TasteBars view={view} />
+      </Sheet>
+      <Sheet open={bookingsOpen} onClose={() => setBookingsOpen(false)} title="Your bookings">
+        <div className="mx-auto max-w-[820px] pb-2">
+          <BookingPanel
+            bookables={view.bookables ?? []} bookings={view.bookings ?? []} progress={view.bookingProgress} pending={view.bookingPending === true} notices={bookingNotices}
+            demo={view.mock} readOnly={archived} act={act} uploadUrl={fixture ? "/api/dev/bookings" : `/api/trips/${encodeURIComponent(tripId)}/bookings`}
+          />
+        </div>
       </Sheet>
       </MoneyProvider>
     </StudioProvider>

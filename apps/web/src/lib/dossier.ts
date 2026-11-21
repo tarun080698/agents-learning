@@ -1,4 +1,5 @@
-import { ChecklistItem, DayPlan, DaysData, DiningData, DiningPick, FlightData, LogisticsData, RouteData, StayData, type Dossier, type MapFeature } from "@trip/protocol";
+import { ChecklistItem, DayPlan, DaysData, DiningData, DiningPick, FlightData, LogisticsData, RouteData, StayData, type Bookable, type Booking, type BookingRecord, type Dossier, type MapFeature } from "@trip/protocol";
+import { dateRange, money } from "./format";
 import type { z } from "zod";
 
 /**
@@ -67,4 +68,46 @@ export function dossierMap(m: DossierModel): MapFeature[] {
     if (pts.length > 1) out.push({ kind: "path", id: `day-${day.index}`, role: "day", dayIndex: day.index, points: pts });
   }
   return out;
+}
+
+/* ------------------------------------------------------------------ bookings */
+
+/** What a booking says, as label and value lines in reading order. Only what the confirmation actually stated. */
+export function bookingFacts(b: Booking): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  const add = (label: string, value: string | null | undefined): void => { if (value && value.trim()) out.push({ label, value: value.trim() }); };
+  add("Provider", b.provider);
+  add("Confirmation", b.confirmationCode);
+  const dates = dateRange(b.startDate, b.endDate && b.endDate !== b.startDate ? b.endDate : null);
+  const times = [b.startTime, b.endTime].filter(Boolean).join(" – ");
+  add(b.kind === "stay" ? "Check-in and check-out" : "Dates", [dates, times].filter(Boolean).join(" · "));
+  const route = b.fromAirport && b.toAirport ? `${b.fromAirport} → ${b.toAirport}` : (b.fromAirport ?? b.toAirport);
+  add(b.flightNumbers.length === 1 ? "Flight" : "Flights", [route, b.flightNumbers.join(", ")].filter(Boolean).join(" · "));
+  add(b.kind === "stay" ? "Property" : b.kind === "flight" ? "Booked as" : "Activity", b.propertyName);
+  add("Address", b.address);
+  if (b.pricePaid != null && Number.isFinite(b.pricePaid)) add("Paid", b.currency ? money(b.pricePaid, b.currency, { cents: !Number.isInteger(b.pricePaid) }) : String(b.pricePaid));
+  add("Cancellation", b.cancellation);
+  add(b.travelerNames.length === 1 ? "Traveler" : "Travelers", b.travelerNames.join(", "));
+  return out;
+}
+
+export interface BookableRow { bookable: Bookable; /** The booking attached to it, if any. */ attached: BookingRecord | null; /** Confirmations that did not match and wait for an answer. */ review: BookingRecord[] }
+
+const sameItem = (r: { slotId: string; itemId?: string | null }, b: { slotId: string; itemId?: string | null }): boolean => r.slotId === b.slotId && (r.itemId ?? null) === (b.itemId ?? null);
+
+/**
+ * The Booking list: what must be booked first, then what is merely worth booking, each with its records.
+ * `orphans` are records whose item is no longer in the plan (shown so they can still be answered or removed).
+ */
+export function bookingRows(bookables: Bookable[], bookings: BookingRecord[]): { required: BookableRow[]; optional: BookableRow[]; orphans: BookingRecord[] } {
+  const row = (bookable: Bookable): BookableRow => ({
+    bookable,
+    attached: bookings.find((r) => r.status === "attached" && sameItem(r, bookable)) ?? null,
+    review: bookings.filter((r) => r.status === "needs_review" && sameItem(r, bookable)),
+  });
+  return {
+    required: bookables.filter((b) => b.required).map(row),
+    optional: bookables.filter((b) => !b.required).map(row),
+    orphans: bookings.filter((r) => !bookables.some((b) => sameItem(r, b))),
+  };
 }

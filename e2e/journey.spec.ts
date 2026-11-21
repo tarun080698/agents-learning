@@ -1,11 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { actionFrom, watchConsole } from "./helpers";
+import { actionFrom, postFrom, watchConsole } from "./helpers";
 
 /**
  * The whole Vietnam journey through the real stack in mock mode: sign in, one sentence, tap through every
- * decision, lock, reveal, dossier, share page.
+ * decision, lock, reveal, dossier, share page; then life after the lock: booking confirmations, the Trip Monitor,
+ * "I'm back" and the debrief.
  *
  * Run it with `pnpm e2e:mock`: that starts a second web server and a mock worker on their own queue, so a real
  * worker on the usual queue is never involved, and cleans up afterwards. Set E2E_SKIP_JOURNEY=1 to leave it out.
@@ -19,7 +20,209 @@ const INTERACTIVE = '[data-card-state="open"]:not([data-card-type="message"]):no
 
 interface Step { at: number; card: string; did: string }
 
-async function journey({ page, browser, baseURL, label, shots = label }: { page: Page; browser: Browser; baseURL: string; label: string; /** file name stem for screenshots and the timing record */ shots?: string }): Promise<void> {
+/* ------------------------------------------------------------------ after the plan: confirmations built from what the page shows */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Feb 21" on a trip that starts 2027-02-22 is "Feb 21, 2027": the year that puts the day nearest the trip. */
+function withYear(monthDay: string, tripStart: string): string {
+  const [mon, day] = monthDay.trim().split(/\s+/);
+  const month = MONTHS.indexOf(mon ?? "");
+  const startYear = Number(tripStart.slice(0, 4));
+  const startMonth = Number(tripStart.slice(5, 7)) - 1;
+  if (month < 0 || !Number.isFinite(startYear)) throw new Error(`cannot read the date "${monthDay}"`);
+  const year = month - startMonth > 6 ? startYear - 1 : startMonth - month > 6 ? startYear + 1 : startYear;
+  return `${mon} ${day}, ${year}`;
+}
+
+/** A flight confirmation for the row "JFK ⇄ DAD · Feb 21 – Feb 26": the same airports and the same dates. */
+function flightConfirmation(detail: string, tripStart: string): string {
+  const m = /^([A-Z]{3}) ⇄ ([A-Z]{3}) · ([A-Z][a-z]{2} \d{1,2})(?: – ([A-Z][a-z]{2} \d{1,2}))?/.exec(detail.trim());
+  if (!m) throw new Error(`cannot read the flights row: "${detail}"`);
+  return [
+    "Korean Air e-ticket itinerary receipt", "Booking reference: ZX8K2P", "Passenger: Alex Morgan", `${m[1]} → ${m[2]}`,
+    `Departure: ${withYear(m[3] as string, tripStart)} 09:15   KE 82`, ...(m[4] ? [`Return: ${withYear(m[4], tripStart)}`] : []),
+    "Total paid: USD 1,120.00", "Changes permitted for a fee; non-refundable after departure.",
+  ].join("\n");
+}
+
+/** A hotel confirmation for the row "Riverside boutique · Feb 22–25" (or "… · Feb 27 – Mar 3"): the same name, check-in and check-out. */
+function stayConfirmation(detail: string, tripStart: string): string {
+  const at = detail.lastIndexOf(" · ");
+  const name = at > 0 ? detail.slice(0, at).trim() : "";
+  const range = at > 0 ? detail.slice(at + 3).trim() : "";
+  const same = /^([A-Z][a-z]{2}) (\d{1,2})–(\d{1,2})$/.exec(range);
+  const across = /^([A-Z][a-z]{2} \d{1,2}) – ([A-Z][a-z]{2} \d{1,2})$/.exec(range);
+  const checkIn = same ? `${same[1]} ${same[2]}` : across?.[1];
+  const checkOut = same ? `${same[1]} ${same[3]}` : across?.[2];
+  if (!name || !checkIn || !checkOut) throw new Error(`cannot read the stay row: "${detail}"`);
+  return [
+    "Your reservation is confirmed", `Hotel: ${name}`, "Confirmation number: HX-20417", "Guest: Alex Morgan",
+    `Check-in: ${withYear(checkIn, tripStart)}`, `Check-out: ${withYear(checkOut, tripStart)}`, "Total price: $234.00", "Free cancellation until 3 days before arrival.",
+  ].join("\n");
+}
+
+/** What each "did not work" chip would have the Concierge remember, and the question it asks. Only ones that replace nothing. */
+const DEBRIEF_MEMORY = {
+  crowds: { key: "avoid.crowds", label: /avoid the crowds/ },
+  far: { key: "stay.walkable", label: /staying walkable to the center/ },
+} as const;
+const PACE_MEMORY = { key: "pace.relaxed", label: /prefer a slower pace/ } as const;
+
+interface Memory { id: string; key: string }
+const listMemories = (page: Page): Promise<Memory[]> => page.evaluate(async () => ((await (await fetch("/api/memories", { cache: "no-store" })).json()) as { memories: Memory[] }).memories);
+
+/**
+ * Life after the lock, from the dossier: attach confirmations until the trip reads as booked, ask the monitor for
+ * a check, come back, answer the debrief and keep one thing for next time. The journey is played by a shared
+ * account, so the memory it keeps is taken out again at the end, whatever happened in between.
+ */
+async function afterThePlan({ page, browser, baseURL, tripId, issue, shots }: { page: Page; browser: Browser; baseURL: string; tripId: string; issue: keyof typeof DEBRIEF_MEMORY; shots: string }): Promise<void> {
+  const trip = await page.evaluate(async (url) => (await fetch(url)).json() as Promise<{ trip: { shareToken: string | null; brief: { dates: { start: string | null } } } }>, `/api/trips/${tripId}/view`);
+  const tripStart = trip.trip.brief.dates.start as string;
+  expect(tripStart, "a locked trip has dates").toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+  // --- bookings
+  await page.getByRole("tab", { name: "Booking", exact: true }).click();
+  const panel = page.getByTestId("booking-panel");
+  const flights = panel.locator('[data-testid="bookable"][data-slot="flights"]');
+  const stays = panel.locator('[data-testid="bookable"][data-kind="stay"]');
+  await expect(flights).toHaveAttribute("data-booked", "false");
+  const stayCount = await stays.count();
+  expect(stayCount, "the plan has a stay to book").toBeGreaterThan(0);
+  const total = 1 + stayCount;
+  await expect(panel.getByTestId("booking-progress")).toHaveText(`0 of ${total} booked`);
+  await expect(page.getByTestId("dossier-status")).toHaveText("Ready · v1");
+
+  // a flight confirmation pasted with no hint: the assistant finds where it belongs, and it matches
+  await panel.getByTestId("booking-any").click();
+  await expect(panel.getByTestId("booking-demo-note")).toBeVisible(); // demo agents do not read files, and the form says so
+  await panel.getByTestId("booking-paste").fill(flightConfirmation(await flights.getByTestId("bookable-detail").innerText(), tripStart));
+  const flightAction = await actionFrom(page, () => panel.getByTestId("booking-submit").click());
+  expect(flightAction.type).toBe("booking_submit");
+  expect(flightAction.slotId, "the general entry carries no hint").toBeUndefined();
+  await expect(flights, "the flight confirmation was not attached").toHaveAttribute("data-booked", "true", { timeout: 30_000 });
+  await expect(flights).toContainText("ZX8K2P");
+  await expect(flights).toContainText("Alex Morgan");
+  await expect(panel.getByTestId("booking-review"), "a matching confirmation needs no review").toHaveCount(0);
+  await expect(panel.getByTestId("booking-pending")).toHaveCount(0, { timeout: 15_000 });
+  await expect(panel.getByTestId("booking-progress")).toHaveText(`1 of ${total} booked`);
+
+  // the first stay, as an uploaded file dropped on its own row: stored first, then read; the property and both dates match the plan
+  const firstStay = stays.first();
+  const firstSlot = await firstStay.getAttribute("data-slot");
+  await firstStay.getByTestId("booking-attach").click();
+  await panel.getByTestId("booking-file").setInputFiles({ name: "hotel-confirmation.txt", mimeType: "text/plain", buffer: Buffer.from(stayConfirmation(await firstStay.getByTestId("bookable-detail").innerText(), tripStart)) });
+  const upload = postFrom(page, new RegExp(`^/api/trips/${tripId}/bookings$`), async () => undefined);
+  const stayAction = await actionFrom(page, () => panel.getByTestId("booking-submit").click());
+  const stored = (await (await (await upload).response())?.json()) as { ok?: boolean; fileId?: string; name?: string };
+  expect(stored).toMatchObject({ ok: true, name: "hotel-confirmation.txt" });
+  expect(stayAction).toEqual({ type: "booking_submit", fileId: stored.fileId, fileName: "hotel-confirmation.txt", slotId: firstSlot });
+  await expect(firstStay, "the stay confirmation was not attached").toHaveAttribute("data-booked", "true", { timeout: 30_000 });
+  await expect(firstStay).toContainText("HX-20417");
+  await expect(firstStay).toContainText("hotel-confirmation.txt");
+  await expect(panel.getByTestId("booking-review")).toHaveCount(0);
+  await expect(panel.getByTestId("booking-pending")).toHaveCount(0, { timeout: 15_000 });
+
+  // every other stay: "Mark as booked" with a code, no confirmation needed
+  for (let i = 1; i < stayCount; i++) {
+    const row = stays.nth(i);
+    await row.getByTestId("booking-mark").click();
+    await panel.getByTestId("booking-code").fill(`MK-7710${i}`);
+    const marked = await actionFrom(page, () => panel.getByTestId("booking-mark-submit").click());
+    expect(marked).toEqual({ type: "booking_mark", slotId: await row.getAttribute("data-slot"), code: `MK-7710${i}` });
+    await expect(row).toHaveAttribute("data-booked", "true", { timeout: 15_000 });
+    await expect(row).toContainText(`MK-7710${i}`);
+  }
+  await expect(panel.getByTestId("booking-progress")).toHaveText(`${total} of ${total} booked`);
+  await expect(page.getByTestId("dossier-booking")).toHaveText(`${total} of ${total} booked`);
+  await expect(page.getByTestId("dossier-status")).toHaveText("Booked · v1");
+  await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-booked.jpg`), type: "jpeg", quality: 84 });
+
+  // the public page says "Booked" and nothing that identifies a booking
+  if (trip.trip.shareToken) {
+    const anon = await browser.newContext({ baseURL });
+    const shared = await anon.newPage();
+    await shared.goto(`/share/${trip.trip.shareToken}`);
+    await expect(shared.locator('[data-booked-mark="flights"]')).toHaveText("Booked", { timeout: 15_000 });
+    await expect(shared.getByTestId("share-status")).toContainText("Booked");
+    const html = await shared.content();
+    for (const secret of ["ZX8K2P", "HX-20417", "MK-7710", "Alex Morgan"]) expect(html, `the share page must not carry ${secret}`).not.toContain(secret);
+    await anon.close();
+  }
+
+  // --- the monitor: "Check now" always leaves a line
+  await page.getByRole("tab", { name: "Updates" }).click();
+  await expect(page.getByTestId("check-now")).toBeEnabled();
+  await page.getByTestId("check-now").click();
+  await expect(page.getByTestId("update-row").first(), "Check now left no line in the Updates list").toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("last-checked")).toContainText("Last checked");
+  await expect(page.getByTestId("toasts").getByRole("alert")).toHaveCount(0);
+
+  // --- back from the trip: three questions, then one thing to keep
+  const before = await listMemories(page);
+  const known = new Set(before.map((m) => m.key));
+  const mine = new Set(before.map((m) => m.id));
+  // Prefer the memory this run's "did not work" answer suggests; fall back to the pace one unless keeping it would replace something.
+  const target = !known.has(DEBRIEF_MEMORY[issue].key) ? DEBRIEF_MEMORY[issue] : !known.has(PACE_MEMORY.key) && !known.has("pace.packed") ? PACE_MEMORY : null;
+  try {
+    await page.getByTestId("im-back").click();
+    await page.waitForURL(new RegExp(`/trips/${tripId}$`), { timeout: 15_000 });
+    const studio = page.getByTestId("studio");
+    await expect(studio).toHaveAttribute("data-trip-status", "completed", { timeout: 15_000 });
+    // the Studio tells the same story: the status on the pass, and the same booking list in its sheet
+    await expect(page.getByTestId("reveal-status")).toHaveText("Completed · v1");
+    await expect(page.getByTestId("reveal-booking")).toHaveText(`${total} of ${total} booked`);
+    await page.getByTestId("attach-confirmation").click();
+    const sheet = page.getByRole("dialog", { name: "Your bookings" });
+    await expect(sheet.getByTestId("booking-progress")).toHaveText(`${total} of ${total} booked`);
+    await expect(sheet.locator('[data-testid="bookable"][data-slot="flights"]')).toContainText("ZX8K2P");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    const debrief = page.locator('[data-card-type="debrief"]');
+    await expect(debrief.getByTestId("debrief-send")).toBeDisabled({ timeout: 15_000 });
+    await debrief.getByTestId("debrief-best").first().click();
+    await debrief.locator(`[data-testid="debrief-issue"][data-value="${issue}"]`).click();
+    await debrief.locator('[data-testid="debrief-pace"][data-value="too_packed"]').click();
+    const answer = await actionFrom(page, () => debrief.getByTestId("debrief-send").click());
+    expect(answer).toMatchObject({ type: "debrief_answer", issues: [issue], pace: "too_packed" });
+    expect(answer.bestId, "a best part was picked").toBeTruthy();
+    await expect(debrief).toHaveAttribute("data-card-state", "answered", { timeout: 15_000 });
+    await expect(debrief.locator("[data-collapsed]")).toContainText("Pace: too packed");
+
+    const prompts = page.locator('[data-card-type="memory_prompt"][data-card-state="open"]');
+    if (target) {
+      const asked = page.locator('[data-card-type="memory_prompt"]').filter({ hasText: target.label }).last();
+      await expect(asked, "the debrief suggested nothing to remember").toBeVisible({ timeout: 15_000 });
+      // by its id from here on: once answered, the card no longer shows the question it was found by
+      const prompt = page.locator(`[data-card-id="${await asked.getAttribute("data-card-id")}"]`);
+      const kept = await actionFrom(page, () => prompt.locator('[data-memory="remember"]').click());
+      expect(kept).toMatchObject({ type: "memory_answer", choice: "remember" });
+      await expect(prompt.locator("[data-collapsed]")).toContainText("Remembered for next time", { timeout: 15_000 });
+      await expect.poll(async () => (await listMemories(page)).some((m) => m.key === target.key), { timeout: 15_000, message: "the memory was not saved" }).toBe(true);
+    } else {
+      test.info().annotations.push({ type: "note", description: "this account already remembers everything the debrief would suggest: nothing was kept" });
+    }
+    // anything else the debrief suggested stays with this trip
+    for (let guard = 0; guard < 4 && (await prompts.count()) > 0; guard++) {
+      const open = prompts.first();
+      const id = await open.getAttribute("data-card-id");
+      await open.locator('[data-memory="trip_only"]').click();
+      await expect(page.locator(`[data-card-id="${id}"]`)).toHaveAttribute("data-card-state", "answered", { timeout: 15_000 });
+    }
+    await page.locator('[data-card-type="debrief"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-debrief.jpg`), type: "jpeg", quality: 84 });
+  } finally {
+    // The account is shared: what this run kept must not be there for the next run, or for whoever uses the account.
+    if (target) {
+      const left = (await listMemories(page)).filter((m) => m.key === target.key && !mine.has(m.id));
+      for (const m of left) await page.evaluate(async (id) => { await fetch(`/api/memories?id=${encodeURIComponent(id)}`, { method: "DELETE" }); }, m.id);
+      expect((await listMemories(page)).filter((m) => m.key === target.key && !mine.has(m.id)), "the memory this run saved was not removed").toEqual([]);
+    }
+  }
+}
+
+async function journey({ page, browser, baseURL, label, shots = label, issue = "crowds" }: { page: Page; browser: Browser; baseURL: string; label: string; /** file name stem for screenshots and the timing record */ shots?: string; /** the "did not work" chip this run taps in the debrief (runs that overlap keep different memories) */ issue?: keyof typeof DEBRIEF_MEMORY }): Promise<void> {
     const errors = watchConsole(page, [/Google Maps JavaScript API/i, /maps\.googleapis\.com/i, /Failed to load resource/i]);
 
     // --- sign in as the seeded test user
@@ -74,13 +277,15 @@ async function journey({ page, browser, baseURL, label, shots = label }: { page:
       switch (type) {
         case "ask": seen.ask++; await answerAsk(card); return "answered (dates: Feb)";
         case "duel": seen.duel++; await card.locator('[data-duel="a"]').click(); return "picked A";
+        case "vibe_board": seen.duel++; await card.getByTestId("vibe-tile").first().click(); await card.getByTestId("vibe-send").click(); return "picked a photo";
         case "notice": {
           const choice = card.locator("[data-choice]").first();
           if ((await choice.count()) === 0) { skip.add(id); return null; }
           seen.notice++; await choice.click(); return "chose the first option";
         }
         case "discovery": seen.discovery++; await card.locator('[data-discovery="add"]').click(); return "added";
-        case "memory_prompt": seen.memory++; await card.locator('[data-memory="remember"]').click(); return "remembered";
+        // the account is shared: nothing is kept for next time while planning (the debrief keeps one thing and removes it again)
+        case "memory_prompt": seen.memory++; await card.locator('[data-memory="trip_only"]').click(); return "kept to this trip";
         case "gate": seen.gate++; await card.locator('[data-gate="confirm"]').click(); return "confirmed";
         case "options": {
           if (slot === "route") {
@@ -174,9 +379,9 @@ async function journey({ page, browser, baseURL, label, shots = label }: { page:
     await page.waitForURL(new RegExp(`/trips/${tripId}/dossier`));
     await expect(page.getByTestId("dossier-title")).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-testid="dossier"][data-hydrated="true"]')).toBeVisible();
-    for (const tab of ["Stays & flights", "Dining", "Checklist", "Budget", "Booking links", "Packing", "Taxi sheet", "Itinerary"]) {
-      await page.getByRole("tab", { name: tab }).click();
-      await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+    for (const tab of ["Stays & flights", "Dining", "Checklist", "Budget", "Booking", "Updates", "Packing", "Taxi sheet", "Itinerary"]) {
+      await page.getByRole("tab", { name: tab, exact: true }).click();
+      await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
     }
     await expect(page.locator("[data-testid='dossier'] [data-day]").first()).toBeVisible();
     await page.waitForTimeout(600);
@@ -203,6 +408,9 @@ async function journey({ page, browser, baseURL, label, shots = label }: { page:
     await shared.screenshot({ path: path.join("e2e", "screenshots", `journey-${shots}-share.jpg`), type: "jpeg", quality: 84 });
     await anon.close();
 
+    // --- after the plan: bookings, the monitor, the debrief
+    await afterThePlan({ page, browser, baseURL, tripId, issue, shots });
+
     // --- record how long it took
     const summary = { label, prompt: PROMPT, tripId, realtime: await studioRealtime, elapsedSeconds: Math.round(elapsedMs / 100) / 10, taps: steps.length, seen, steps: steps.map((s) => ({ t: `${(s.at / 1000).toFixed(1)}s`, card: s.card, did: s.did })) };
     mkdirSync(path.join("e2e", ".results"), { recursive: true });
@@ -218,16 +426,16 @@ test.describe("journey (real stack, mock agents)", () => {
   test.describe.configure({ mode: "serial" });
 
   test("Vietnam: prompt to locked plan to dossier", async ({ page, browser, baseURL, isMobile }) => {
-    test.setTimeout(BUDGET_MS + 90_000);
-    await journey({ page, browser, baseURL: baseURL as string, label: "local", shots: isMobile ? "local-mobile" : "local" });
+    test.setTimeout(BUDGET_MS + 240_000); // the plan inside five minutes, then bookings, the monitor and the debrief
+    await journey({ page, browser, baseURL: baseURL as string, label: "local", shots: isMobile ? "local-mobile" : "local", issue: isMobile ? "far" : "crowds" });
   });
 
   /** Realtime is a nicety: with the socket refused, polling alone must carry the whole journey. */
   test("the journey with realtime unavailable (polling only)", async ({ page, browser, baseURL, isMobile }) => {
-    test.setTimeout(BUDGET_MS + 90_000);
+    test.setTimeout(BUDGET_MS + 240_000); // the plan inside five minutes, then bookings, the monitor and the debrief
     await page.routeWebSocket(/\/realtime\//, (ws) => { void ws.close({ code: 1011, reason: "blocked by test" }); });
-    await journey({ page, browser, baseURL: baseURL as string, label: "polling", shots: isMobile ? "polling-mobile" : "polling" });
-    expect(await page.getByTestId("dossier").count()).toBe(1);
+    await journey({ page, browser, baseURL: baseURL as string, label: "polling", shots: isMobile ? "polling-mobile" : "polling", issue: isMobile ? "far" : "crowds" });
+    expect(await page.getByTestId("studio").count(), "the journey ends in the Studio, with the debrief answered").toBe(1);
   });
 
   /**
@@ -236,7 +444,7 @@ test.describe("journey (real stack, mock agents)", () => {
    */
   test("the same journey through a tunnel hostname", async ({ baseURL, isMobile }) => {
     test.skip(isMobile, "this run launches its own desktop browser: once is enough");
-    test.setTimeout(BUDGET_MS + 90_000);
+    test.setTimeout(BUDGET_MS + 240_000); // the plan inside five minutes, then bookings, the monitor and the debrief
     const port = new URL(baseURL as string).port || "80";
     const tunnelBase = `http://studio-e2e.trycloudflare.com:${port}`;
     const tunnel = await chromium.launch({ args: ["--host-resolver-rules=MAP studio-e2e.trycloudflare.com 127.0.0.1"] });

@@ -1,8 +1,10 @@
 import { CREW } from "@trip/protocol";
-import type { CrewStatus, MapFeature, TripOption, TripSummary, TripView } from "@trip/protocol";
+import type { CrewStatus, MapFeature, TripOption, TripStatus, TripSummary, TripView } from "@trip/protocol";
 import { AIRPORTS } from "./airports";
 import { mergeDining } from "./algos/meals";
+import { bookables, bookingPending, bookingProgress, bookingsView } from "./booking";
 import { currentBudget } from "./cards";
+import { isLockedStatus, lifecycleStatus, statusFor, tripEnd } from "./lifecycle";
 import { isMock } from "./mode";
 import { PRIMARY, isActive, isLocked, isSettled } from "./ops";
 import { chosenOption, likelyOption, orderedSlots, routeDecided, workingRoute } from "./slots";
@@ -146,9 +148,11 @@ export function buildView(s: TripState): TripView {
   const budget = currentBudget(s);
   const progress = progressOf(s);
   const remaining = progress.required - progress.decided;
+  // Derived on read: a trip whose start date has come is "traveling" before any tick has written it down.
+  const status = lifecycleStatus(s);
   return {
     trip: {
-      id: s.trip.id, title: s.trip.title, status: s.trip.status, version: s.trip.version, amending: s.meta.flags.amending, brief: s.trip.brief,
+      id: s.trip.id, title: s.trip.title, status, version: s.trip.version, amending: s.meta.flags.amending, brief: s.trip.brief,
       shareToken: s.trip.shareToken, lastSeq: s.trip.lastSeq, createdAt: s.trip.createdAt,
     },
     slots: orderedSlots(s),
@@ -160,15 +164,36 @@ export function buildView(s: TripState): TripView {
     map: mapFeatures(s),
     progress: { ...progress, estSecondsLeft: isLocked(s) ? 0 : remaining * 30 },
     mock: s.meta.mock ?? isMock(),
+    ...afterPlan(s, status),
+  };
+}
+
+/** Bookings, monitor updates and the debrief state: shared by the Studio view and the dossier. */
+export function afterPlan(s: TripState, status: TripStatus, o: { redact?: boolean } = {}): Pick<TripView, "bookings" | "bookables" | "bookingProgress" | "bookingPending" | "updates" | "monitor" | "debrief"> {
+  const locked = isLockedStatus(status);
+  return {
+    bookings: bookingsView(s, o),
+    bookables: bookables(s),
+    bookingProgress: bookingProgress(s),
+    bookingPending: bookingPending(s),
+    updates: [...(s.meta.updates ?? [])].reverse(),
+    monitor: { enabled: s.flags["monitor.enabled"] && locked && status !== "completed", lastCheckedAt: s.meta.monitor?.lastCheckedAt ?? null },
+    debrief: { available: locked, done: Boolean(s.meta.debrief?.done) },
   };
 }
 
 export function summaryOf(row: { id: string; title: string; status: string; version: number; brief: unknown; progress: unknown; next_action: unknown; updated_at: unknown }): TripSummary {
   const brief = (row.brief ?? {}) as { dates?: { start?: string | null; end?: string | null } };
   const progress = (row.progress ?? {}) as { required?: number; decided?: number };
-  const meta = (row.next_action ?? {}) as { nextAction?: string | null };
+  const meta = (row.next_action ?? {}) as { nextAction?: string | null; bookingProgress?: { booked?: number; total?: number } | null; returned?: boolean | null };
+  const booking = { booked: Number(meta.bookingProgress?.booked ?? 0), total: Number(meta.bookingProgress?.total ?? 0) };
+  const nights = (row.brief as { nights?: number | null } | null)?.nights ?? null;
+  const status = statusFor({
+    status: row.status as TripSummary["status"], start: brief.dates?.start ?? null, end: tripEnd({ dates: { start: brief.dates?.start ?? null, end: brief.dates?.end ?? null }, nights }),
+    booked: booking.booked, total: booking.total, returned: Boolean(meta.returned), today: new Date().toISOString().slice(0, 10),
+  });
   return {
-    id: row.id, title: row.title, status: row.status as TripSummary["status"], version: Number(row.version),
+    id: row.id, title: row.title, status, version: Number(row.version), ...(isLockedStatus(status) ? { booking } : {}),
     dates: { start: brief.dates?.start ?? null, end: brief.dates?.end ?? null },
     progress: { required: Number(progress.required ?? 0), decided: Number(progress.decided ?? 0) },
     nextAction: typeof meta.nextAction === "string" ? meta.nextAction : null,

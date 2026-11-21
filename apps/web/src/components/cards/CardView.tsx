@@ -5,6 +5,7 @@ import { memo, useEffect, useState } from "react";
 import { isAnswered, isPassive } from "@/lib/cards";
 import { AskCard } from "./AskCard";
 import { DayPlanCard } from "./DayPlanCard";
+import { DebriefCard } from "./DebriefCard";
 import { ChecklistCard, DiningCard } from "./DetailCards";
 import { DuelCard } from "./DuelCard";
 import { ConciergeMessage, UserMessage } from "./Messages";
@@ -12,6 +13,7 @@ import { OptionsCard } from "./OptionsCard";
 import { RevealCard } from "./RevealCard";
 import { ReviewCard } from "./ReviewCard";
 import { DiscoveryCard, GateCard, MemoryPromptCard, NoticeCard } from "./SmallCards";
+import { VibeBoardCard } from "./VibeBoardCard";
 
 /** How long an answered card keeps showing the tap that answered it before it folds away. */
 const SETTLE_MS = 520;
@@ -45,6 +47,8 @@ function CardBody({ card }: { card: Card }) {
     case "gate": return <GateCard card={card} payload={p} collapsed={collapsed} />;
     case "review": return <ReviewCard card={card} payload={p} collapsed={collapsed} />;
     case "reveal": return <RevealCard card={card} payload={p} />;
+    case "vibe_board": return <VibeBoardCard card={card} payload={p} collapsed={collapsed} />;
+    case "debrief": return <DebriefCard card={card} payload={p} collapsed={collapsed} />;
   }
 }
 

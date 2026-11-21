@@ -186,8 +186,58 @@ function mutate(view: TripView, p: PendingAction): void {
       if (slot) slot.status = "waived";
       return;
     }
+    case "vibe_pick": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "vibe_board") return;
+      const tiles = card.payload.tiles;
+      card.payload.picked = [...new Set(a.picks)].filter((id) => tiles.some((t) => t.id === id));
+      card.state = "answered";
+      return;
+    }
+    case "debrief_answer": {
+      const card = findCard(view, a.cardId);
+      if (!card || card.payload.type !== "debrief") return;
+      const pl = card.payload;
+      pl.bestId = a.bestId && pl.activities.some((x) => x.id === a.bestId) ? a.bestId : null;
+      pl.issues = a.issues.filter((v) => pl.issueChips.some((c) => c.value === v));
+      pl.note = a.note?.trim() || null;
+      pl.pace = a.pace;
+      pl.answered = true;
+      card.state = "answered";
+      if (view.debrief) view.debrief.done = true;
+      return;
+    }
+    case "booking_mark": {
+      // "Mark as booked" needs no agent: the row can say Booked at once.
+      const itemId = a.itemId ?? null;
+      const target = view.bookables?.find((b) => b.slotId === a.slotId && (b.itemId ?? null) === itemId);
+      if (!target || !view.bookables) return;
+      const was = target.booked;
+      target.booked = true;
+      const rest = (view.bookings ?? []).filter((r) => !(r.status === "attached" && r.slotId === a.slotId && (r.itemId ?? null) === itemId));
+      view.bookings = [...rest, {
+        id: `optimistic-${p.id}`, slotId: a.slotId, itemId, label: target.label, source: "manual", status: "attached", mismatches: [], fileId: null, fileName: null, attachedAt: p.at,
+        booking: {
+          kind: target.kind, provider: a.provider?.trim() || null, confirmationCode: a.code?.trim() || null, travelerNames: [], startDate: null, endDate: null, startTime: null, endTime: null,
+          flightNumbers: [], fromAirport: null, toAirport: null, propertyName: null, address: null, pricePaid: null, currency: null, cancellation: null,
+        },
+      }];
+      if (!was && target.required && view.bookingProgress) view.bookingProgress = { ...view.bookingProgress, booked: Math.min(view.bookingProgress.total, view.bookingProgress.booked + 1) };
+      return;
+    }
+    case "booking_remove": {
+      const rec = view.bookings?.find((r) => r.id === a.bookingId);
+      if (!rec || !view.bookings) return;
+      view.bookings = view.bookings.filter((r) => r.id !== rec.id);
+      const target = rec.status === "attached" ? view.bookables?.find((b) => b.slotId === rec.slotId && (b.itemId ?? null) === (rec.itemId ?? null)) : undefined;
+      if (target?.booked) {
+        target.booked = false;
+        if (target.required && view.bookingProgress) view.bookingProgress = { ...view.bookingProgress, booked: Math.max(0, view.bookingProgress.booked - 1) };
+      }
+      return;
+    }
     default:
-      return; // refine, express, undo, focus, explain, amend, bring_own: the engine answers; the lane shows who is working
+      return; // refine, express, undo, focus, explain, amend, bring_own, booking_submit, booking_resolve, archive, debrief_start, hesitate: the engine answers
   }
 }
 

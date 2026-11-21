@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  */
 const OUT = path.join("e2e", "screenshots");
 /** Dark gets the screens where the theme matters most; light gets everything. */
-const DARK_ONLY = new Set(["studio-top", "studio-stays", "studio-days", "studio-reveal", "studio-early", "home", "share", "dossier"]);
+const DARK_ONLY = new Set(["studio-top", "studio-stays", "studio-days", "studio-reveal", "studio-early", "home", "share", "dossier", "dossier-booking", "studio-debrief"]);
 
 async function settle(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
@@ -53,6 +53,39 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto("/dev/studio?map=static&state=done");
       await settle(page);
       await shoot("studio-done");
+    });
+
+    test("after the plan", async ({ page }, info) => {
+      const shoot = async (screen: string) => {
+        if (scheme === "dark" && !DARK_ONLY.has(screen)) return;
+        await page.screenshot({ path: path.join(OUT, `${screen}-${info.project.name}-${scheme}.jpg`), type: "jpeg", quality: 84 });
+      };
+      for (const [shot, url, at] of [
+        ["studio-vibe", "/dev/studio?map=static&scenario=vibe&until=c-vibe", "c-vibe"], ["studio-mismatch", "/dev/studio?map=static&scenario=mismatch", "c-mismatch"],
+        ["studio-debrief", "/dev/studio?map=static&scenario=after", "c-debrief"], ["studio-after", "/dev/studio?map=static&scenario=after", "c-reveal"],
+      ] as const) {
+        await page.goto(url);
+        await expect(page.locator('[data-testid="studio"][data-hydrated="true"]')).toBeVisible();
+        await settle(page);
+        await scrollLaneTo(page, at);
+        await shoot(shot);
+      }
+      // the booking list as the Studio shows it: in a sheet over the conversation
+      await page.goto("/dev/studio?map=static&scenario=mismatch");
+      await expect(page.locator('[data-testid="studio"][data-hydrated="true"]')).toBeVisible();
+      await page.getByTestId("attach-confirmation").click();
+      await expect(page.getByTestId("booking-panel")).toBeVisible();
+      await settle(page);
+      await shoot("studio-bookings");
+      for (const [shot, url] of [["dossier-booking", "/dev/dossier?map=static&tab=booking"], ["dossier-updates", "/dev/dossier?map=static&tab=updates"]] as const) {
+        await page.goto(url);
+        await expect(page.locator('[data-testid="dossier"][data-hydrated="true"]')).toBeVisible();
+        await settle(page);
+        await page.getByRole("tabpanel").scrollIntoViewIfNeeded();
+        await page.evaluate(() => { const tabs = document.querySelector("[data-tab-strip]"); if (tabs) window.scrollTo(0, tabs.getBoundingClientRect().top + window.scrollY - 8); });
+        await page.waitForTimeout(300);
+        await shoot(shot);
+      }
     });
 
     test("other screens", async ({ page }, info) => {

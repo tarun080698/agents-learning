@@ -1,10 +1,10 @@
 "use client";
 
 import type { Card, CardPayload } from "@trip/protocol";
-import { ArrowRight, Check, Link2, Plane } from "lucide-react";
+import { ArrowRight, Check, Link2, Paperclip, Plane, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { clock, hashString, shortTitle } from "@/lib/format";
+import { bookingLine, clock, hashString, isLockedStatus, shortTitle, statusLabel } from "@/lib/format";
 import { useStudio } from "../studio/context";
 import { useMoney } from "../ui/Money";
 import { useToast } from "../ui/Toast";
@@ -37,7 +37,7 @@ function Confetti({ seed }: { seed: string }) {
 
 /** The one celebratory moment: the plan becomes a boarding pass and gets its stamp. */
 export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
-  const { view, fixture, isLive } = useStudio();
+  const { view, fixture, isLive, act, openBookings } = useStudio();
   const m = useMoney();
   const total = m.dual(payload.total, payload.currency);
   const toast = useToast();
@@ -53,6 +53,13 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
   const dossierHref = fixture ? "/dev/dossier" : `/trips/${view.trip.id}/dossier`;
   const token = payload.shareToken ?? view.trip.shareToken;
   const sharePath = token ? (fixture ? "/dev/share" : `/share/${token}`) : null;
+
+  // What comes after the lock belongs to the newest pass only: an older version's card stays a plain record.
+  const latest = [...view.feed].reverse().find((c) => c.payload.type === "reveal")?.id === card.id;
+  const locked = isLockedStatus(view.trip.status);
+  const status = latest && locked ? statusLabel(view.trip.status, view.trip.version) : `Ready · v${payload.version}`;
+  const booking = bookingLine(view.bookingProgress);
+  const canReturn = view.debrief?.available === true && !view.debrief.done && !view.feed.some((c) => c.payload.type === "debrief");
 
   const copy = async () => {
     if (!sharePath) return;
@@ -101,8 +108,8 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
             <span className="absolute -left-3 -top-3 size-6 rounded-full bg-paper desk:left-[-12px] desk:top-[-12px]" aria-hidden />
             <span className="absolute -right-3 -top-3 size-6 rounded-full bg-paper desk:bottom-[-12px] desk:left-[-12px] desk:right-auto desk:top-auto" aria-hidden />
             <div className="relative flex w-full flex-row items-end justify-between gap-4 p-5 desk:flex-col desk:items-start desk:justify-between desk:p-7">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 desk:grid-cols-1">
-                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Status</dt><dd className="font-display text-[24px] leading-tight">Ready · v{payload.version}</dd></div>
+              <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-3 desk:grid-cols-1">
+                <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Status</dt><dd className={`whitespace-nowrap font-display leading-tight ${status.length > 11 ? "text-[20px] desk:text-[24px]" : "text-[24px]"}`} data-testid="reveal-status">{status}</dd></div>
                 <div><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Total</dt><dd className="font-display text-[24px] leading-tight tnum" title={m.title(payload.total, payload.currency)} data-testid="reveal-total">{total.primary}{total.secondary ? <span className="block font-sans text-[11.5px] tracking-normal opacity-75">{total.secondary}</span> : null}</dd></div>
                 {elapsed != null && elapsed > 0 && elapsed < 3600 ? <div className="hidden desk:block"><dt className="font-mono text-[10px] uppercase tracking-[0.16em] opacity-75">Planned in</dt><dd className="font-mono text-[15px] tnum">{clock(elapsed)}</dd></div> : null}
               </dl>
@@ -127,6 +134,22 @@ export function RevealCard({ card, payload }: { card: Card; payload: Reveal }) {
           ))}
         </span>
       </div>
+
+      {latest && locked ? (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-line bg-surface/70 py-2 pl-3.5 pr-2" data-testid="after-plan">
+          <span className="inline-flex min-w-0 basis-full items-center gap-2 whitespace-nowrap pt-1 text-[14px] font-semibold text-ink tnum desk:flex-1 desk:basis-auto desk:pt-0" data-testid="reveal-booking">
+            <Ticket size={15} className="shrink-0 text-ink-3" aria-hidden />{booking ?? "Bookings"}
+          </span>
+          <button type="button" onClick={openBookings} className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line-strong px-4 text-[13.5px] font-semibold transition-transform duration-100 hover:bg-sunken active:scale-[0.96] desk:h-9" data-testid="attach-confirmation">
+            <Paperclip size={14} aria-hidden />Attach a confirmation
+          </button>
+          {canReturn ? (
+            <button type="button" onClick={() => void act({ type: "debrief_start" })} className="inline-flex h-11 items-center rounded-full px-3.5 text-[13.5px] font-semibold text-ink-2 underline decoration-line-strong underline-offset-[3px] transition-transform duration-100 hover:text-ink active:scale-[0.96] desk:h-9" title="Back from the trip? Three quick questions about how it went" data-testid="im-back">
+              I&apos;m back
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import type { Dossier, FlightData, StayData } from "@trip/protocol";
-import { ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ExternalLink, Footprints, Link2, Luggage, MapPin, Plane, Star } from "lucide-react";
+import type { Action, Dossier, FlightData, StayData } from "@trip/protocol";
+import { Archive, ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, ExternalLink, Footprints, Link2, Luggage, MapPin, Plane, Star } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -9,7 +9,7 @@ import { flightHeadline, flightNote, leaveNote, leavesDaysBefore, splitStayFacts
 import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
 import { useHydrated } from "@/lib/useHydrated";
-import { dateRange, dayColor, dayOffset, hours, localTime, plural, shortDate, shortTitle, weekday } from "@/lib/format";
+import { bookingLine, dateRange, dayColor, dayOffset, hours, isLockedStatus, localTime, plural, shortDate, shortTitle, statusLabel, tripStatus, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import { ChecklistRows, DiningList } from "../cards/DetailCards";
 import { BudgetTable } from "../cards/ReviewCard";
@@ -21,6 +21,8 @@ import { Money, MoneyProvider, useMoney } from "../ui/Money";
 import { Photo } from "../ui/Photo";
 import { RateRangeLine } from "../ui/RateRange";
 import { useToast } from "../ui/Toast";
+import { BookingPanel, type BookingNotice } from "./BookingPanel";
+import { UpdatesList } from "./Updates";
 
 /** "· ≈ $78" after a converted price and its unit; nothing when prices show in the trip's own currency. */
 function BaseAmount({ amount, currency }: { amount: number; currency: string }) {
@@ -30,11 +32,36 @@ function BaseAmount({ amount, currency }: { amount: number; currency: string }) 
 
 const TABS = [
   ["itinerary", "Itinerary"], ["stays", "Stays & flights"], ["dining", "Dining"], ["checklist", "Checklist"],
-  ["budget", "Budget"], ["booking", "Booking links"], ["packing", "Packing"], ["taxi", "Taxi sheet"],
+  ["budget", "Budget"], ["booking", "Booking"], ["updates", "Updates"], ["packing", "Packing"], ["taxi", "Taxi sheet"],
 ] as const;
 type TabId = (typeof TABS)[number][0];
 
-export function FlightSummary({ flights, tripStart = null }: { flights: FlightData; /** The trip's first day: an outbound flight that leaves before it says so. */ tripStart?: string | null }) {
+/** What the owner's page can do. The public share page and plain previews leave it out and stay read-only. */
+export interface DossierLive {
+  /** Sends an action and refreshes the dossier; resolves false when it was refused (already explained in a toast). */
+  act: (action: Action) => Promise<boolean>;
+  /** Where a confirmation file is uploaded. */
+  uploadUrl: string;
+  /** "Check now": runs the Trip Monitor and refreshes the list. */
+  checkNow: () => Promise<void>;
+  /** A confirmation is being read. */
+  pending: boolean;
+  /** "I couldn't place that confirmation" notices from the trip's feed. */
+  notices: BookingNotice[];
+  /** The agents are simulated. */
+  demo: boolean;
+  /** After "I'm back" was accepted: on to the three questions. */
+  onReturned: () => void;
+  /** After the trip was archived. */
+  onArchived: () => void;
+}
+
+/** A small "Booked" mark: text plus colour, nothing about the booking itself. */
+export function BookedMark({ className }: { className?: string }) {
+  return <Pill tone="ok" className={cn("!py-[3px] !text-[11.5px]", className)}><Check size={11} strokeWidth={3} aria-hidden />Booked</Pill>;
+}
+
+export function FlightSummary({ flights, tripStart = null, booked = false }: { flights: FlightData; /** The trip's first day: an outbound flight that leaves before it says so. */ tripStart?: string | null; booked?: boolean }) {
   const early = leaveNote(leavesDaysBefore(flights.outbound.departLocal, tripStart));
   const leg = (label: string, l: FlightData["outbound"]) => {
     const plus = dayOffset(l.departLocal, l.arriveLocal);
@@ -57,7 +84,7 @@ export function FlightSummary({ flights, tripStart = null }: { flights: FlightDa
   return (
     <div className="rounded-[22px] border border-line bg-surface p-5 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-[26px] leading-tight">{flightHeadline(flights)}</h3>
+        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-display text-[26px] leading-tight">{flightHeadline(flights)}{booked ? <span className="inline-flex font-sans" data-booked-mark="flights"><BookedMark /></span> : null}</h3>
         <span className="flex items-center gap-2"><Money amount={flights.price.amount} currency={flights.price.currency} secondary="inline" className="font-display text-[26px] tnum" /><Freshness freshness={flights.price.freshness} at={flights.price.checkedAt} /></span>
       </div>
       {flightNote(flights) ? <p className="mt-1.5 max-w-[70ch] text-[13.5px] leading-snug text-ink-2">{flightNote(flights)}</p> : null}
@@ -68,13 +95,13 @@ export function FlightSummary({ flights, tripStart = null }: { flights: FlightDa
   );
 }
 
-export function StaySummary({ stay, nights }: { stay: StayData; nights: number | null }) {
+export function StaySummary({ stay, nights, booked = false }: { stay: StayData; nights: number | null; booked?: boolean }) {
   const { facts, range } = splitStayFacts(stay.facts);
   return (
     <article className="overflow-hidden rounded-[22px] border border-line bg-surface shadow-card">
       <Photo src={stay.photos[0]} alt="" seed={`${stay.name} ${stay.area}`} kind="stay" className="aspect-[16/9]" />
       <div className="p-5">
-        <div className="eyebrow mb-1">{nights != null ? plural(nights, "night") : "Stay"}</div>
+        <div className="mb-1 flex flex-wrap items-center gap-2"><span className="eyebrow">{nights != null ? plural(nights, "night") : "Stay"}</span>{booked ? <span data-booked-mark={`stay:${stay.baseId}`}><BookedMark /></span> : null}</div>
         <h3 className="font-display text-[26px] leading-tight">{stay.name}</h3>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px] text-ink-2">
           <span className="inline-flex items-center gap-1"><MapPin size={13} aria-hidden />{stay.area}</span>
@@ -121,8 +148,8 @@ export function ItineraryDays({ model, onHover }: { model: DossierModel; onHover
   );
 }
 
-export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "auto" }: {
-  dossier: Dossier; backHref: string; icsHref: string | null; sharePath: string | null; mapMode?: "auto" | "static";
+export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "auto", live }: {
+  dossier: Dossier; backHref: string; icsHref: string | null; sharePath: string | null; mapMode?: "auto" | "static"; live?: DossierLive;
 }) {
   const model = useMemo(() => readDossier(dossier), [dossier]);
   const features = useMemo(() => dossierMap(model), [model]);
@@ -135,6 +162,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
   const [highlight, setHighlight] = useState<Highlight>({});
   const [packed, setPacked] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
+  const [working, setWorking] = useState<"back" | "archive" | "restore" | null>(null);
 
   useEffect(() => {
     try { const raw = localStorage.getItem(`packed:${dossier.tripId}`); if (raw) setPacked(JSON.parse(raw) as Record<string, boolean>); } catch { /* optional */ }
@@ -144,6 +172,17 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
     try { localStorage.setItem(`packed:${dossier.tripId}`, JSON.stringify(next)); } catch { /* optional */ }
     return next;
   });
+
+  // On a phone the tab strip scrolls sideways: the open tab must not be left out of sight.
+  useEffect(() => {
+    const el = document.getElementById(`tab-${tab}`);
+    const strip = el?.closest<HTMLElement>("[data-tab-strip]");
+    if (!el || !strip) return;
+    const left = el.offsetLeft - 12;
+    const right = el.offsetLeft + el.offsetWidth + 12;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+  }, [tab]);
 
   const select = (id: TabId) => {
     setTab(id);
@@ -169,6 +208,31 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
   const people = b.travelers.adults + b.travelers.children;
   const nightsFor = (baseId: string) => model.route?.bases.find((x) => x.id === baseId)?.nights ?? null;
 
+  const status = dossier.status ?? "ready";
+  const locked = isLockedStatus(status);
+  const archived = status === "archived";
+  const tone = tripStatus(status).tone;
+  const booking = bookingLine(dossier.bookingProgress);
+  const bookings = dossier.bookings ?? [];
+  const isBooked = (slotId: string) => bookings.some((r) => r.status === "attached" && r.slotId === slotId && r.itemId == null);
+  const canReturn = live != null && dossier.debrief?.available === true && !dossier.debrief.done;
+  const noop = async (): Promise<boolean> => false;
+
+  const imBack = async () => {
+    if (!live || working) return;
+    setWorking("back");
+    const ok = await live.act({ type: "debrief_start" });
+    setWorking(null);
+    if (ok) live.onReturned();
+  };
+  const archive = async (on: boolean) => {
+    if (!live || working) return;
+    setWorking(on ? "archive" : "restore");
+    const ok = await live.act({ type: "archive", archived: on });
+    setWorking(null);
+    if (ok && on) live.onArchived();
+  };
+
   return (
     <MoneyProvider base={dossier.budget.currency} display={dossier.budget.display}>
     <div className="min-h-dvh" data-testid="dossier" data-hydrated={hydrated}>
@@ -178,8 +242,16 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
           <Link href={backHref} className="tap inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink"><ArrowLeft size={15} aria-hidden />Back to the Studio</Link>
         </div>
         <div className="mx-auto max-w-[1180px] px-4 pb-6 pt-6 desk:px-8 desk:pb-8 desk:pt-10">
+          {archived ? (
+            <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-[13.5px] leading-snug text-ink-2" data-testid="archived-banner">
+              <Archive size={16} className="shrink-0 text-ink-3" aria-hidden />
+              <p className="min-w-0 flex-1"><b className="font-semibold text-ink">This trip is archived.</b> It is read-only until you restore it.</p>
+              {live ? <button type="button" onClick={() => void archive(false)} disabled={working != null} className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-[13.5px] font-semibold text-paper active:scale-[0.96] disabled:opacity-45 desk:h-9" data-testid="restore">Restore</button> : null}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            <Pill tone="ok"><Check size={12} aria-hidden />Ready · v{dossier.version}</Pill>
+            <span className="inline-flex" data-testid="dossier-status" data-status={status}><Pill tone={tone}>{locked ? <Check size={12} aria-hidden /> : null}{statusLabel(status, dossier.version)}</Pill></span>
+            {booking ? <span className="text-[12.5px] font-semibold text-ink-2 tnum" data-testid="dossier-booking">{booking}</span> : null}
             {dossier.lockedAt ? <span className="text-[12.5px] text-ink-3">Locked {shortDate(dossier.lockedAt)}</span> : null}
           </div>
           <h1 className="mt-3 font-display text-[52px] leading-[0.98] tracking-[-0.02em] desk:text-[84px]" data-testid="dossier-title">{shortTitle(dossier.title, dateRange(b.dates.start, b.dates.end))}</h1>
@@ -192,9 +264,11 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
           <div className="mt-5 flex flex-wrap gap-2">
             {icsHref ? <a href={icsHref} download className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="download-ics"><CalendarPlus size={16} aria-hidden />Download calendar (.ics)</a> : null}
             {sharePath ? <button type="button" onClick={() => void copy()} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96]" data-testid="copy-share">{copied ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}{copied ? "Copied" : "Copy share link"}</button> : null}
+            {canReturn && !archived ? <button type="button" onClick={() => void imBack()} disabled={working != null} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96] disabled:opacity-45" title="Back from the trip? Three quick questions about how it went" data-testid="im-back">I&apos;m back</button> : null}
+            {live && !archived ? <button type="button" onClick={() => void archive(true)} disabled={working != null} className="inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-[14px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink active:scale-[0.96] disabled:opacity-45" title="Takes the trip out of your list. You can restore it from its link" data-testid="archive-trip"><Archive size={15} aria-hidden />Archive trip</button> : null}
           </div>
         </div>
-        <div className="mx-auto max-w-[1180px] overflow-x-auto px-2 no-scrollbar desk:px-6">
+        <div className="relative mx-auto max-w-[1180px] overflow-x-auto px-2 no-scrollbar desk:px-6" data-tab-strip>
           <div role="tablist" aria-label="Dossier sections" className="flex min-w-max gap-1">
             {TABS.map(([id, label], i) => (
               <button
@@ -222,8 +296,8 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
 
         {tab === "stays" ? (
           <div className="space-y-5">
-            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} /> : <Empty>No flights in this plan.</Empty>}
-            <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={s} nights={nightsFor(s.baseId)} />)}</div>
+            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} booked={isBooked("flights")} /> : <Empty>No flights in this plan.</Empty>}
+            <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={s} nights={nightsFor(s.baseId)} booked={isBooked(`stay:${s.baseId}`)} />)}</div>
           </div>
         ) : null}
 
@@ -234,8 +308,17 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
         {tab === "budget" ? <div className="max-w-[560px] rounded-[22px] border border-line bg-surface p-5 shadow-card"><BudgetTable budget={dossier.budget} /></div> : null}
 
         {tab === "booking" ? (
-          dossier.bookingLinks.length > 0 ? (
-            <ul className="max-w-[820px] divide-y divide-line rounded-[22px] border border-line bg-surface px-5 shadow-card">
+          <div className="max-w-[820px] space-y-6">
+            <div className="rounded-[22px] border border-line bg-surface p-4 shadow-card desk:p-5">
+              <BookingPanel
+                bookables={dossier.bookables ?? []} bookings={bookings} progress={dossier.bookingProgress} pending={live?.pending ?? false} notices={live?.notices}
+                demo={live?.demo ?? false} readOnly={!live || archived} act={live?.act ?? noop} uploadUrl={live?.uploadUrl ?? ""}
+              />
+            </div>
+            <div>
+              <h3 className="eyebrow mb-2.5 px-1">Booking links</h3>
+          {dossier.bookingLinks.length > 0 ? (
+            <ul className="divide-y divide-line rounded-[22px] border border-line bg-surface px-5 shadow-card" data-testid="booking-links">
               {dossier.bookingLinks.map((l) => (
                 <li key={`${l.slotId}-${l.url}`} className="flex flex-wrap items-center gap-3 py-4">
                   <div className="min-w-0 flex-1">
@@ -246,7 +329,16 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
                 </li>
               ))}
             </ul>
-          ) : <Empty>Booking links appear here once there is something to book.</Empty>
+          ) : <Empty>Booking links appear here once there is something to book.</Empty>}
+            </div>
+          </div>
+        ) : null}
+
+        {tab === "updates" ? (
+          <UpdatesList
+            updates={dossier.updates ?? []} monitor={dossier.monitor ?? null} onCheckNow={live && !archived ? live.checkNow : undefined}
+            offNote={status === "completed" ? "The trip is over, so there is nothing left to check." : !locked ? "Checks start once the plan is locked." : "Checks are switched off for this trip."}
+          />
         ) : null}
 
         {tab === "packing" ? (

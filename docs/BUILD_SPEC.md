@@ -122,3 +122,35 @@ Defaults live in `packages/agents/src/meta.ts`; per-agent overrides (model, effo
 on `/admin` ("Agent models"), and are re-read by the worker every 5 seconds (`agentConfig(agent)` is the only way to read them).
 The eval judge runs on Haiku unless `JUDGE_MODEL=claude-sonnet-5-5`. Real-API spend must stay small: prefer unit tests, mock
 journeys and single-agent runs; ask before any batch of real trips.
+
+## Feature flags
+Every flag has a safe default in `packages/engine/src/flags.ts` (`FLAG_DEFAULTS`, described by `FLAG_SPECS`); a row in the
+`feature_flags` table overrides it and is removed again when the value goes back to the default. Flags are edited on `/admin`
+("Flags", `GET`/`POST /api/admin/flags`, always through the engine's `saveFlag`) and read with `loadFlags`, which caches for a few
+seconds per process. Journey-shaping flags (`JOURNEY_FLAGS`) are stored on the trip when it is created (`trips.flags`), so a change
+applies to trips created from then on and `/admin` can show the funnel and time to lock by flag value; monitor flags are read
+live. `monitor.price_recheck` is the one flag that spends money (each check is a paid agent run): it is off by default, takes an
+explicit second tap to turn on, and is never switched on by a test.
+
+## After the plan (M5)
+- **Status** after the lock is derived in code (`packages/engine/src/lifecycle.ts`, `statusFor`): `ready` -> `booked` (every required
+  bookable item has a booking: flights unless waived or booked outside, and every stay) -> `traveling` (from the start date) ->
+  `completed` (after the end date, or "I'm back"). It is derived whenever a view, a trip list or a dossier is read and written
+  down by the next tick; `archived` is a user action (`archive`). "Locked" means any of ready / booked / traveling / completed.
+- **Bookings** live in the trip's meta (`bookings`), uploaded files in `booking_files` (bytea, server only). `booking_submit`
+  starts the `booking_assistant` agent (Haiku; text always, PDF and image bytes attached by the worker for a real run only); the
+  engine checks its answer against the decided option in code (`verifyBooking`: dates, airports, property name) and either
+  attaches it or raises a notice with attach anyway / update the plan to match (an amendment: the slot becomes the traveler's
+  own booking) / discard. `booking_mark` attaches without the agent. The public share page never carries codes, names or prices.
+- **Trip Monitor** (`monitor.ts`, `runMonitor`): code-only rules for locked trips (forecast within ten days via Open-Meteo, checklist
+  deadlines, check-in 24 h before each flight, required items still unbooked at 21 / 7 / 3 days). Findings become `notice` cards
+  and the dossier's "Updates" list, each said once. The worker scans every `MONITOR_SCAN_MINUTES` (10) for trips not checked in
+  `MONITOR_INTERVAL_HOURS` (6) and not touched in the last two minutes; the web calls it when a locked trip opens and on
+  "Check now". `MONITOR_SCHEDULER=off` disables the scan. Price re-checks run the scouts and stay behind `monitor.price_recheck`.
+- **Debrief** (`debrief_start`, `debrief_answer`): three answers become memory proposals in code (`debriefProposals`); the
+  `memory_keeper` reads only the free text. Nothing is saved without a tap. A confirmed pace also becomes the next trip's
+  starting pace, shown as an assumption.
+- **Engagement signals** handled in the reducer: `hesitate` (one Concierge line per card), the third refine on a slot (wider
+  search plus one sharper question), a backtracking `reopen` (impact gate first; `confirmed: true` skips it), the Express offer
+  after N delegations (a notice), and "compare" (a code-built side-by-side line).
+- **Warm-up**: `POST /api/warm` sends a Postgres NOTIFY (`requestWarm`) that the worker answers with its free keep-alive request.

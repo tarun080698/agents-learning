@@ -1,15 +1,18 @@
+import { FLAG_SPECS } from "@trip/engine";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AgentModels } from "@/components/admin/AgentModels";
+import { FeatureFlags } from "@/components/admin/Flags";
 import { AppHeader } from "@/components/home/AppHeader";
 import { cn } from "@/lib/cn";
 import { relativeTime, titleCase } from "@/lib/format";
-import { STEP_LABEL, compact, duration, ms, pct, usd, type FunnelRow, type TimeToLock } from "@/lib/insights";
+import { STEP_LABEL, compact, duration, flagValueLabel, ms, pct, usd, type FunnelRow, type TimeToLock } from "@/lib/insights";
 import { adminAllowed } from "@/lib/server/admin";
 import { loadAgentSettings, type AgentSettings } from "@/lib/server/agentSettings";
 import { getEngine } from "@/lib/server/engine";
+import { loadFlagSettings, type FlagSettings } from "@/lib/server/flags";
 import { loadInsights, type Insights } from "@/lib/server/insights";
 import { getSessionUser } from "@/lib/supabase/server";
 
@@ -56,8 +59,9 @@ const td = "px-2.5 py-2 align-middle text-[13.5px]";
 const tdR = cn(td, "text-right tnum");
 
 function TableWrap({ children, label }: { children: ReactNode; label: string }) {
-  // Wide tables scroll inside their own box; the page itself never scrolls sideways.
-  return <div className="-mx-1 overflow-x-auto px-1 scroll-thin" role="region" aria-label={label} tabIndex={0}>{children}</div>;
+  // Wide tables scroll inside their own box; the page itself never scrolls sideways. (Relative, so visually hidden
+  // text inside a table is positioned against this box and cannot widen the page.)
+  return <div className="relative -mx-1 overflow-x-auto px-1 scroll-thin" role="region" aria-label={label} tabIndex={0}>{children}</div>;
 }
 
 function Funnel({ data }: { data: Insights["funnel"] }) {
@@ -101,6 +105,42 @@ function Funnel({ data }: { data: Insights["funnel"] }) {
         </tbody>
       </table>
     </TableWrap>
+  );
+}
+
+/** The funnel's two ends and the time between them, per value of each flag that was varied among these trips. */
+function ByFlag({ data }: { data: Insights["byFlags"] }) {
+  return (
+    <div className="mt-6" data-testid="insights-by-flag">
+      <h3 className="mb-1 text-[14px] font-semibold">By flag <span className="font-normal text-ink-3">· the values each trip was created with</span></h3>
+      {data.length === 0 ? <p className="text-[13px] text-ink-3" data-testid="by-flag-empty">Every trip in this range ran with the same flags.</p> : (
+        <TableWrap label="Funnel and time to lock by flag value">
+          <table className="w-full min-w-[560px] border-collapse">
+            <thead>
+              <tr className="border-b border-line">
+                <th scope="col" className={th}>Flag</th><th scope="col" className={th}>Value</th><th scope="col" className={thR}>Trips</th>
+                <th scope="col" className={thR}>Locked</th><th scope="col" className={thR}>Median to lock</th><th scope="col" className={thR}>· real only</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.flatMap((f) => {
+                const spec = FLAG_SPECS.find((s) => s.key === f.key);
+                return f.groups.map((g, i) => (
+                  <tr key={`${f.key}:${String(g.value)}`} className={cn(i === f.groups.length - 1 && "border-b border-line last:border-0")} data-flag={f.key} data-value={String(g.value)}>
+                    <th scope="row" className={cn(td, "whitespace-nowrap text-left font-semibold")}>{i === 0 ? (spec?.label ?? f.key) : <span className="sr-only">{spec?.label ?? f.key}</span>}</th>
+                    <td className={cn(td, "whitespace-nowrap", g.value === null && "text-ink-3")}>{flagValueLabel(g.value, spec?.kind === "choice" ? spec.options : [])}</td>
+                    <td className={tdR}>{g.trips}</td>
+                    <td className={tdR}>{pct(g.trips > 0 ? g.locked / g.trips : null)}<span className="text-ink-3"> · {g.locked}</span></td>
+                    <td className={tdR}>{duration(g.timeToLock.medianSec)}</td>
+                    <td className={cn(tdR, "text-ink-2")}>{duration(g.timeToLockReal.medianSec)}</td>
+                  </tr>
+                ));
+              })}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+    </div>
   );
 }
 
@@ -158,6 +198,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
     console.error("[admin]", err instanceof Error ? err.message : "agent settings failed");
   }
 
+  let flags: FlagSettings | null = null;
+  try {
+    flags = await loadFlagSettings(getEngine().db);
+  } catch (err) {
+    console.error("[admin]", err instanceof Error ? err.message : "flags failed");
+  }
+
   return (
     <div className="min-h-dvh">
       <AppHeader signedIn />
@@ -176,6 +223,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
         </div>
 
         {models ? <AgentModels initial={models} /> : null}
+        {flags ? <FeatureFlags initial={flags} /> : null}
 
         {!data ? (
           <p className="rounded-[22px] border border-dashed border-line-strong p-10 text-center text-ink-2" role="alert">The numbers could not be loaded. Check that the database is running, then refresh.</p>
@@ -196,6 +244,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
 
             <Section id="funnel" eyebrow="A · Funnel by chapter" title="Where trips get to" note="A trip counts at a step once it has reached it (or any later step). Step time is the median gap between first reaching the previous step and this one, from the event ledger. A conversion under 70% is flagged.">
               <Funnel data={data.funnel} />
+              <ByFlag data={data.byFlags} />
             </Section>
 
             <Section id="lock" eyebrow="B · Time to lock" title="How long a plan takes" note="From trip creation to the first lock. Mock trips run on simulated agents, so their times show UI pacing, not research.">

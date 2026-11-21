@@ -262,7 +262,7 @@ describe("everything stays editable", () => {
 
     for (const slotId of ["flights", "stay:hoi-an", "stay:da-nang", "days", "dining", "logistics", "route"]) {
       const was = slotOf(v, slotId).decision?.optionId;
-      await act(tripId, { type: "reopen", slotId });
+      await act(tripId, { type: "reopen", slotId, confirmed: true });
       v = await view(tripId);
       expect(slotOf(v, slotId), slotId).toMatchObject({ status: "options_ready", decision: null });
       const card = openPrimary(v)[0];
@@ -291,7 +291,7 @@ describe("everything stays editable", () => {
     expect((await view(tripId)).trip.amending).toBe(false);
 
     // ...and reopening a decision starts an amendment by itself.
-    await act(tripId, { type: "reopen", slotId: "flights" });
+    await act(tripId, { type: "reopen", slotId: "flights", confirmed: true });
     v = await view(tripId);
     expect(v.trip).toMatchObject({ status: "ready", version: 1, amending: true });
     expect(v.feed.some((c) => c.payload.type === "message" && c.payload.text.startsWith("Reopened for changes."))).toBe(true);

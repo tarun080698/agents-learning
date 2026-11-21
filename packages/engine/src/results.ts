@@ -2,7 +2,9 @@ import { Brief, Finding } from "@trip/protocol";
 import type { AgentOutput, OptionData, Source } from "@trip/protocol";
 import { reconcileOrigin } from "./airports";
 import { algos, inputsHash } from "./algos";
+import { onBookingAssistant, onBookingFailed } from "./booking";
 import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief";
+import { isMonitorPriceTask, onMonitorPrice } from "./monitor";
 import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, currentBudget, diningSummary, fallbackSource } from "./cards";
 import type { Ranked } from "./contracts";
 import { NARRATE, applyComposer, criticDaysKey, fallbackNarrative, finishDays } from "./days";
@@ -54,6 +56,8 @@ function emitNotice(s: TripState, key: string, n: { severity: "info" | "warning"
 /* ------------------------------------------------------------------ */
 
 export function applyResult(s: TripState, task: TaskRec, output: unknown): void {
+  // A monitor price re-check never touches the slot's options: it only compares the price of what was picked.
+  if (isMonitorPriceTask(s, task)) return onMonitorPrice(s, task, output);
   switch (task.agent) {
     case "intake": return onIntake(s, output as AgentOutput<"intake">);
     case "concierge": return onConcierge(s, output as AgentOutput<"concierge">);
@@ -66,7 +70,8 @@ export function applyResult(s: TripState, task: TaskRec, output: unknown): void 
     case "composer": return applyComposer(s, task.key.split(":").slice(2).join(":"), output as AgentOutput<"composer">);
     case "critic": return onCritic(s, task, output as AgentOutput<"critic">);
     case "food_scout": return onFood(s, task, output as AgentOutput<"food_scout">);
-    case "memory_keeper": return onMemoryKeeper(s, output as AgentOutput<"memory_keeper">);
+    case "memory_keeper": return onMemoryKeeper(s, task, output as AgentOutput<"memory_keeper">);
+    case "booking_assistant": return onBookingAssistant(s, task, output as AgentOutput<"booking_assistant">);
     case "pack_builder": return; // packs are built offline; nothing to do inside a trip
   }
 }
@@ -96,10 +101,25 @@ function onIntake(s: TripState, out: AgentOutput<"intake">): void {
   s.trip.brief = brief;
   s.event("brief.updated", { fields: ["intake"], dates: brief.dates, nights: brief.nights });
   s.taste = algos.initialTaste(s.memories.map((m) => ({ key: m.key, value: m.value })));
+  rememberedPace(s);
   initGraph(s);
   if (brief.dates.start) refreshTitle(s);
   if (!s.meta.earlyAck) say(s, out.ack);
   updateBlockers(s);
+}
+
+/**
+ * A pace the traveler confirmed after an earlier trip ("too packed" in a debrief) is this trip's starting pace when
+ * the message does not name one, shown as an editable assumption like everything else that was not asked.
+ */
+function rememberedPace(s: TripState): void {
+  if (s.trip.brief.pace != null) return;
+  const has = (key: string): boolean => s.memories.some((m) => m.key === key && m.value !== false && m.value != null);
+  const pace = has("pace.relaxed") || has("pace.slow") ? "relaxed" : has("pace.packed") ? "packed" : null;
+  if (!pace) return;
+  const label = pace === "relaxed" ? "Relaxed pace" : "Full days";
+  s.trip.brief = { ...s.trip.brief, pace, assumptions: [...s.trip.brief.assumptions.filter((x) => x.field !== "pace"), { field: "pace", label, confidence: 0.8, source: "memory" }] };
+  s.event("brief.updated", { fields: ["pace"], from: "memory" });
 }
 
 function onConcierge(s: TripState, out: AgentOutput<"concierge">): void {
@@ -442,6 +462,12 @@ function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void
   const insured = items.some((i) => i.category === "insurance" && (i.choice === "add" || i.choice === "done"));
   const entryDone = items.filter((i) => i.category === "entry").every((i) => i.choice === "done") && items.some((i) => i.category === "entry");
   findings = findings.filter((f) => !(f.id === "insurance-skipped" && insured) && !(f.id === "evisa-pending" && entryDone) && f.id !== "over-budget");
+  finishReview(s, slot, findings);
+}
+
+/** The review card, from the Critic's findings or (with the final review switched off) from the code checks alone. */
+export function finishReview(s: TripState, slot: SlotRec, given: Finding[]): void {
+  const findings = given.filter((f) => f.id !== "over-budget");
   const now = currentBudget(s);
   if (now.cap !== null && now.total > now.cap) {
     findings.push(Finding.parse({ id: "over-budget", severity: "warning", slotId: "review", title: `${money(now.total - now.cap)} over budget`, detail: `The plan totals ${money(now.total)} against a cap of ${money(now.cap)}. Stays are the easiest place to save.`, fix: null, sources: [] }));
@@ -452,8 +478,16 @@ function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void
   s.event("review.ready", { blockers: findings.filter((f) => f.severity === "blocker").length, warnings: findings.filter((f) => f.severity === "warning").length });
 }
 
-function onMemoryKeeper(s: TripState, out: AgentOutput<"memory_keeper">): void {
+function onMemoryKeeper(s: TripState, task: TaskRec, out: AgentOutput<"memory_keeper">): void {
   const p = out.proposals[0];
+  if (task.key === s.meta.debrief?.keeperKey) {
+    // From the debrief's free text: one more thing to confirm, next to what the three answers already suggested.
+    const asked = s.cards.some((c) => c.payload.type === "memory_prompt" && c.payload.key === p?.key && c.state !== "retired");
+    if (!p || asked || s.memories.some((m) => m.key === p.key)) return;
+    emitCard(s, { type: "memory_prompt", key: p.key, label: p.label, value: p.value }, { state: "shown", meta: { key: `debrief:${p.key}`, from: "debrief" } });
+    s.event("memory.proposed", { key: p.key, from: "debrief" });
+    return;
+  }
   if (!p || s.meta.memoryPrompted || s.memories.some((m) => m.key === p.key)) return;
   s.meta.memoryPrompted = true;
   emitCard(s, { type: "memory_prompt", key: p.key, label: p.label, value: p.value }, { state: "shown" });
@@ -492,11 +526,15 @@ export function applyFailure(s: TripState, task: TaskRec, error: string): void {
       applyResult(s, task, { findings: [] });
       return;
     }
+    case "booking_assistant":
+      return onBookingFailed(s, task);
     case "discovery_scout":
     case "memory_keeper":
     case "pack_builder":
       return;
     default: {
+      // A monitor price re-check that failed is simply dropped: the plan is as it was.
+      if (isMonitorPriceTask(s, task)) return onMonitorPrice(s, task, null);
       const slot = task.slotId ? s.slot(task.slotId) : undefined;
       if (!slot) return;
       if (task.agent === "experience_curator") {

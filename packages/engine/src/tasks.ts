@@ -1,7 +1,7 @@
 import { AGENT_IO } from "@trip/protocol";
 import type { AgentId } from "@trip/protocol";
 import { isActive } from "./ops";
-import type { TaskRec, TripState } from "./state";
+import type { RunRec, TaskRec, TripState } from "./state";
 
 export const taskKey = (agent: AgentId, slotId: string | null, hash: string): string => `${agent}:${slotId ?? "-"}:${hash}`;
 
@@ -14,7 +14,7 @@ export type EnsureResult = "created" | "active" | "replay" | "revived" | "skippe
  *  - done               -> re-apply its stored output (no new agent call)
  *  - cancelled / failed -> revive the same row and enqueue it again
  */
-export function ensureTask(s: TripState, a: { agent: AgentId; slotId: string | null; hash: string; input: unknown; speculative?: boolean }): EnsureResult {
+export function ensureTask(s: TripState, a: { agent: AgentId; slotId: string | null; hash: string; input: unknown; speculative?: boolean; trigger?: RunRec["trigger"] }): EnsureResult {
   const key = taskKey(a.agent, a.slotId, a.hash);
   const existing = s.tasks.find((t) => t.key === key);
   if (existing) {
@@ -35,7 +35,7 @@ export function ensureTask(s: TripState, a: { agent: AgentId; slotId: string | n
     return "revived";
   }
   const input: unknown = AGENT_IO[a.agent].in.parse(a.input);
-  const run = s.run(a.speculative ? "speculative" : s.meta.flags.amending ? "amend" : "user_action");
+  const run = s.run(a.trigger ?? (a.speculative ? "speculative" : s.meta.flags.amending ? "amend" : "user_action"));
   const task: TaskRec = {
     id: s.uuid(), runId: run.id, agent: a.agent, slotId: a.slotId, status: "pending", attempt: 0, key, error: null, progress: [],
     startedAt: null, finishedAt: null, input,

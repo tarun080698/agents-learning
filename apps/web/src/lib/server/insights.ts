@@ -1,4 +1,5 @@
-import { funnel, timeToLock, type FunnelRow, type Mode, type TimeToLock, type TripMilestones } from "@/lib/insights";
+import { JOURNEY_FLAGS } from "@trip/engine";
+import { byFlags, funnel, timeToLock, type FlagBreakdown, type FlaggedTrip, type FunnelRow, type Mode, type TimeToLock } from "@/lib/insights";
 import type { Db } from "./engine";
 
 export interface AgentCost { agent: string; calls: number; usd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; searches: number; apiCalls: number }
@@ -33,6 +34,8 @@ export interface Insights {
   trips: { total: number; real: number; mock: number; unknown: number; locked: number };
   funnel: { all: FunnelRow[]; real: FunnelRow[]; mock: FunnelRow[] };
   timeToLock: { real: TimeToLock; mock: TimeToLock };
+  /** The funnel and time to lock per value of each journey flag that was varied among these trips (trips.flags). */
+  byFlags: FlagBreakdown[];
   cost: {
     totalUsd: number; realTrips: number; lockedRealTrips: number;
     /** All real spend (abandoned trips included) divided by the real trips that locked: what a finished plan costs to produce. */
@@ -94,7 +97,7 @@ export async function loadInsights(db: Db, opts: { days?: number | null } = {}):
       locks as (
         select e.trip_id, min(e.created_at) as at from trip_events e join scope s on s.id = e.trip_id where e.type = 'trip.locked' group by 1
       )
-      select s.id, s.title, s.status, s.version, s.share_token, s.created_at, s.progress,
+      select s.id, s.title, s.status, s.version, s.share_token, s.created_at, s.progress, s.flags,
         case when sp.real_rows > 0 then 'real' when sp.mock_rows > 0 then 'mock' else 'unknown' end as mode,
         sp.usd,
         case when u.is_anonymous then 'guest' else coalesce(u.email, 'unknown') end as owner,
@@ -110,9 +113,10 @@ export async function loadInsights(db: Db, opts: { days?: number | null } = {}):
       left join auth.users u on u.id = s.owner_id
       order by s.created_at desc`;
 
-    const milestones: TripMilestones[] = tripRows.map((r) => ({
+    const milestones: FlaggedTrip[] = tripRows.map((r) => ({
       id: String(r.id), mode: r.mode as Mode, created: iso(r.created_at) as string,
       brief: iso(r.brief_at), route: iso(r.route_at), flights: iso(r.flights_at), stays: iso(r.stays_at), days: iso(r.days_at), locked: iso(r.locked_at),
+      flags: r.flags && typeof r.flags === "object" && !Array.isArray(r.flags) ? (r.flags as Record<string, unknown>) : null,
     }));
     const of = (m: Mode) => milestones.filter((t) => t.mode === m);
 
@@ -233,6 +237,7 @@ export async function loadInsights(db: Db, opts: { days?: number | null } = {}):
       },
       funnel: { all: funnel(milestones), real: funnel(of("real")), mock: funnel(of("mock")) },
       timeToLock: { real: timeToLock(milestones, "real"), mock: timeToLock(milestones, "mock") },
+      byFlags: byFlags(milestones, JOURNEY_FLAGS),
       cost: {
         totalUsd, realTrips: real.length, lockedRealTrips: lockedReal.length,
         perLockedTripUsd: lockedReal.length > 0 ? totalUsd / lockedReal.length : null,

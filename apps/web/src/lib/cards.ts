@@ -29,6 +29,10 @@ export function isAnswered(card: Card): boolean {
       return p.accepted != null;
     case "review":
       return p.locked;
+    case "vibe_board":
+      return p.picked != null;
+    case "debrief":
+      return p.answered;
   }
 }
 
@@ -44,6 +48,18 @@ export function activeCardId(feed: Card[]): string | null {
     if (c && !isPassive(c.payload) && !isAnswered(c)) return c.id;
   }
   return null;
+}
+
+/**
+ * "I couldn't place that confirmation": the engine's answer to a pasted or uploaded confirmation it could not read
+ * or match. The Booking list shows the one that arrives after a submit, so the answer is seen where it was asked.
+ */
+export function unplacedBookingNotices(feed: Card[]): { id: string; title: string; detail: string }[] {
+  const out: { id: string; title: string; detail: string }[] = [];
+  for (const c of feed) {
+    if (c.payload.type === "notice" && /couldn.t place that confirmation/i.test(c.payload.title)) out.push({ id: c.id, title: c.payload.title, detail: c.payload.detail });
+  }
+  return out;
 }
 
 export function slotById(view: TripView, slotId: string | null | undefined): Slot | null {

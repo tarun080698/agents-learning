@@ -128,3 +128,84 @@ export function compact(n: number | null): string {
   if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(Math.round(n));
 }
+
+/* ------------------------------------------------------------------ experiments: the funnel by flag value */
+
+export type FlagValue = string | number | boolean;
+/** A trip with the flag values it was created with; `flags` is null for a trip older than the flags table. */
+export interface FlaggedTrip extends TripMilestones { flags: Record<string, unknown> | null }
+export interface FlagGroup {
+  /** The value those trips ran with; null = created before flags were recorded. */
+  value: FlagValue | null;
+  trips: number;
+  locked: number;
+  funnel: FunnelRow[];
+  /** Real and mock trips together. */
+  timeToLock: TimeToLock;
+  /** Real-agent trips only: the number that says something about research. */
+  timeToLockReal: TimeToLock;
+}
+export interface FlagBreakdown { key: string; groups: FlagGroup[] }
+
+const flagValue = (t: FlaggedTrip, key: string): FlagValue | null => {
+  const v = t.flags && typeof t.flags === "object" ? t.flags[key] : null;
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : null;
+};
+const flagOrder = (a: FlagValue | null, b: FlagValue | null): number => {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1; // "before flags" goes last
+  return typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
+};
+
+/**
+ * The funnel and time to lock, split by the value each trip was created with, for every flag in `keys` that was
+ * actually varied: at least two different recorded values among these trips. Trips from before flags were
+ * recorded do not make a flag "varied", but ride along as their own group once it is, as the baseline.
+ */
+export function byFlags(trips: FlaggedTrip[], keys: readonly string[]): FlagBreakdown[] {
+  const out: FlagBreakdown[] = [];
+  for (const key of keys) {
+    const groups = new Map<FlagValue | null, FlaggedTrip[]>();
+    for (const t of trips) {
+      const v = flagValue(t, key);
+      groups.set(v, [...(groups.get(v) ?? []), t]);
+    }
+    if ([...groups.keys()].filter((v) => v !== null).length < 2) continue;
+    out.push({
+      key,
+      groups: [...groups.entries()].sort(([a], [b]) => flagOrder(a, b)).map(([value, list]) => ({
+        value, trips: list.length, locked: list.filter((t) => t.locked != null).length,
+        funnel: funnel(list), timeToLock: timeToLock(list, "all"), timeToLockReal: timeToLock(list, "real"),
+      })),
+    });
+  }
+  return out;
+}
+
+/** How a flag value reads in a table: "On", "Off", "3", an option's label, or "Before flags". */
+export function flagValueLabel(value: FlagValue | null, options: readonly { value: string; label: string }[] = []): string {
+  if (value === null) return "Before flags";
+  if (typeof value === "boolean") return value ? "On" : "Off";
+  if (typeof value === "number") return String(value);
+  return options.find((o) => o.value === value)?.label ?? value;
+}
+
+/* ------------------------------------------------------------------ agent runs: averages */
+
+/** "6.2 s", "48.0 s", then "1:12" from a minute up. */
+export function avgSecondsText(seconds: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "–";
+  return seconds < 60 ? `${seconds.toFixed(1)} s` : duration(seconds);
+}
+
+/** "$0.004/run"; a cost too small for three decimals says so rather than reading as free. */
+export function avgUsdText(amount: number | null): string {
+  if (amount == null || !Number.isFinite(amount) || amount < 0) return "–";
+  return amount > 0 && amount < 0.0005 ? "<$0.001/run" : `$${amount.toFixed(3)}/run`;
+}
+
+/** One line per agent: "avg 6.2 s · $0.004/run", or an em dash when it has not run. */
+export function avgRunText(run: { runs: number; avgSeconds: number | null; avgUsd: number | null }): string {
+  if (run.runs <= 0) return "—";
+  const parts = [run.avgSeconds != null ? avgSecondsText(run.avgSeconds) : null, run.avgUsd != null ? avgUsdText(run.avgUsd) : null].filter((x): x is string => x != null && x !== "–");
+  return parts.length > 0 ? `avg ${parts.join(" · ")}` : "—";
+}

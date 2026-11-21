@@ -111,7 +111,7 @@ try {
   start("e2e-web", "pnpm", ["--filter", "@trip/web", "start"], { ...shared, WEB_PORT: PORT, RATE_LIMITS: "off", PHOTO_FETCH: "off" });
   // TASK_STALE_SECONDS: at start-up a worker re-queues every task whose heartbeat has gone quiet, from any trip,
   // onto ITS queue. A mock worker must never adopt a real trip's task that way, so its sweep is switched off.
-  start("e2e-worker", "pnpm", ["--filter", "@trip/worker", "start"], { ...shared, TASK_STALE_SECONDS: "315360000", TASK_SILENT_SECONDS: "315360000" });
+  start("e2e-worker", "pnpm", ["--filter", "@trip/worker", "start"], { ...shared, TASK_STALE_SECONDS: "315360000", TASK_SILENT_SECONDS: "315360000", MONITOR_SCHEDULER: "off" });
 
   if (!(await waitFor(`${BASE}/login`, 90_000))) throw new Error(`the web server did not come up on ${BASE}; see .logs/e2e-web.log`);
   console.log(`[e2e:mock] web on ${BASE}, mock worker on ${QUEUE}`);

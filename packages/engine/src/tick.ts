@@ -4,6 +4,7 @@ import type { Db } from "./contracts";
 import type { Tx } from "./db";
 import { direct, nextActionLabel } from "./director";
 import { EngineError } from "./errors";
+import { applyLifecycle } from "./lifecycle";
 import { resumeLock } from "./lock";
 import { isSettled } from "./ops";
 import { plan } from "./planner";
@@ -41,6 +42,8 @@ export async function settle(s: TripState, tx: Tx): Promise<void> {
   s.trip.progress = { required: required.length, decided: required.filter((x) => isSettled(x)).length };
   for (const c of s.cards) if (c.payload.type === "review" && (c.state === "shown" || c.state === "candidate")) c.payload.budget = currentBudget(s);
   if (s.meta.intakeDone) refreshTitle(s);
+  // After the lock the status follows the bookings and the calendar; a debrief card may be released by it.
+  applyLifecycle(s);
   s.meta.nextAction = nextActionLabel(s);
   s.actor = actor;
 }

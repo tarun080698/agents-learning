@@ -1,7 +1,8 @@
 "use client";
 
 import type { Brief } from "@trip/protocol";
-import { CalendarDays, Minus, Plus, X } from "lucide-react";
+import { Archive, CalendarDays, Minus, Plus, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { airportByCode, searchAirports } from "@/lib/airports";
@@ -13,6 +14,7 @@ import { Button } from "../ui/Button";
 import { DateRange } from "../ui/DateRange";
 import { Sheet } from "../ui/Sheet";
 import { AirportSuggestions } from "./AirportField";
+import { useStudio } from "./context";
 
 export type DetailsFocus = "origin" | "destination" | "dates" | null;
 
@@ -67,6 +69,48 @@ function Segmented<T extends string>({ value, options, onChange, name }: { value
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Quiet, below everything else in the form: puts the trip away. Two taps; nothing is deleted. */
+function ArchiveTrip() {
+  const { act, view } = useStudio();
+  const router = useRouter();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  // The question opens at the very end of a scrolling form: bring its two answers into view. Declined, the focus
+  // goes back to where it came from.
+  useEffect(() => {
+    if (asking) box.current?.scrollIntoView({ block: "nearest" });
+    else if (asked.current) opener.current?.focus();
+    asked.current = asking;
+  }, [asking]);
+  if (view.trip.status === "archived") return null;
+  const archive = async () => {
+    setBusy(true);
+    const ok = await act({ type: "archive", archived: true });
+    if (ok) router.push("/trips");
+    else { setBusy(false); setAsking(false); } // the reason is already on screen as a toast
+  };
+  return (
+    <div ref={box} data-testid="details-archive">
+      {asking ? (
+        <div role="group" aria-label="Archive this trip" className="rounded-2xl border border-line bg-paper/60 p-3">
+          <p className="text-[12.5px] leading-snug text-ink-2">Archive this trip? It takes no more changes until it is restored. Nothing is deleted.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="quiet" size="md" onClick={() => setAsking(false)} disabled={busy} autoFocus>Keep it</Button>
+            <Button variant="danger" size="md" onClick={() => void archive()} disabled={busy} data-testid="details-archive-confirm">Archive</Button>
+          </div>
+        </div>
+      ) : (
+        <button ref={opener} type="button" onClick={() => setAsking(true)} className="tap inline-flex h-11 items-center gap-1.5 rounded-full text-[12.5px] font-semibold text-ink-3 transition-colors hover:text-ink desk:h-9" data-testid="details-archive-open">
+          <Archive size={13} aria-hidden />Archive trip
+        </button>
+      )}
     </div>
   );
 }
@@ -198,6 +242,8 @@ function DetailsForm({ brief, focus, onSave, onCancel, saving, note, rate }: {
         <Button variant="quiet" size="md" onClick={onCancel}>Cancel</Button>
         <Button type="submit" variant="primary" size="md" disabled={!dirty || change.problems.length > 0 || saving} data-testid="details-save">Save</Button>
       </div>
+
+      <ArchiveTrip />
     </form>
   );
 }

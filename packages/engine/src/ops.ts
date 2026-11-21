@@ -187,6 +187,8 @@ export function decide(s: TripState, slot: SlotRec, d: DecideArgs): number {
     // A duel left on screen when the traveler moves on counts as skipped.
     for (const c of s.cards) {
       if (c.payload.type === "duel" && c.state === "shown") { c.state = "retired"; s.meta.duels.skipsInRow++; }
+      // A vibe board passed over the same way is not served again either.
+      if (c.payload.type === "vibe_board" && c.state === "shown") { c.state = "retired"; s.meta.duels.skipsInRow += 2; }
     }
   }
   if (slot.kind !== "brief" && slot.kind !== "review" && s.trip.status === "draft") s.trip.status = "planning";

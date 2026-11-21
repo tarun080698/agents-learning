@@ -3,7 +3,8 @@ import { AIRPORTS, distanceKm } from "./airports";
 import { curatorIn, criticIn, discoveryIn, flightScoutIn, foodScoutIn, logisticsIn, packFor, stayScoutIn, strategistIn } from "./context";
 import { startCompose } from "./days";
 import { cancelTasks, emitCard, isActive, isDecided, isExternal, isLocked, isSettled } from "./ops";
-import { assumedReviewHash, chosenOption, curatorKey, daysBasis, daysOf, discoveryKey, expectedHash, kindOf, staySlotId, workingRoute, STAY } from "./slots";
+import { finishReview } from "./results";
+import { assumedReviewHash, chosenOption, curatorKey, daysBasis, daysOf, discoveryKey, expectedHash, kindOf, routeDecided, staySlotId, workingRoute, STAY } from "./slots";
 import type { SlotRec, TripState } from "./state";
 import { ensureTask, taskKey } from "./tasks";
 
@@ -73,9 +74,11 @@ export function plan(s: TripState): void {
   if (!R) return;
   const days = s.slot("days");
   const daysOpen = !!days && days.status !== "waived" && !isExternal(days);
+  // `speculation.enabled` off: nothing is researched for a path the traveler has not chosen yet. Slower, cheaper.
+  const speculate = s.flags["speculation.enabled"];
 
   // Experiences do not need dates: the curator starts as soon as a route is likely.
-  if (days && daysOpen) {
+  if (days && daysOpen && (speculate || routeDecided(s))) {
     const key = curatorKey(s, R.data);
     if (s.meta.activities?.key !== key) {
       const r = ensureTask(s, { agent: "experience_curator", slotId: "days", hash: key, input: curatorIn(s, R.data), speculative: days.speculative });
@@ -86,7 +89,7 @@ export function plan(s: TripState): void {
 
   for (const slotId of ["flights", ...R.data.bases.map((b) => staySlotId(b.id)), "logistics"]) {
     const slot = s.slot(slotId);
-    if (!slot) continue;
+    if (!slot || (slot.speculative && !speculate)) continue;
     const h = needsResearch(s, slot);
     if (!h) continue;
     const kind = kindOf(slotId);
@@ -99,7 +102,7 @@ export function plan(s: TripState): void {
   }
 
   // Timely finds for this route and these dates; only useful while the days can still be shaped around them.
-  if (daysOpen && !isDecided(days) && !s.meta.flags.express) {
+  if (daysOpen && !isDecided(days) && !s.meta.flags.express && s.flags["discoveries.enabled"] && (speculate || routeDecided(s))) {
     const key = discoveryKey(s, R.data);
     if (s.meta.discovery.key !== key) {
       s.meta.discovery = { ...s.meta.discovery, key, pool: [], shown: [] };
@@ -114,11 +117,11 @@ export function plan(s: TripState): void {
     const upstreamBusy = upstream.some((x) => x.status === "stale" || x.status === "researching");
     // A decided plan is only re-checked once the traveler has settled what changed under it (no guessing twice).
     const awaitingChoice = days.status === "stale" && upstream.some((x) => x.status === "options_ready");
-    if (h && days.inputsHash !== h && !upstreamBusy && !awaitingChoice) startCompose(s, h);
+    if (h && days.inputsHash !== h && !upstreamBusy && !awaitingChoice && (speculate || !days.speculative)) startCompose(s, h);
   }
 
   const dining = s.slot("dining");
-  if (dining) {
+  if (dining && (speculate || !dining.speculative)) {
     const h = needsResearch(s, dining);
     if (h) research(s, dining, "food_scout", h, foodScoutIn(s, R.data, daysOf(daysBasis(s))));
   }
@@ -129,14 +132,19 @@ export function plan(s: TripState): void {
     // The last wait of the journey is the final check. Once the days are decided and only the dining list and the
     // before-you-go list are still on offer, it starts for the plan as it will be if they are accepted as they are.
     // Accepting them then finds the result already there; changing anything simply runs the check again.
-    const assumed = !h && review.status === "empty" && isDecided(days) ? assumedReviewHash(s) : null;
+    const critic = s.flags["critic.final_review"];
+    const assumed = critic && speculate && !h && review.status === "empty" && isDecided(days) ? assumedReviewHash(s) : null;
     const spec = s.meta.reviewSpec ?? null;
     if (spec && spec !== (h ?? assumed) && (h !== null || review.status === "empty")) {
       // What the early check assumed no longer holds: stop it rather than pay for an answer nobody will read.
       cancelTasks(s, (t) => t.agent === "critic" && t.key === taskKey("critic", "review", spec));
       s.meta.reviewSpec = null;
     }
-    if (h) research(s, review, "critic", h, criticIn(s, R.data, "final", daysOf(chosenOption(s, "days"))));
+    if (h && !critic) {
+      // `critic.final_review` off: the review card comes from the code checks alone (budget), with no model call.
+      review.inputsHash = h;
+      finishReview(s, review, []);
+    } else if (h) research(s, review, "critic", h, criticIn(s, R.data, "final", daysOf(chosenOption(s, "days"))));
     else if (assumed && s.meta.reviewSpec !== assumed) {
       s.meta.reviewSpec = assumed;
       ensureTask(s, { agent: "critic", slotId: "review", hash: assumed, input: criticIn(s, R.data, "final", daysOf(chosenOption(s, "days")), true), speculative: true });

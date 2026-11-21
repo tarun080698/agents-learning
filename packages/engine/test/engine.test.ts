@@ -406,7 +406,17 @@ describe("every action is handled", () => {
     expect(primary(v, "options").payload.slotId).toBe("stay:da-nang");
     await act(tripId, { type: "delegate", slotId: "stay:da-nang" });
     v = await view(tripId);
-    expect(v.feed.some((c) => c.payload.type === "message" && c.payload.text.includes("Want me to finish the rest?"))).toBe(true); // second "you pick" in a row
+    // second "you pick" in a row: Express is offered as a one-tap notice
+    // (one notice that needs an answer at a time: the heads-up about the long flight is still open and goes first)
+    const earlier = v.feed.find((c) => c.payload.type === "notice" && c.state === "shown" && c.payload.choices.length > 0 && c.payload.choice == null);
+    if (earlier && earlier.payload.type === "notice" && earlier.payload.title !== "Want me to finish the rest?") {
+      await act(tripId, { type: "notice_choice", cardId: earlier.id, choice: "keep" });
+      v = await view(tripId);
+    }
+    const offer = v.feed.find((c) => c.payload.type === "notice" && c.payload.title === "Want me to finish the rest?");
+    expect(offer?.payload.type === "notice" ? offer.payload.choices.map((c) => c.value) : []).toEqual(["express", "keep"]);
+    await act(tripId, { type: "notice_choice", cardId: offer!.id, choice: "keep" });
+    v = await view(tripId);
     expect(primary(v, "options").payload.slotId).toBe("flights");
 
     // bring your own flights, skip dining.
@@ -438,7 +448,7 @@ describe("every action is handled", () => {
     expect(slotOf(v, "stay:hoi-an").status).toBe("decided");
     expect(primary(v, "review").payload.locked).toBe(false); // nothing changed yet: the same review, ready to lock again
 
-    await act(tripId, { type: "reopen", slotId: "stay:hoi-an" });
+    await act(tripId, { type: "reopen", slotId: "stay:hoi-an", confirmed: true });
     v = await view(tripId);
     const reopened = primary(v, "options");
     expect(reopened.payload.slotId).toBe("stay:hoi-an");
@@ -564,7 +574,7 @@ describe("intake and review edges", () => {
     expect((await view(tripId)).trip.status).toBe("planning");
 
     // Reopen the flagged slot, pick again: the review is redone for the new plan.
-    await act(tripId, { type: "reopen", slotId: "flights" });
+    await act(tripId, { type: "reopen", slotId: "flights", confirmed: true });
     v = await view(tripId);
     const flights = primary(v, "options");
     expect(v.feed.some((c) => c.id === review.id)).toBe(false);

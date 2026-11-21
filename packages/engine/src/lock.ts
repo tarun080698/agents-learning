@@ -5,7 +5,9 @@ import { currentBudget } from "./cards";
 import { conciergeIn } from "./context";
 import { fmtRange } from "./dates";
 import { EngineError } from "./errors";
+import { lifecycleStatus } from "./lifecycle";
 import { isMock } from "./mode";
+import { afterPlan } from "./view";
 import { cancelTasks, decide, emitCard, isExternal, resetSlot, say } from "./ops";
 import { daysOf, chosenOption, markStale, orderedSlots, workingRoute } from "./slots";
 import { optionToProtocol, type TripState } from "./state";
@@ -19,6 +21,12 @@ export function buildDossierFor(s: TripState, lockedAt: string | null = s.meta.l
     tripId: s.trip.id, title: s.trip.title, version: s.trip.version, lockedAt, brief: s.trip.brief, slots: orderedSlots(s),
     options: s.options.filter((o) => o.status === "chosen" || o.status === "proposed").map(optionToProtocol), budget,
   });
+}
+
+/** The owner's dossier: the plan plus what has happened since the lock (status, bookings, monitor updates). */
+export function ownerDossier(s: TripState): Dossier {
+  const status = lifecycleStatus(s);
+  return { ...buildDossierFor(s), status, ...afterPlan(s, status) };
 }
 
 /** Prices older than this are checked again before a real-mode trip locks. */
@@ -125,8 +133,8 @@ export function lockTrip(s: TripState): void {
   card.state = "answered";
   decide(s, review, { optionId: null, by: "user", quiet: true });
   for (const slot of s.slots) if (slot.status === "decided") slot.status = "locked";
-  for (const c of s.cards) if ((c.payload.type === "duel" || c.payload.type === "discovery") && (c.state === "shown" || c.state === "candidate")) c.state = "retired";
-  cancelTasks(s, (t) => t.agent !== "concierge");
+  for (const c of s.cards) if ((c.payload.type === "duel" || c.payload.type === "discovery" || c.payload.type === "vibe_board") && (c.state === "shown" || c.state === "candidate")) c.state = "retired";
+  cancelTasks(s, (t) => t.agent !== "concierge" && t.agent !== "booking_assistant");
   for (const r of s.runs) if (r.status === "running" || r.status === "queued") r.status = "done";
 
   const R = workingRoute(s);

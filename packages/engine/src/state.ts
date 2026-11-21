@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Brief, CardPayload, OptionData, TasteProfile } from "@trip/protocol";
 import type {
-  Activity, AgentId, Card, DayPlan, Discovery, Finding, OptionRole, Scores, Slot, SlotDecision, SlotKind, Source, Trait, TripOption, TripStatus,
+  Activity, AgentId, BookingRecord, Card, DayPlan, Discovery, Finding, OptionRole, Scores, Slot, SlotDecision, SlotKind, Source, Trait, TripOption, TripStatus, TripUpdate,
 } from "@trip/protocol";
 import { algos } from "./algos";
 import { iso, isoOrNull, jsonb, queueName, type Tx } from "./db";
+import { FLAG_DEFAULTS, loadFlags, tripFlags, type Flags } from "./flags";
 
 /* ------------------------------------------------------------------ */
 /* Records                                                              */
@@ -33,6 +34,11 @@ export interface CardMeta {
   defaultChoice?: string;
   /** Released as already answered (express lane, quiet re-decisions). */
   autoBy?: SlotDecision["by"];
+  /** The one helpful line for a long pause on this card has been said. */
+  hesitated?: boolean;
+  /** Memory prompt: opposite preferences a "Remember" replaces, and where the proposal came from. */
+  drop?: string[];
+  from?: string;
 }
 
 export interface CardRec {
@@ -72,6 +78,9 @@ export interface SlotMeta {
   compare?: { optionId: string; wants: "closer" | "cheaper" } | null;
   /** Changes the slot's inputs hash without changing its inputs: forces fresh research (retry after a failure, price re-check). */
   nonce?: string | null;
+  /** How many times the traveler has refined this slot; the third one gets a sharper question and a wider search. */
+  refines?: number;
+  sharpAsked?: boolean;
 }
 export interface SolverHints { energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[] }
 export interface DaysMeta { hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
@@ -109,6 +118,22 @@ export interface Meta {
   reviewSpec?: string | null;
   /** A lock that is waiting for prices to be re-checked. `moved` lists slots whose price changed by more than the threshold. */
   lockRecheck: { at: string; slots: string[]; moved: string[] } | null;
+  /* ---- after the plan ---- */
+  /** Booking confirmations attached to (or waiting on) items of the plan. */
+  bookings?: BookingRecord[];
+  /** Confirmations being read: task id -> where the traveler dropped it. */
+  bookingJobs?: Record<string, { hintSlotId: string | null; hintItemId: string | null; fileId: string | null; fileName: string | null }>;
+  /** Required bookable items and how many carry a booking (kept for trip lists). */
+  bookingProgress?: { booked: number; total: number };
+  /** The Trip Monitor's "Updates" list, newest last, and what it has already said. */
+  updates?: TripUpdate[];
+  monitor?: { lastCheckedAt: string | null; seen: string[]; /** Price re-check tasks: task key -> slot. */ price?: Record<string, string> };
+  /** Debrief after the trip. `returned` is set by "I'm back". */
+  debrief?: { offered: boolean; done: boolean; returnedAt?: string | null; keeperKey?: string | null };
+  /** The status the trip had before it was archived. */
+  archivedFrom?: TripStatus | null;
+  /** The vibe board has been served (it is shown once). */
+  vibeShown?: boolean;
 }
 
 export const defaultMeta = (): Meta => ({
@@ -176,7 +201,11 @@ export class TripState {
   /** Finished tasks whose stored output should be re-applied (same idempotency key requested again). */
   replays: string[] = [];
   replayed = new Set<string>();
-  memoryOps: { key: string; label: string; value: unknown }[] = [];
+  memoryOps: { key: string; label: string; value: unknown; /** Opposite preferences this one replaces. */ drop?: string[]; /** Where it was learned ("debrief"). */ from?: string }[] = [];
+  /** The uploaded file a `booking_submit` refers to, looked up by the host before the reducer runs. */
+  fileInfo: { id: string; name: string; mime: string; text: string | null } | null = null;
+  /** Feature flags for this trip (see flags.ts). */
+  flags: Flags = { ...FLAG_DEFAULTS };
   /** Usage reported with completed tasks, rolled up into runs.usage on persist. */
   costRows: { taskId: string; agent: string; usage: Record<string, unknown> }[] = [];
   actor: Actor = { kind: "system", id: "engine" };
@@ -319,6 +348,7 @@ export async function loadState(tx: Tx, tripId: string): Promise<TripState | nul
     : algos.initialTaste(memories.map((m) => ({ key: m.key, value: m.value })));
 
   const s = new TripState(trip, hydrateMeta(t.next_action), taste);
+  s.flags = tripFlags(await loadFlags(tx), t.flags);
   s.memories = memories;
   s.slots = slotRows.map((r) => ({
     slotId: r.slot_id as string, kind: r.kind as SlotKind, label: s.slotMeta(r.slot_id as string).label, required: Boolean(r.required),
@@ -423,9 +453,10 @@ export async function persist(tx: Tx, s: TripState): Promise<number> {
   }
 
   for (const m of s.memoryOps) {
+    if (m.drop && m.drop.length > 0) await tx`delete from memories where user_id = ${s.trip.ownerId} and key in ${tx(m.drop)}`;
     await tx`
       insert into memories (user_id, key, value, hard, source, confidence, evidence)
-      values (${s.trip.ownerId}, ${m.key}, ${jsonb(tx, m.value ?? null)}, false, 'confirmed', 0.9, ${jsonb(tx, [{ label: m.label, tripId, at: new Date().toISOString() }])})
+      values (${s.trip.ownerId}, ${m.key}, ${jsonb(tx, m.value ?? null)}, false, 'confirmed', 0.9, ${jsonb(tx, [{ label: m.label, tripId, title: s.trip.title, at: new Date().toISOString(), ...(m.from ? { from: m.from } : {}) }])})
       on conflict (user_id, key) do update set value = excluded.value, source = 'confirmed', confidence = greatest(memories.confidence, 0.9),
         evidence = memories.evidence || excluded.evidence, updated_at = now()`;
   }

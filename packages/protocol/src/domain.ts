@@ -336,9 +336,75 @@ export type BudgetSummary = z.infer<typeof BudgetSummary>;
 export const TripStatus = z.enum(["draft", "planning", "ready", "booked", "traveling", "completed", "archived"]);
 export type TripStatus = z.infer<typeof TripStatus>;
 
+/* ------------------------------------------------------------------ */
+/* After the plan: bookings and monitor updates                         */
+/* ------------------------------------------------------------------ */
+
+/** What a booking confirmation says, read by the Booking Assistant (or typed in by the traveler). */
+export const Booking = z.object({
+  kind: z.enum(["flight", "stay", "activity", "other"]),
+  provider: z.string().nullable().default(null), // airline, hotel brand or booking site
+  confirmationCode: z.string().nullable().default(null),
+  travelerNames: z.array(z.string()).default([]),
+  startDate: z.string().nullable().default(null), // ISO date: departure, check-in or the day of the activity
+  endDate: z.string().nullable().default(null), // ISO date: return flight or check-out
+  startTime: z.string().nullable().default(null), // "09:15"
+  endTime: z.string().nullable().default(null),
+  flightNumbers: z.array(z.string()).default([]),
+  fromAirport: z.string().nullable().default(null), // IATA
+  toAirport: z.string().nullable().default(null),
+  propertyName: z.string().nullable().default(null), // hotel, or the activity's name
+  address: z.string().nullable().default(null),
+  pricePaid: z.number().nullable().default(null),
+  currency: z.string().nullable().default(null),
+  cancellation: z.string().nullable().default(null), // cancellation terms in one line
+});
+export type Booking = z.infer<typeof Booking>;
+
+/** A booking attached (or waiting to be attached) to one bookable item of the plan. */
+export const BookingRecord = z.object({
+  id: z.string(),
+  slotId: z.string(),
+  itemId: z.string().nullable().default(null), // activity id when the booking is for one activity of the day plan
+  label: z.string(), // "Flights", "Stay · Hoi An", "Cooking class"
+  source: z.enum(["confirmation", "manual"]),
+  status: z.enum(["attached", "needs_review"]),
+  booking: Booking,
+  /** What the confirmation says that the plan does not ("Confirmation is for Feb 23–26, the plan has Feb 22–25"). */
+  mismatches: z.array(z.string()).default([]),
+  fileId: z.string().nullable().default(null),
+  fileName: z.string().nullable().default(null),
+  attachedAt: z.string(),
+});
+export type BookingRecord = z.infer<typeof BookingRecord>;
+
+/** One thing in the plan that can carry a booking. `required` ones decide when the trip counts as booked. */
+export const Bookable = z.object({
+  slotId: z.string(),
+  itemId: z.string().nullable().default(null),
+  kind: z.enum(["flight", "stay", "activity"]),
+  label: z.string(),
+  detail: z.string(), // "JFK ⇄ DAD · Feb 21 – Feb 26", "Riverside boutique · Feb 22–25"
+  required: z.boolean(),
+  booked: z.boolean(),
+});
+export type Bookable = z.infer<typeof Bookable>;
+
+/** One line of the trip's "Updates" list, written by the Trip Monitor. */
+export const TripUpdate = z.object({
+  id: z.string(),
+  at: z.string(),
+  kind: z.enum(["weather", "deadline", "checkin", "unbooked", "price", "all_clear"]),
+  severity: z.enum(["info", "warning", "critical"]),
+  title: z.string(),
+  detail: z.string(),
+  slotId: z.string().nullable().default(null),
+});
+export type TripUpdate = z.infer<typeof TripUpdate>;
+
 export const AGENT_IDS = [
   "intake", "concierge", "strategist", "composer", "flight_scout", "stay_scout", "experience_curator",
-  "food_scout", "logistics_officer", "discovery_scout", "critic", "memory_keeper", "pack_builder",
+  "food_scout", "logistics_officer", "discovery_scout", "critic", "memory_keeper", "pack_builder", "booking_assistant",
 ] as const;
 export const AgentId = z.enum(AGENT_IDS);
 export type AgentId = z.infer<typeof AgentId>;

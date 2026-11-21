@@ -2,27 +2,25 @@ import type { TripSummary } from "@trip/protocol";
 import { ArrowRight, BookOpen } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
-import { dateRange, relativeTime, shortTitle, titleCase } from "@/lib/format";
+import { bookingLine, dateRange, isLockedStatus, relativeTime, shortTitle, statusLabel, tripStatus, type StatusTone } from "@/lib/format";
 import { dualMoney } from "@/lib/money";
 import type { TripExtra } from "@/lib/useTrips";
 import { Photo } from "../ui/Photo";
 
-const STATUS_TONE: Record<TripSummary["status"], string> = {
-  draft: "bg-sunken text-ink-2", planning: "bg-accent-soft text-accent-deep", ready: "bg-ok-soft text-ok", booked: "bg-ok-soft text-ok",
-  traveling: "bg-info-soft text-info", completed: "bg-sunken text-ink-2", archived: "bg-sunken text-ink-3",
-};
+const TONE: Record<StatusTone, string> = { neutral: "bg-sunken text-ink-2", accent: "bg-accent-soft text-accent-deep", ok: "bg-ok-soft text-ok", info: "bg-info-soft text-info" };
 
 export function TripCard({ trip, extra, compact }: { trip: TripSummary; extra?: TripExtra; compact?: boolean }) {
   const { decided, required } = trip.progress;
   const pct = required > 0 ? Math.min(1, decided / required) : 0;
-  const ready = trip.status === "ready" || trip.status === "booked" || trip.status === "traveling" || trip.status === "completed";
+  const ready = isLockedStatus(trip.status);
+  const booking = ready ? bookingLine(trip.booking) : null;
   const dates = dateRange(trip.dates.start, trip.dates.end);
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-[22px] border border-line bg-surface shadow-card transition-transform duration-200 ease-out hover:-translate-y-0.5" data-trip={trip.id} data-status={trip.status}>
       <div className={cn("relative", compact ? "h-[92px]" : "h-[128px]")}>
         <Photo src={extra?.photo ?? null} alt="" seed={trip.title} kind="trip" bare className="absolute inset-0" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/10" aria-hidden />
-        <span className={cn("absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider", STATUS_TONE[trip.status])}>{ready && trip.version > 0 ? `${titleCase(trip.status)} · v${trip.version}` : titleCase(trip.status)}</span>
+        <span className={cn("absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider", TONE[tripStatus(trip.status).tone])} data-testid="trip-status">{statusLabel(trip.status, trip.version)}</span>
         {extra?.mock ? <span className="absolute right-3 top-3 rounded-full bg-warn-soft px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-warn" title="The agents were simulated for this trip: places, prices and times are samples." data-testid="trip-demo">Demo data</span> : null}
         <h3 className="absolute inset-x-0 bottom-0 truncate px-4 pb-2.5 font-display text-[27px] leading-tight text-white" title={trip.title}>{shortTitle(trip.title, dates)}</h3>
       </div>
@@ -37,7 +35,7 @@ export function TripCard({ trip, extra, compact }: { trip: TripSummary; extra?: 
         </div>
         <div>
           <div className="mb-1.5 flex items-center justify-between text-[12px]">
-            <span className="truncate font-medium text-ink-2">{ready ? "Everything decided" : (trip.nextAction ?? "Pick up where you left off")}</span>
+            <span className="truncate font-medium text-ink-2" data-testid={booking ? "trip-booking" : undefined}>{ready ? (booking ?? "Everything decided") : (trip.nextAction ?? "Pick up where you left off")}</span>
             <span className="shrink-0 pl-2 font-mono tnum text-ink-3">{decided}/{required}</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuemin={0} aria-valuemax={required} aria-valuenow={decided} aria-label="Decisions made">

@@ -4,8 +4,10 @@ import type { Assumption, Card, CardPayload } from "@trip/protocol";
 import { ArrowRight, CalendarDays, Pencil, X } from "lucide-react";
 import { useState } from "react";
 import { originPatch } from "@/lib/airports";
+import { DISPLAY_FIELD, displayCurrencyPatch, withDisplayAssumption } from "@/lib/brief";
 import { cn } from "@/lib/cn";
 import { addDays, dateRange } from "@/lib/format";
+import { currencyChoices } from "@/lib/money";
 import { Button, Chip } from "../ui/Button";
 import { useEscape } from "@/lib/useEscape";
 import { DateRange } from "../ui/DateRange";
@@ -50,6 +52,32 @@ function presetsFor(field: string): Preset[] | null {
     default:
       return null;
   }
+}
+
+/** The currency control for the "Prices in EUR" chip: the same list, and the same action, as Trip details. */
+function CurrencyEditor({ onDone }: { onDone: () => void }) {
+  const { act, view } = useStudio();
+  const brief = view.trip.brief;
+  const base = brief.budget.currency.toUpperCase();
+  const shown = (brief.budget.displayCurrency ?? base).toUpperCase();
+  const [code, setCode] = useState(shown);
+  const submit = () => {
+    if (code === shown) return;
+    void act({ type: "edit_brief", patch: displayCurrencyPatch(brief, code), confirmed: false }, { assumption: { field: DISPLAY_FIELD, label: `Prices in ${code}` } });
+    onDone();
+  };
+  return (
+    <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <select
+        value={code} onChange={(e) => setCode(e.target.value)} autoFocus aria-label="Show prices in" data-testid="assumption-currency"
+        className="h-11 min-w-0 flex-1 basis-[200px] rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink desk:h-9"
+      >
+        {currencyChoices(base, brief.budget.displayCurrency).map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}{c.code === base ? " (as priced)" : ""}</option>)}
+      </select>
+      <Button type="submit" size="sm" variant="solid" disabled={code === shown}>Change</Button>
+      <p className="w-full text-[12px] leading-snug text-ink-3">Amounts are kept in {base}. This only changes how they are shown, so nothing is redone.</p>
+    </form>
+  );
 }
 
 function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDone: () => void }) {
@@ -108,15 +136,17 @@ function AssumptionEditor({ assumption, onDone }: { assumption: Assumption; onDo
           />
         </div>
       ) : null}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); submitText(); }}>
-        <input
-          value={text} onChange={(e) => setText(e.target.value)} autoFocus={!presets && assumption.field !== "dates"}
-          aria-label={`New value for ${assumption.label}`}
-          placeholder={assumption.field === "origin" ? "Airport code or city, e.g. BOS" : assumption.field === "nights" ? "Number of nights" : assumption.field === "destination" ? "Where to instead?" : "Or say it in your own words"}
-          className="h-9 min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink"
-        />
-        <Button type="submit" size="sm" variant="solid" disabled={!text.trim()}>Change</Button>
-      </form>
+      {assumption.field === DISPLAY_FIELD ? <CurrencyEditor onDone={onDone} /> : (
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); submitText(); }}>
+          <input
+            value={text} onChange={(e) => setText(e.target.value)} autoFocus={!presets && assumption.field !== "dates"}
+            aria-label={`New value for ${assumption.label}`}
+            placeholder={assumption.field === "origin" ? "Airport code or city, e.g. BOS" : assumption.field === "nights" ? "Number of nights" : assumption.field === "destination" ? "Where to instead?" : "Or say it in your own words"}
+            className="h-9 min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-3.5 text-[14px] outline-none focus:border-ink"
+          />
+          <Button type="submit" size="sm" variant="solid" disabled={!text.trim()}>Change</Button>
+        </form>
+      )}
     </div>
   );
 }
@@ -141,15 +171,17 @@ export function AskCard({ card, payload, collapsed }: { card: Card; payload: Ask
     if (open.every((q) => next[q.id] != null)) void act({ type: "answer", cardId: card.id, answers: next });
   };
   const set = (qid: string, value: string) => answerWith({ ...draft, [qid]: value });
-  const editingAssumption = payload.assumptions.find((a) => a.field === editing) ?? null;
+  // The display currency is one of the things assumed, whether or not the engine listed it (see withDisplayAssumption).
+  const assumptions = withDisplayAssumption(payload.assumptions, view.trip.brief);
+  const editingAssumption = assumptions.find((a) => a.field === editing) ?? null;
   const nights = view.trip.brief.nights;
 
   return (
-    <CardShell eyebrow={payload.assumptions.length > 0 ? "Assumed · tap to change" : (payload.title ?? "Quick question")}>
-      {payload.assumptions.length > 0 ? (
+    <CardShell eyebrow={assumptions.length > 0 ? "Assumed · tap to change" : (payload.title ?? "Quick question")}>
+      {assumptions.length > 0 ? (
         <div className="mb-4">
           <div className="flex flex-wrap gap-2">
-            {payload.assumptions.map((a) => (
+            {assumptions.map((a) => (
               <button
                 key={a.field} type="button" onClick={() => setEditing(editing === a.field ? null : a.field)}
                 aria-expanded={editing === a.field} data-assumption={a.field}

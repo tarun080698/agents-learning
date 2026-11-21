@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Card } from "./cards";
-import { Brief, BudgetSummary, Slot, TasteProfile, TripOption, TripStatus } from "./domain";
+import { Bookable, BookingRecord, Brief, BudgetSummary, Slot, TasteProfile, TripOption, TripStatus, TripUpdate } from "./domain";
 
 /** One read model for the Studio. GET /api/trips/:id/view returns this; the client refetches on realtime pings. */
 export const MapFeature = z.discriminatedUnion("kind", [
@@ -26,6 +26,15 @@ export const TripView = z.object({
   map: z.array(MapFeature),
   progress: z.object({ required: z.number().int(), decided: z.number().int(), estSecondsLeft: z.number().int().nullable() }),
   mock: z.boolean(),
+  /* ---- after the plan (all optional) ---- */
+  bookings: z.array(BookingRecord).optional(),
+  bookables: z.array(Bookable).optional(),
+  bookingProgress: z.object({ booked: z.number().int(), total: z.number().int() }).optional(),
+  /** A confirmation is being read right now. */
+  bookingPending: z.boolean().optional(),
+  updates: z.array(TripUpdate).optional(), // newest first
+  monitor: z.object({ enabled: z.boolean(), lastCheckedAt: z.string().nullable() }).optional(),
+  debrief: z.object({ available: z.boolean(), done: z.boolean() }).optional(),
 });
 export type TripView = z.infer<typeof TripView>;
 
@@ -34,6 +43,7 @@ export const TripSummary = z.object({
   dates: z.object({ start: z.string().nullable(), end: z.string().nullable() }),
   progress: z.object({ required: z.number().int(), decided: z.number().int() }),
   nextAction: z.string().nullable(), updatedAt: z.string(),
+  booking: z.object({ booked: z.number().int(), total: z.number().int() }).optional(),
 });
 export type TripSummary = z.infer<typeof TripSummary>;
 
@@ -45,6 +55,14 @@ export const Dossier = z.object({
   budget: BudgetSummary, bookingLinks: z.array(z.object({ slotId: z.string(), label: z.string(), url: z.string(), deadline: z.string().nullable() })),
   packing: z.array(z.string()), taxiSheet: z.array(z.object({ name: z.string(), address: z.string(), localAddress: z.string().nullable() })),
   ics: z.string(), // iCalendar text
+  /* ---- after the plan (all optional). On the public share page confirmation codes and names are removed. ---- */
+  status: TripStatus.optional(),
+  bookings: z.array(BookingRecord).optional(),
+  bookables: z.array(Bookable).optional(),
+  bookingProgress: z.object({ booked: z.number().int(), total: z.number().int() }).optional(),
+  updates: z.array(TripUpdate).optional(),
+  monitor: z.object({ enabled: z.boolean(), lastCheckedAt: z.string().nullable() }).optional(),
+  debrief: z.object({ available: z.boolean(), done: z.boolean() }).optional(),
 });
 export type Dossier = z.infer<typeof Dossier>;
 export type { TasteProfile };

@@ -3,6 +3,7 @@
 import { TripView, type Action } from "@trip/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readRefusal } from "./apiError";
+import { isLockedStatus } from "./format";
 import { applyOptimistic, shareStructure, type ActionMeta, type PendingAction } from "./optimistic";
 import { supabaseBrowser } from "./supabase/client";
 
@@ -27,6 +28,8 @@ export interface TripViewHandle {
   realtime: "connecting" | "live" | "down";
   research: ResearchLevel;
   dispatch: (action: Action, meta?: ActionMeta) => Promise<boolean>;
+  /** Sends an action that is a signal, not an answer: nothing is shown as pending and a failure is silent. */
+  signal: (action: Action) => Promise<boolean>;
   refetch: () => Promise<void>;
 }
 
@@ -144,8 +147,10 @@ export function useTripView(source: TripViewSource, onError: (message: string) =
 
   // Polling fallback: whenever realtime is not subscribed, and while anything is in motion even when it is.
   const anyWorking = server?.crew.some((c) => c.state === "working") ?? false;
-  const settled = server?.trip.status === "ready" && !server.trip.amending && !anyWorking;
-  const shouldPoll = !isFixture && status !== "missing" && status !== "unauthorized" && (realtime !== "live" || anyWorking || pending.length > 0 || (status === "ready" && !settled && !hasOpenCard(server)));
+  // A locked plan is at rest whatever came after the lock (booked, traveling, completed); so is an archived one.
+  const settled = server != null && (isLockedStatus(server.trip.status) || server.trip.status === "archived") && !server.trip.amending && !anyWorking;
+  const reading = server?.bookingPending === true; // a confirmation is being read: its answer is on the way
+  const shouldPoll = !isFixture && status !== "missing" && status !== "unauthorized" && (realtime !== "live" || anyWorking || reading || pending.length > 0 || (status === "ready" && !settled && !hasOpenCard(server)));
   useEffect(() => {
     // Even with a live channel, look in now and then: a change feed can go quiet without saying so, and an
     // unchanged trip costs one empty 304.
@@ -186,9 +191,21 @@ export function useTripView(source: TripViewSource, onError: (message: string) =
     }
   }, [isFixture, refetch, tripId]);
 
+  const signal = useCallback(async (action: Action): Promise<boolean> => {
+    try {
+      const url = isFixture ? "/api/dev/actions" : `/api/trips/${encodeURIComponent(tripId)}/actions`;
+      const res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(action) });
+      if (!res.ok) return false;
+      if (!isFixture) void refetch();
+      return true;
+    } catch {
+      return false;
+    }
+  }, [isFixture, refetch, tripId]);
+
   const view = useMemo(() => (server ? applyOptimistic(server, pending) : null), [server, pending]);
 
-  return { view, status, pending, realtime, research, dispatch, refetch };
+  return { view, status, pending, realtime, research, dispatch, signal, refetch };
 }
 
 function hasOpenCard(view: TripView | null): boolean {

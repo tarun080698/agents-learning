@@ -1,3 +1,4 @@
+import type { TripStatus } from "@trip/protocol";
 import { formatMoney } from "./money";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -172,4 +173,42 @@ export function shortTitle(title: string, dates: string | null | undefined): str
 export function scrollBehavior(): ScrollBehavior {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "auto";
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
+/* ------------------------------------------------------------------ trip status */
+
+export type StatusTone = "neutral" | "accent" | "ok" | "info";
+
+const TRIP_STATUS: Record<TripStatus, { label: string; tone: StatusTone }> = {
+  draft: { label: "Draft", tone: "neutral" },
+  planning: { label: "Planning", tone: "accent" },
+  ready: { label: "Ready", tone: "ok" },
+  booked: { label: "Booked", tone: "ok" },
+  traveling: { label: "Traveling", tone: "info" },
+  completed: { label: "Completed", tone: "neutral" },
+  archived: { label: "Archived", tone: "neutral" },
+};
+
+const LOCKED: ReadonlySet<TripStatus> = new Set<TripStatus>(["ready", "booked", "traveling", "completed"]);
+
+/** A locked plan: ready, and everything that follows it (booked, traveling, completed). Archived and unfinished trips are not. */
+export function isLockedStatus(status: TripStatus): boolean {
+  return LOCKED.has(status);
+}
+
+/** The one word every screen uses for a trip's status, and the colour that goes with it (status is always text plus colour). */
+export function tripStatus(status: TripStatus): { label: string; tone: StatusTone } {
+  return TRIP_STATUS[status] ?? { label: titleCase(status), tone: "neutral" };
+}
+
+/** "Booked · v2" for a locked plan, the bare word otherwise. */
+export function statusLabel(status: TripStatus, version?: number | null): string {
+  const { label } = tripStatus(status);
+  return isLockedStatus(status) && version != null && version > 0 ? `${label} · v${version}` : label;
+}
+
+/** "2 of 3 booked", or null when the plan has nothing that needs booking. */
+export function bookingLine(progress: { booked: number; total: number } | null | undefined): string | null {
+  if (!progress || progress.total <= 0) return null;
+  return `${Math.min(progress.booked, progress.total)} of ${progress.total} booked`;
 }

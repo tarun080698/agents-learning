@@ -516,6 +516,9 @@ function done(): ViewIn {
     budget: BUDGET_FULL,
     map: planMap(true).filter((f) => !(f.kind === "pin" && f.role === "candidate" && f.optionId !== "st-riverside")).map((f) => (f.kind === "pin" && f.role === "candidate" ? { ...f, role: "stay" as const, label: "Lantern Riverside Boutique" } : f)),
     progress: { required: 8, decided: 8, estSecondsLeft: 0 },
+    // a locked plan has things to book and nothing booked yet
+    bookings: [], bookables: fixtureBookables([]), bookingProgress: { booked: 0, total: 3 }, bookingPending: false,
+    updates: [], monitor: { enabled: true, lastCheckedAt: null }, debrief: { available: true, done: false },
   };
 }
 
@@ -569,6 +572,10 @@ export function withChanges(view: TripView): TripView {
   const msg = feed.findIndex((c) => c.id === "c-msg-days");
   const m = feed[msg];
   if (m && m.payload.type === "message") feed[msg] = { ...m, payload: { ...m.payload, text: "Day 4 and day 5 changed with what you just updated. Have a look before it goes back into the plan." } };
+  // ...and the card says so itself, the way the engine sends it: which days (1-based) and a reason code
+  const plan = feed.findIndex((c) => c.id === "c-days");
+  const p = feed[plan];
+  if (p && p.payload.type === "day_plan") feed[plan] = { ...p, payload: { ...p.payload, reopened: { days: [4, 5], reason: "changed_upstream" } } };
   // dining could not be found: the traveler decides, and the review waits for that
   const dining = feed.findIndex((c) => c.id === "c-dining");
   if (dining >= 0) feed[dining] = notice("c-dining-failed", "dining", {
@@ -580,4 +587,142 @@ export function withChanges(view: TripView): TripView {
   const stay = options["st-riverside"];
   if (stay && stay.data.kind === "stay") options["st-riverside"] = { ...stay, data: { ...stay.data, facts: [...stay.data.facts, "Estimated $70-$95 a night, typical for this kind of place in Hoi An on these dates; check the live rate before booking"] } };
   return { ...view, feed, options };
+}
+
+/* ------------------------------------------------------------------ after the plan */
+
+type Bookings = NonNullable<TripView["bookings"]>;
+type Booking = Bookings[number]["booking"];
+type Notice = Extract<TripView["feed"][number]["payload"], { type: "notice" }>;
+
+const NO_BOOKING: Booking = {
+  kind: "other", provider: null, confirmationCode: null, travelerNames: [], startDate: null, endDate: null, startTime: null, endTime: null, flightNumbers: [],
+  fromAirport: null, toAirport: null, propertyName: null, address: null, pricePaid: null, currency: null, cancellation: null,
+};
+
+const FLIGHT_BOOKING: Bookings[number] = {
+  id: "bk-flights", slotId: "flights", itemId: null, label: "Flights", source: "confirmation", status: "attached", mismatches: [], fileId: "file-flights", fileName: "korean-air-e-ticket.pdf", attachedAt: "2026-11-21T09:12:00.000Z",
+  booking: {
+    ...NO_BOOKING, kind: "flight", provider: "Korean Air", confirmationCode: "ZX8K2P", travelerNames: ["Alex Morgan"], startDate: "2027-02-21", endDate: "2027-02-26", startTime: "01:05",
+    flightNumbers: ["KE82", "KE461"], fromAirport: "JFK", toAirport: "DAD", pricePaid: 1120, currency: "USD", cancellation: "Changes permitted for a fee; non-refundable after departure.",
+  },
+};
+const STAY_REVIEW: Bookings[number] = {
+  id: "bk-hoi-an", slotId: "stay:hoi-an", itemId: null, label: "Stay · Hoi An", source: "confirmation", status: "needs_review", fileId: null, fileName: null, attachedAt: "2026-11-21T09:20:00.000Z",
+  mismatches: ["Confirmation is for Feb 23–26, the plan has Feb 22–25."],
+  booking: {
+    ...NO_BOOKING, kind: "stay", provider: "Booking.com", confirmationCode: "HX-20417", travelerNames: ["Alex Morgan"], startDate: "2027-02-23", endDate: "2027-02-26",
+    propertyName: "Lantern Riverside Boutique", address: "58 Nguyen Phuc Chu, An Hoi, Hoi An", pricePaid: 234, currency: "USD", cancellation: "Free cancellation until Feb 20, 2027.",
+  },
+};
+const STAY_DN_BOOKING: Bookings[number] = {
+  id: "bk-da-nang", slotId: "stay:da-nang", itemId: null, label: "Stay · Da Nang", source: "manual", status: "attached", mismatches: [], fileId: null, fileName: null, attachedAt: "2026-11-21T09:30:00.000Z",
+  booking: { ...NO_BOOKING, kind: "stay", provider: "Hotel website", confirmationCode: "MK-77102" },
+};
+
+/** What the Vietnam plan can carry a booking on: the flights, both stays, and the one activity that needs booking ahead. */
+function fixtureBookables(booked: string[]): NonNullable<TripView["bookables"]> {
+  return [
+    { slotId: "flights", itemId: null, kind: "flight", label: "Flights", detail: "JFK ⇄ DAD · Feb 21 – Feb 26", required: true, booked: booked.includes("flights") },
+    { slotId: "stay:hoi-an", itemId: null, kind: "stay", label: "Stay · Hoi An", detail: "Lantern Riverside Boutique · Feb 22–25", required: true, booked: booked.includes("stay:hoi-an") },
+    { slotId: "stay:da-nang", itemId: null, kind: "stay", label: "Stay · Da Nang", detail: "My Khe Beachfront Hotel · Feb 25–26", required: true, booked: booked.includes("stay:da-nang") },
+    { slotId: "days", itemId: "cooking-class", kind: "activity", label: "Cooking class with a market visit", detail: "Day 2 · Feb 23 · 15:00", required: false, booked: booked.includes("days") },
+  ];
+}
+
+const FIXTURE_UPDATES: NonNullable<TripView["updates"]> = [
+  { id: "up-clear", at: "2026-11-21T08:40:00.000Z", kind: "all_clear", severity: "info", title: "All clear", detail: "Nothing new needs your attention.", slotId: null },
+  { id: "up-checkin", at: "2026-11-21T06:05:00.000Z", kind: "checkin", severity: "info", title: "Check in for your flight to DAD", detail: "Korean Air JFK → DAD leaves Feb 21 at 01:05. Online check-in is usually open by now; your confirmation is ZX8K2P.", slotId: "flights" },
+  { id: "up-deadline", at: "2026-11-20T18:00:00.000Z", kind: "deadline", severity: "critical", title: "Deadline passed: e-visa", detail: "It was due Feb 15. US passports need an e-visa. Processing takes about 3 working days.", slotId: "logistics" },
+  { id: "up-weather", at: "2026-11-20T12:00:00.000Z", kind: "weather", severity: "warning", title: "Heavy rain likely on Day 3 in Hoi An", detail: "Feb 24: 85% chance of rain, about 18 mm. Outdoors that day: Basket boats in the water-coconut forest, An Bang beach afternoon.", slotId: "days" },
+];
+
+/** The dossier fixture's life after the lock: one flight booked in full, one stay waiting for an answer, one stay and one activity unbooked. */
+export function fixtureAfterPlan(): Pick<TripView, "bookings" | "bookables" | "bookingProgress" | "updates" | "monitor" | "debrief"> {
+  return {
+    bookings: [FLIGHT_BOOKING, STAY_REVIEW], bookables: fixtureBookables(["flights"]), bookingProgress: { booked: 1, total: 3 },
+    updates: FIXTURE_UPDATES, monitor: { enabled: true, lastCheckedAt: "2026-11-21T08:40:00.000Z" }, debrief: { available: true, done: false },
+  };
+}
+
+export type FixtureScenario = "changes" | "after" | "vibe" | "mismatch" | "archived" | "intake" | "reply";
+
+function feedCard(like: TripView["feed"][number], id: string, payload: TripView["feed"][number]["payload"], slotId: string | null = null): TripView["feed"][number] {
+  return { ...like, id, slotId, state: "shown", payload, score: {} };
+}
+
+/**
+ * Fixture states for everything that happens around the plan:
+ *   after    : a finished trip. 2 of 3 booked, one monitor notice, the debrief card and a memory prompt
+ *   mismatch : a locked trip with a confirmation that does not match (the notice with its three choices)
+ *   archived : a locked trip that was archived: read-only, with a way back
+ *   vibe     : the vibe board in place of the duels
+ *   intake   : the first second of a trip: the traveler's sentence and the intake at work
+ *   reply    : the same, a moment later: the early reply is in, the intake is still working
+ */
+export function withScenario(view: TripView, scenario: FixtureScenario | null): TripView {
+  const like = view.feed[0];
+  if (!scenario || !like) return view;
+  if (scenario === "changes") return withChanges(view);
+  if (scenario === "archived") return { ...view, trip: { ...view.trip, status: "archived" }, monitor: { enabled: false, lastCheckedAt: null }, debrief: { available: false, done: false } };
+
+  if (scenario === "intake" || scenario === "reply") {
+    const first = view.feed.find((c) => c.payload.type === "user_message") ?? like;
+    const feed = scenario === "reply" ? [first, feedCard(like, "c-early", { type: "message", text: "Vietnam in four nights, great call. Give me a moment to read the rest." })] : [first];
+    return {
+      ...view, feed, options: {}, slots: view.slots.filter((s) => s.slotId === "brief").map((s) => ({ ...s, status: "researching" as const, decision: null })),
+      trip: { ...view.trip, title: "New trip", status: "draft", version: 0, shareToken: null, createdAt: new Date(Date.now() - 2000).toISOString() },
+      crew: CREW.map((c) => ({ id: c.id as string, state: c.id === "intake" || c.id === "director" ? ("working" as const) : c.id === "concierge" && scenario === "reply" ? ("done" as const) : ("idle" as const), note: c.id === "director" ? "Pacing the journey" : null })),
+      budget: { currency: "USD", cap: null, total: 0, lines: [] }, map: [], progress: { required: 1, decided: 0, estSecondsLeft: null },
+    };
+  }
+
+  if (scenario === "vibe") {
+    const tiles = [
+      { id: "v-lanterns", label: "Lantern-lit old town", image: img("lanterns"), trait: "walkability" as const, delta: 0.2 },
+      { id: "v-beach", label: "Beach bungalow", image: img("beach"), trait: "beach" as const, delta: 0.2 },
+      { id: "v-street", label: "Street-food crawl", image: img("streetfood"), trait: "food_adventure" as const, delta: 0.2 },
+      { id: "v-tasting", label: "Chef's tasting menu", image: null, trait: "food_adventure" as const, delta: -0.2 },
+      { id: "v-hike", label: "Sunrise hike", image: null, trait: "nature" as const, delta: 0.2 },
+      { id: "v-night", label: "Rooftop bars at night", image: null, trait: "nightlife" as const, delta: 0.2 },
+      { id: "v-temples", label: "Temples and ruins", image: null, trait: "culture" as const, delta: 0.2 },
+      { id: "v-slow", label: "Slow mornings by the pool", image: null, trait: "pace" as const, delta: -0.2 },
+    ];
+    const feed = view.feed.filter((c) => c.id !== "c-duel-done").map((c) => (c.id === "c-duel" ? feedCard(c, "c-vibe", { type: "vibe_board", tiles, picked: null }) : c));
+    return { ...view, feed };
+  }
+
+  // after / mismatch: both sit on a locked plan
+  const monitorNotice: Notice = {
+    type: "notice", severity: "warning", title: "Heavy rain likely on Day 3 in Hoi An",
+    detail: "Feb 24: 85% chance of rain, about 18 mm. Outdoors that day: basket boats and the An Bang beach afternoon. Say the word and I will swap it with Day 2.",
+    choices: [], choice: null, sources: [],
+  };
+  if (scenario === "mismatch") {
+    const notice: Notice = {
+      type: "notice", severity: "warning", title: "This confirmation does not match Stay · Hoi An", detail: STAY_REVIEW.mismatches.join(" "),
+      choices: [{ value: "attach", label: "Attach anyway" }, { value: "update_plan", label: "Update the plan to match" }, { value: "discard", label: "Discard" }], choice: null, sources: [],
+    };
+    return {
+      ...view,
+      feed: [...view.feed, feedCard(like, "c-booked-flight", { type: "message", text: "Korean Air, confirmation ZX8K2P: attached to Flights. It matches the plan." }), feedCard(like, "c-mismatch", notice)],
+      ...fixtureAfterPlan(),
+    };
+  }
+  const activities = DAYS.flatMap((d) => d.items).filter((i) => i.type === "activity" || i.type === "anchor").map((i) => ({ id: i.id, title: i.title })).slice(0, 8);
+  return {
+    ...view,
+    trip: { ...view.trip, status: "completed" },
+    feed: [
+      ...view.feed,
+      feedCard(like, "c-monitor", monitorNotice),
+      feedCard(like, "c-debrief", {
+        type: "debrief", title: "Welcome back. How was it?", activities, bestId: null, issues: [], note: null, pace: null, answered: false,
+        issueChips: [{ value: "rushed", label: "Too rushed" }, { value: "early", label: "Too many early starts" }, { value: "far", label: "Stay was too far out" }, { value: "crowds", label: "Too crowded" }, { value: "cost", label: "Cost more than planned" }],
+      }),
+      feedCard(like, "c-memory-pace", { type: "memory_prompt", key: "pace.relaxed", label: "Remember that you prefer a slower pace, with fewer stops a day?", value: true, choice: null }),
+    ],
+    bookings: [FLIGHT_BOOKING, STAY_DN_BOOKING], bookables: fixtureBookables(["flights", "stay:da-nang"]), bookingProgress: { booked: 2, total: 3 },
+    updates: FIXTURE_UPDATES, monitor: { enabled: false, lastCheckedAt: "2026-11-21T08:40:00.000Z" }, debrief: { available: true, done: false },
+  };
 }

@@ -137,9 +137,29 @@ export const RevealCard = z.object({
   shareToken: z.string().nullable().default(null),
 });
 
+/** Served once instead of duels when the `duels.style` flag says so: tap the tiles that feel like the trip. */
+export const VibeBoardCard = z.object({
+  type: z.literal("vibe_board"),
+  tiles: z.array(z.object({ id: z.string(), label: z.string(), image: z.string().nullable().default(null), trait: Trait, delta: z.number() })).min(2).max(9),
+  picked: z.array(z.string()).nullable().default(null), // null until answered; [] = skipped
+});
+
+/** After the trip: three quick questions. The answers become memory proposals, each confirmed with one tap. */
+export const DebriefCard = z.object({
+  type: z.literal("debrief"),
+  title: z.string(),
+  activities: z.array(z.object({ id: z.string(), title: z.string() })).default([]), // "best part": pick one
+  issueChips: z.array(z.object({ value: z.string(), label: z.string() })).default([]),
+  bestId: z.string().nullable().default(null),
+  issues: z.array(z.string()).default([]),
+  note: z.string().nullable().default(null),
+  pace: z.enum(["too_slow", "right", "too_packed"]).nullable().default(null),
+  answered: z.boolean().default(false),
+});
+
 export const CardPayload = z.discriminatedUnion("type", [
   UserMessageCard, MessageCard, AskCard, DuelCard, OptionsCard, NoticeCard, DiscoveryCard, DayPlanCard,
-  DiningCard, ChecklistCard, MemoryPromptCard, GateCard, ReviewCard, RevealCard,
+  DiningCard, ChecklistCard, MemoryPromptCard, GateCard, ReviewCard, RevealCard, VibeBoardCard, DebriefCard,
 ]);
 export type CardPayload = z.infer<typeof CardPayload>;
 export type CardType = CardPayload["type"];

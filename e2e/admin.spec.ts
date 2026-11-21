@@ -46,6 +46,7 @@ test.describe("insights and trips (signed in, read-only)", () => {
     expect(api.status()).toBe(200);
     const data = await api.json() as {
       trips: { total: number; locked: number }; funnel: { all: { step: string; count: number; fromStart: number }[] };
+      byFlags: { key: string; groups: { value: string | number | boolean | null; trips: number }[] }[];
       timeToLock: { real: { locked: number }; mock: { locked: number } }; cost: { totalUsd: number; byAgent: { agent: string; usd: number }[] };
       agents: { agent: string; total: number; retryEvents: number; stalled: number }[]; reliability: { stalledNow: number; slotFailures: { slot: string; count: number }[] }; recent: { id: string; shareToken: string | null }[];
     };
@@ -67,6 +68,15 @@ test.describe("insights and trips (signed in, read-only)", () => {
     // the page's own funnel is monotonic too
     const shown = (await funnel.locator("tbody [data-count]").allTextContents()).map(Number);
     for (let i = 1; i < shown.length; i++) expect(shown[i] as number, `page step ${i}`).toBeLessThanOrEqual(shown[i - 1] as number);
+
+    // under the funnel: the same numbers per flag value, for flags that were varied; otherwise it says so
+    const byFlag = page.getByTestId("insights-funnel").getByTestId("insights-by-flag");
+    await expect(byFlag).toContainText("By flag");
+    if (data.byFlags.length === 0) await expect(byFlag.getByTestId("by-flag-empty")).toHaveText("Every trip in this range ran with the same flags.");
+    else {
+      await expect(byFlag.getByRole("columnheader", { name: "Median to lock" })).toBeVisible();
+      expect(await byFlag.locator("tbody tr").count()).toBeGreaterThanOrEqual(2);
+    }
 
     await expect(page.getByTestId("insights-lock").locator('[data-mode="real"]')).toContainText(/\d+ locked/);
     await expect(page.getByTestId("insights-lock").locator('[data-mode="mock"]')).toContainText(/\d+ locked/);
@@ -100,6 +110,161 @@ test.describe("insights and trips (signed in, read-only)", () => {
     await expect(page.getByRole("link", { name: "24 hours" })).toHaveAttribute("aria-current", "page");
     await expectNoHorizontalScroll(page);
     expect(errors()).toEqual([]);
+  });
+
+  test("agent models: every agent has a row, the Booking Assistant included, with average time and cost per run", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/admin");
+    const models = page.getByTestId("agent-models");
+    const api = await (await page.request.get("/api/admin/agent-settings")).json() as { agents: { agent: string; name: string; last7d: { runs: number; usd: number; avgSeconds: number | null; avgUsd: number | null } }[] };
+    await expect(models.locator("tbody tr")).toHaveCount(api.agents.length);
+    const booking = models.getByTestId("agent-row-booking_assistant");
+    await expect(booking).toContainText("Booking Assistant");
+    await expect(booking.getByLabel("Model for Booking Assistant")).toHaveValue("claude-haiku-5-5");
+    await expect(models.getByRole("columnheader", { name: "Avg per run · 7 d" })).toBeVisible();
+    for (const a of api.agents) {
+      expect(Object.keys(a.last7d).sort(), a.agent).toEqual(["avgSeconds", "avgUsd", "runs", "usd"]);
+      const cell = models.getByTestId(`agent-row-${a.agent}`).getByTestId("agent-avg");
+      if (a.last7d.runs === 0) await expect(cell).toContainText("—");
+      // "avg 6.2 s · $0.004/run"; the seconds are missing only when no finished task is on record for those runs
+      else await expect(cell).toHaveText(/^avg (?:(?:\d+\.\d s|\d+(?::\d\d)+) · )?<?\$\d+\.\d{3}\/run$/);
+    }
+    for (const a of api.agents.filter((x) => x.last7d.runs > 0)) expect(a.last7d.avgUsd, a.agent).toBeCloseTo(a.last7d.usd / a.last7d.runs, 6);
+  });
+
+  test("flags: nine flags in three groups, each with its control and its default marked", async ({ page }) => {
+    const errors = watchConsole(page);
+    await signIn(page);
+    await page.goto("/admin");
+    const flags = page.getByTestId("flags");
+    await expect(flags.getByRole("heading", { name: "Flags" })).toBeVisible();
+    await expect(flags.getByTestId("flags-note")).toContainText("apply to trips created from now on");
+    await expect(flags.getByTestId("flags-note")).toContainText("Monitor flags apply at once");
+    // right after "Agent models", before the numbers
+    const order = await page.locator('[data-testid="agent-models"], [data-testid="flags"], [data-testid="insights-tiles"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+    expect(order.slice(0, 2)).toEqual(["agent-models", "flags"]);
+
+    const api = await (await page.request.get("/api/admin/flags")).json() as { specs: { key: string; kind: string; group: string; label: string }[]; defaults: Record<string, unknown>; values: Record<string, unknown>; overridden: string[]; updatedAt: Record<string, string>; journey: string[] };
+    expect(api.specs).toHaveLength(9);
+    expect(api.defaults).toMatchObject({ "duels.max": 4, "monitor.price_recheck": false });
+    await expect(flags.getByTestId("flag-row")).toHaveCount(9);
+    const groups = await flags.getByTestId("flag-group").evaluateAll((els) => els.map((e) => [e.getAttribute("data-group"), e.querySelectorAll('[data-testid="flag-row"]').length]));
+    expect(groups).toEqual([["Engagement", 5], ["Speed and cost", 2], ["After the plan", 2]]);
+
+    const row = (key: string) => flags.locator(`[data-testid="flag-row"][data-key="${key}"]`);
+    for (const spec of api.specs) {
+      const r = row(spec.key);
+      const overridden = api.overridden.includes(spec.key);
+      await expect(r, spec.key).toHaveAttribute("data-overridden", String(overridden));
+      await expect(r).toContainText(spec.label);
+      // a flag at its default says so and offers nothing to reset; an overridden one offers the way back
+      await expect(r.getByTestId("flag-default")).toHaveCount(overridden ? 0 : 1);
+      await expect(r.getByTestId("flag-reset")).toHaveCount(overridden ? 1 : 0);
+      const control = r.getByTestId("flag-control");
+      if (spec.kind === "boolean") {
+        await expect(control).toHaveRole("switch");
+        await expect(control).toHaveAttribute("aria-checked", String(api.values[spec.key]));
+      } else if (spec.kind === "number") {
+        await expect(control).toHaveValue(String(api.values[spec.key]));
+        await expect(control).toHaveAttribute("min", /^\d+$/);
+        await expect(control).toHaveAttribute("max", "5");
+      } else {
+        await expect(control).toHaveRole("radiogroup");
+        await expect(control.getByRole("radio", { checked: true })).toHaveAttribute("data-value", String(api.values[spec.key]));
+      }
+    }
+    await expect(row("duels.style").getByRole("radio")).toHaveText(["Duels", "Vibe board"]);
+
+    // the one flag that spends money says so. It is looked at, never touched.
+    const paid = row("monitor.price_recheck");
+    await expect(paid.getByTestId("flag-costs")).toHaveText("Costs money");
+    await expect(flags.getByTestId("flag-costs")).toHaveCount(1);
+    await expect(paid.getByTestId("flag-control")).toHaveAttribute("aria-checked", "false");
+    expect(errors()).toEqual([]);
+  });
+
+  test("flags: changing Duels per trip to 3 survives a reload, and Reset puts the default back", async ({ page }) => {
+    await signIn(page);
+    const before = await (await page.request.get("/api/admin/flags")).json() as { overridden: string[] };
+    test.skip(before.overridden.includes("duels.max"), "duels.max is overridden in this database: someone is using it, so it is left alone");
+    await page.goto("/admin");
+    const flags = page.getByTestId("flags");
+    const row = flags.locator('[data-testid="flag-row"][data-key="duels.max"]');
+    try {
+      await expect(row).toHaveAttribute("data-overridden", "false");
+      await expect(row.getByTestId("flag-control")).toHaveValue("4");
+      // by keyboard: type the number, Enter saves it
+      await row.getByTestId("flag-control").fill("3");
+      await row.getByTestId("flag-control").press("Enter");
+      await expect(row).toHaveAttribute("data-overridden", "true");
+      await expect(row.getByTestId("flag-changed")).toHaveText("Changed");
+      await expect(row.getByTestId("flag-default")).toHaveCount(0);
+      await expect(row).toContainText("default 4");
+      await expect(flags.getByTestId("flags-message")).toHaveText("Duels per trip: 3. Trips created from now on get it.");
+      await expect(flags.getByTestId("flags-note")).toContainText("1 of 9 changed from the default");
+
+      await page.reload();
+      await expect(row).toHaveAttribute("data-overridden", "true");
+      await expect(row.getByTestId("flag-control")).toHaveValue("3");
+      expect(((await (await page.request.get("/api/admin/flags")).json()) as { values: Record<string, unknown> }).values["duels.max"]).toBe(3);
+
+      // the section as an admin sees it, with one flag changed: wide, then at phone width
+      await flags.screenshot({ path: "e2e/screenshots/admin-flags.png" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(row.getByTestId("flag-reset")).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      const box = await flags.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= 390, "the Flags section fits a 390 px screen").toBe(true);
+      await flags.screenshot({ path: "e2e/screenshots/admin-flags-mobile.png" });
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      await row.getByTestId("flag-reset").click();
+      await expect(row).toHaveAttribute("data-overridden", "false");
+      await expect(row.getByTestId("flag-control")).toHaveValue("4");
+      await expect(row.getByTestId("flag-default")).toHaveText("Default");
+      await expect(row.getByTestId("flag-reset")).toHaveCount(0);
+      await expect(flags.getByTestId("flags-message")).toHaveText("Duels per trip is back to its default (4). Trips created from now on get it.");
+    } finally {
+      // Whatever happened above, no override is left behind: the table is shared with a running worker.
+      const res = await page.request.post("/api/admin/flags", { data: { key: "duels.max", value: 4 } });
+      expect(res.status()).toBe(200);
+      expect(((await res.json()) as { overridden: string[] }).overridden).not.toContain("duels.max");
+    }
+  });
+
+  test("flags: turning on the paid flag takes a second, explicit tap (nothing is sent in this test)", async ({ page }) => {
+    await signIn(page);
+    // Nothing this test does may reach the server: every write to the flags route is dropped here.
+    const writes: string[] = [];
+    await page.route("**/api/admin/flags", (route) => {
+      if (route.request().method() === "GET") return route.continue();
+      writes.push(route.request().postData() ?? "");
+      return route.abort();
+    });
+    await page.goto("/admin");
+    const paid = page.getByTestId("flags").locator('[data-testid="flag-row"][data-key="monitor.price_recheck"]');
+    test.skip((await paid.getAttribute("data-overridden")) === "true", "the paid flag is on in this database: not touching it");
+    const control = paid.getByTestId("flag-control");
+    await control.focus();
+    await page.keyboard.press("Space");
+    // the first tap only asks
+    const confirm = paid.getByTestId("flag-confirm");
+    await expect(confirm).toContainText("This spends money");
+    await expect(confirm.getByRole("button")).toHaveText(["Keep it off", "Turn on, paid"]);
+    await expect(confirm.getByRole("button", { name: "Keep it off" })).toBeFocused();
+    await expect(control).toHaveAttribute("aria-checked", "false");
+    expect(writes).toEqual([]);
+    await page.keyboard.press("Enter"); // "Keep it off"
+    await expect(confirm).toHaveCount(0);
+    await expect(control).toBeFocused(); // back where the keyboard was
+    await expect(control).toHaveAttribute("aria-checked", "false");
+    await expect(paid).toHaveAttribute("data-overridden", "false");
+    expect(writes).toEqual([]);
+  });
+
+  test("the flags route is for admins: signed out it answers 401 and changes nothing", async ({ request }) => {
+    expect((await request.get("/api/admin/flags")).status()).toBe(401);
+    expect((await request.post("/api/admin/flags", { data: { key: "duels.max", value: 4 } })).status()).toBe(401);
   });
 
   test("trips: cards carry status, dates, progress, a total and a way back in", async ({ page }) => {

@@ -2,7 +2,23 @@ import { expect, type Locator, type Page, type Request } from "@playwright/test"
 
 export const CARD_TYPES = [
   "user_message", "message", "ask", "duel", "options", "notice", "discovery", "day_plan", "dining", "checklist", "memory_prompt", "gate", "review", "reveal",
+  "vibe_board", "debrief",
 ] as const;
+
+/** Card types the default fixture does not carry, and the fixture scenario that shows each. */
+export const CARD_SCENARIO: Partial<Record<(typeof CARD_TYPES)[number], string>> = { vibe_board: "scenario=vibe", debrief: "scenario=after" };
+
+/** Runs `trigger` and returns the JSON body of the next POST to a path matching `path` (an upload, a monitor check). */
+export async function postFrom(page: Page, path: RegExp, trigger: () => Promise<unknown>): Promise<Request> {
+  const [request] = await Promise.all([page.waitForRequest((r) => r.method() === "POST" && path.test(new URL(r.url()).pathname)), trigger()]);
+  return request;
+}
+
+/** Nothing may make the page itself scroll sideways (for pages that are not the Studio). */
+export async function expectPageFits(page: Page): Promise<void> {
+  const { doc, vw } = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
+  expect(doc, "document is wider than the viewport").toBeLessThanOrEqual(vw);
+}
 
 export const card = (page: Page, id: string): Locator => page.locator(`[data-card-id="${id}"]`);
 

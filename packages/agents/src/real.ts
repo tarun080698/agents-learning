@@ -1,5 +1,6 @@
 import { AGENT_IO, type AgentId, type AgentInput, type AgentOutput, type AgentRunContext, type AgentRunResult } from "@trip/protocol";
 import { makeRunCtx, meterToUsage, withRunTools, type RunCtx } from "./claude";
+import { run as booking_assistant } from "./booking_assistant/run";
 import { run as composer } from "./composer/run";
 import { run as concierge } from "./concierge/run";
 import { run as critic } from "./critic/run";
@@ -19,7 +20,7 @@ type Runner<A extends AgentId> = (input: AgentInput<A>, ctx: RunCtx) => Promise<
 
 const RUNNERS: { [A in AgentId]: Runner<A> } = {
   intake, concierge, strategist, composer, flight_scout, stay_scout, experience_curator, food_scout,
-  logistics_officer, discovery_scout, critic, memory_keeper, pack_builder,
+  logistics_officer, discovery_scout, critic, memory_keeper, pack_builder, booking_assistant,
 };
 
 /** Runs an agent against the Claude API. `input` has already been parsed with AGENT_IO[agent].in; the caller owns the timeout. */

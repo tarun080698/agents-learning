@@ -75,6 +75,16 @@ test.describe("home currency", () => {
     await expect(form.getByTestId("details-currency-note")).toContainText("Prices switch to AUD once a rate is in");
     const action = await actionFrom(page, () => form.getByTestId("details-save").click());
     expect(action).toEqual({ type: "edit_brief", patch: { budget: { displayCurrency: "AUD" } }, confirmed: false });
+    // the trip takes it at once: no gate to confirm, the form closes and says what was saved
+    await expect(page.getByTestId("toasts")).toContainText("Trip details saved · prices in AUD");
+    await expect(page.getByTestId("trip-details-form")).toHaveCount(0);
+    await expect(page.locator('[data-card-id] [data-gate="change_brief"]')).toHaveCount(0);
+    // until a rate is in, amounts stay as priced (the fixture has no engine to fetch one); with the rate, AUD leads
+    await expect(card(page, "c-flights").getByTestId("price").first()).toContainText("$1,120");
+    await page.getByTestId("trip-details-open").click();
+    await expect(page.getByTestId("trip-details-form").getByTestId("details-currency")).toHaveValue("AUD");
+    await openFixture(page, "currency=AUD");
+    await expect(card(page, "c-flights").getByTestId("price").first()).toContainText("A$1,680");
   });
 
   test("trip details: an active rate is explained, and going back to USD sends null", async ({ page }) => {
@@ -86,6 +96,39 @@ test.describe("home currency", () => {
     await form.getByTestId("details-currency").selectOption("USD");
     const action = await actionFrom(page, () => form.getByTestId("details-save").click());
     expect(action).toEqual({ type: "edit_brief", patch: { budget: { displayCurrency: null } }, confirmed: false });
+    await expect(page.getByTestId("toasts")).toContainText("Trip details saved");
+    await expect(page.getByTestId("toasts").getByRole("alert")).toHaveCount(0); // not the "could not switch" refusal
+  });
+
+  test("the assumed home currency is a chip on the ask card, and tapping it opens the currency control", async ({ page }) => {
+    // priced in the trip's own currency: nothing was assumed, so there is no chip
+    await openFixture(page, "until=c-ask");
+    await expect(card(page, "c-ask").locator("[data-assumption]").first()).toBeVisible();
+    await expect(card(page, "c-ask").locator('[data-assumption="displayCurrency"]')).toHaveCount(0);
+
+    await openFixture(page, "currency=AUD&until=c-ask");
+    const ask = card(page, "c-ask");
+    const chip = ask.locator('[data-assumption="displayCurrency"]');
+    await expect(chip).toContainText("Prices in AUD");
+    await chip.click();
+    const editor = ask.getByTestId("assumption-editor");
+    await expect(editor).toContainText("Change Prices in AUD");
+    const select = editor.getByTestId("assumption-currency");
+    await expect(select).toHaveValue("AUD");
+    await expect(select).toBeFocused();
+    await expect(editor.getByRole("button", { name: "Change" })).toBeDisabled(); // nothing to change yet
+    await select.selectOption("EUR");
+    const picked = await actionFrom(page, () => editor.getByRole("button", { name: "Change" }).click());
+    expect(picked).toEqual({ type: "edit_brief", patch: { budget: { displayCurrency: "EUR" } }, confirmed: false });
+    await expect(editor).toHaveCount(0);
+    await expect(chip).toContainText("Prices in EUR");
+
+    // back to the trip's own currency clears the choice
+    await chip.click();
+    await ask.getByTestId("assumption-currency").selectOption("USD");
+    const cleared = await actionFrom(page, () => ask.getByTestId("assumption-editor").getByRole("button", { name: "Change" }).click());
+    expect(cleared).toEqual({ type: "edit_brief", patch: { budget: { displayCurrency: null } }, confirmed: false });
+    await expectNoHorizontalScroll(page);
   });
 
   test("dossier and share page convert too", async ({ page }) => {
@@ -105,6 +148,28 @@ test.describe("home currency", () => {
     await page.goto("/dev/share?map=static");
     await expect(page.getByTestId("share-total")).toHaveText("$1,860");
     await expect(page.locator("[data-money-base]")).toHaveCount(0);
+  });
+});
+
+test.describe("trip details: archive", () => {
+  test("Archive trip asks first, then sends the archive action and leaves for the trips list", async ({ page }) => {
+    await openFixture(page);
+    await page.getByTestId("trip-details-open").click();
+    const archive = page.getByTestId("trip-details-form").getByTestId("details-archive");
+    await archive.getByRole("button", { name: "Archive trip" }).click();
+    // the first tap only asks, and the safe answer has the focus
+    await expect(archive).toContainText("Archive this trip?");
+    await expect(archive).toContainText("Nothing is deleted");
+    await expect(archive.getByRole("button", { name: "Keep it" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(archive.getByRole("button", { name: "Archive trip" })).toBeFocused();
+    await expect(archive.getByTestId("details-archive-confirm")).toHaveCount(0);
+
+    await archive.getByRole("button", { name: "Archive trip" }).click();
+    const action = await actionFrom(page, () => archive.getByTestId("details-archive-confirm").click());
+    expect(action).toEqual({ type: "archive", archived: true });
+    // /trips, or the sign-in page in front of it: the fixture Studio has no session
+    await page.waitForURL((u) => u.pathname === "/trips" || (u.pathname === "/login" && u.searchParams.get("next") === "/trips"));
   });
 });
 
@@ -140,6 +205,7 @@ test.describe("when plans meet reality", () => {
 
   test("a reopened day plan says which days changed and why, and asks again", async ({ page }) => {
     await openFixture(page, "scenario=changes");
+    // which days comes from the card's own `reopened` field ({ days: [4, 5], reason }); the cause from the step above it
     const days = card(page, "c-days");
     const banner = days.getByTestId("days-reopened");
     await expect(banner).toContainText("Days 4 and 5 changed after your choice for Stays · Da Nang");

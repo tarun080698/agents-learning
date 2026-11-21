@@ -37,6 +37,7 @@ export function Home({ signedIn, initialPrompt, initialIdea = null }: { signedIn
   const [ph, setPh] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const started = useRef(false);
+  const warmed = useRef(false);
   const trips = useTrips(signedIn);
   const hydrated = useHydrated();
 
@@ -45,6 +46,16 @@ export function Home({ signedIn, initialPrompt, initialIdea = null }: { signedIn
     const typed = input.current?.value;
     if (typed) setText((t) => t || typed);
   }, []);
+
+  // Someone is about to type: ask the crew to be ready, so the first reply is quick. Once per page load, signed in
+  // only, and nothing waits on it or hears about it if it fails.
+  const warm = useCallback(() => {
+    if (!signedIn || warmed.current) return;
+    warmed.current = true;
+    try { void fetch("/api/warm", { method: "POST", keepalive: true }).catch(() => {}); } catch { /* optional */ }
+  }, [signedIn]);
+  // The box can already hold the caret when the page becomes interactive (autofocus), with no focus event to hear.
+  useEffect(() => { if (input.current && document.activeElement === input.current) warm(); }, [warm]);
 
   useEffect(() => {
     // The placeholder walks through example ideas; it holds still once there is text, and for hidden tabs.
@@ -116,7 +127,7 @@ export function Home({ signedIn, initialPrompt, initialIdea = null }: { signedIn
         <form className="mt-8 max-w-[820px] desk:mt-10" onSubmit={(e) => { e.preventDefault(); void start(text); }} data-testid="prompt-form" data-hydrated={hydrated}>
           <div className="flex items-end gap-2 rounded-[30px] border border-line-strong bg-surface p-2 pl-5 shadow-pop focus-within:border-ink has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-accent desk:pl-7">
             <textarea
-              ref={input} value={text} rows={1} autoFocus
+              ref={input} value={text} rows={1} autoFocus onFocus={warm}
               onChange={(e) => { setText(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`; }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void start(text); } }}
               placeholder={PLACEHOLDERS[ph]} aria-label="Describe the trip you have in mind" enterKeyHint="go"

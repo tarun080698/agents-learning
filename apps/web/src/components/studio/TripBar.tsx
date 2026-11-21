@@ -5,7 +5,7 @@ import { FlaskConical, LayoutList, Pencil, Plane } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useEscape } from "@/lib/useEscape";
-import { clock, dateRange, money, plural, shortTitle } from "@/lib/format";
+import { clock, dateRange, isLockedStatus, money, plural, shortTitle, statusLabel, tripStatus } from "@/lib/format";
 import { rateNote } from "@/lib/money";
 import { AnimatedNumber } from "../ui/AnimatedNumber";
 import { useMoney } from "../ui/Money";
@@ -19,10 +19,8 @@ import { TripDetails, type DetailsFocus } from "./TripDetails";
 function statusLine(view: TripView): string {
   const s = view.trip.status;
   if (view.trip.amending) return `Changing v${view.trip.version} · lock again for v${view.trip.version + 1}`;
-  if (s === "draft") return "Draft · autosaved";
-  if (s === "planning") return "Planning · autosaved";
-  if (s === "ready") return `Ready · v${view.trip.version}`;
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  if (s === "draft" || s === "planning") return `${tripStatus(s).label} · autosaved`;
+  return statusLabel(s, view.trip.version);
 }
 
 function travelers(view: TripView): string {
@@ -35,7 +33,7 @@ function travelers(view: TripView): string {
 function useElapsed(view: TripView): number {
   const start = Date.parse(view.trip.createdAt);
   const reveal = view.feed.find((c) => c.payload.type === "reveal");
-  const frozen = view.trip.status === "ready" && reveal?.shownAt ? Date.parse(reveal.shownAt) : null;
+  const frozen = isLockedStatus(view.trip.status) && reveal?.shownAt ? Date.parse(reveal.shownAt) : null;
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     setNow(Date.now());
@@ -117,8 +115,9 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
     const wanted = wantedCurrency.current;
     wantedCurrency.current = undefined;
     if (asked) { toast.ok("One thing to confirm before that change applies"); requestAnimationFrame(() => scrollToSlot("brief")); }
-    // Say so plainly when the trip did not take the currency that was picked, rather than leave prices unchanged in silence.
-    else if (wanted !== undefined && (shownRef.current ?? null) !== wanted) toast.error(`Prices stay in ${shownRef.current ?? view.budget.currency} for now: this trip could not switch to ${wanted ?? view.budget.currency}.`);
+    // The currency choice is saved at once; the prices follow as soon as the view carries the exchange rate. Only when
+    // that has not happened yet (the rate lookup is slow or down) is it said, so unchanged prices are never a silent surprise.
+    else if (wanted !== undefined && (shownRef.current ?? null) !== wanted) toast.ok(wanted ? `Trip details saved · prices switch to ${wanted} as soon as the exchange rate is in` : "Trip details saved · prices are switching back");
     else toast.ok(wanted ? `Trip details saved · prices in ${wanted}` : "Trip details saved");
   }, [saved, toast, scrollToSlot]);
 
@@ -126,7 +125,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
   const from = origin?.airport ?? origin?.city ?? null;
   const { budget, progress } = view;
   const dates = dateRange(view.trip.brief.dates.start, view.trip.brief.dates.end);
-  const ready = view.trip.status === "ready" && !view.trip.amending;
+  const ready = isLockedStatus(view.trip.status) && !view.trip.amending;
   const over = budget.cap != null && budget.total > budget.cap;
   const pct = budget.cap ? Math.min(1, budget.total / budget.cap) : budget.total > 0 ? 1 : 0;
   const left = progress.estSecondsLeft;
@@ -151,7 +150,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
             <span className="truncate">
               {[dates, travelers(view)].filter(Boolean).join(" · ")}{dates || travelers(view) ? " · " : ""}
               {/* A locked plan that is being changed says so in colour: the old version stays live until the next lock. */}
-              <span className={cn(view.trip.amending && "font-semibold text-accent-deep")} data-testid="trip-status">{statusLine(view)}</span>
+              <span className={cn(view.trip.amending && "font-semibold text-accent-deep")} data-testid="trip-status" data-status={view.trip.status}>{statusLine(view)}</span>
             </span>
           </span>
         </button>

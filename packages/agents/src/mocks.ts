@@ -1,4 +1,5 @@
 import { AGENT_IO, type AgentId, type AgentRunContext, type AgentRunResult } from "@trip/protocol";
+import { mock as booking_assistant } from "./booking_assistant/mock";
 import { mock as composer } from "./composer/mock";
 import { mock as concierge } from "./concierge/mock";
 import { mock as critic } from "./critic/mock";
@@ -18,7 +19,7 @@ import { mock as strategist } from "./strategist/mock";
 
 export const MOCKS: { [A in AgentId]: MockFn<A> } = {
   intake, concierge, strategist, composer, flight_scout, stay_scout, experience_curator, food_scout,
-  logistics_officer, discovery_scout, critic, memory_keeper, pack_builder,
+  logistics_officer, discovery_scout, critic, memory_keeper, pack_builder, booking_assistant,
 };
 
 export const MOCK_USAGE = (): AgentRunResult["usage"] => ({ model: "mock", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, searches: 0, apiCalls: 0, usd: 0 });

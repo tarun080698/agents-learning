@@ -2,11 +2,13 @@ import { Action } from "@trip/protocol";
 import type { ActionType, Assumption, Brief, ImpactPreview } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
 import { resolveOrigin } from "./airports";
+import { markBooked, removeBooking, resolveBooking, submitBooking } from "./booking";
 import { applyBrief, changedFields, mergeBrief, withoutDisplay } from "./brief";
 import { rebuildSlotCard } from "./cards";
 import { composerIn, conciergeIn } from "./context";
 import { defaultStartForMonth, fmtDay, fmtRange, monthLabel, parseDatesAnswer, todayIso } from "./dates";
 import { EngineError } from "./errors";
+import { answerDebrief, archiveTrip, startDebrief } from "./lifecycle";
 import { amendTrip, beginAmend, lockTrip, startPriceRecheck } from "./lock";
 import { memoryFromRejection, memoryFromStayChoice } from "./memory";
 import {
@@ -20,11 +22,19 @@ import { frag, lowerFirst, money, plural, scoreLine, sentence } from "./text";
 
 type Of<T extends ActionType> = Extract<Action, { type: T }>;
 
-const ALLOWED_WHEN_LOCKED: ReadonlySet<ActionType> = new Set<ActionType>(["say", "amend", "explain", "checklist_set", "memory_answer"]);
+const ALLOWED_WHEN_LOCKED: ReadonlySet<ActionType> = new Set<ActionType>([
+  "say", "amend", "explain", "checklist_set", "memory_answer", "notice_choice", "gate",
+  "booking_submit", "booking_mark", "booking_resolve", "booking_remove", "archive", "debrief_start", "debrief_answer", "hesitate",
+]);
 /** Edits that reopen a locked trip by themselves: everything stays editable, and re-locking bumps the version. */
 const AMENDS_WHEN_LOCKED: ReadonlySet<ActionType> = new Set<ActionType>(["reopen", "edit_brief", "bring_own", "refine"]);
 /** Actions that do not touch the plan, so a lock waiting on a price re-check stays pending through them. */
-const PASSIVE: ReadonlySet<ActionType> = new Set<ActionType>(["say", "explain", "checklist_set", "memory_answer", "duel_pick", "notice_choice", "lock"]);
+const PASSIVE: ReadonlySet<ActionType> = new Set<ActionType>([
+  "say", "explain", "checklist_set", "memory_answer", "duel_pick", "notice_choice", "lock",
+  "booking_submit", "booking_mark", "booking_resolve", "booking_remove", "archive", "debrief_start", "debrief_answer", "hesitate", "vibe_pick",
+]);
+/** Signals, not decisions: they leave no "action" line of their own in the ledger beyond what they cause. */
+const UPDATES_PLAN_FROM_BOOKING = (a: Action): boolean => a.type === "booking_resolve" && a.choice === "update_plan";
 
 /** Validates an edit on a locked trip before amend mode starts, so a refused action leaves the trip locked. Returns false for a no-op. */
 function checkAmend(s: TripState, action: Action): boolean {
@@ -52,6 +62,7 @@ function needCard<T extends CardRec["payload"]["type"]>(s: TripState, cardId: st
 
 /** Applies one action to the in-memory state. Validates before mutating, so a thrown EngineError leaves the state untouched. */
 export function applyAction(s: TripState, action: Action): void {
+  if (s.trip.status === "archived" && action.type !== "archive") throw new EngineError("archived", "This trip is archived. Restore it to make changes.");
   // Showing prices in another currency changes no plan: it applies at once, on a locked trip too, with no amendment,
   // no gate and nothing reopened. (The rate itself is looked up outside the tick.)
   if (action.type === "edit_brief") {
@@ -61,6 +72,7 @@ export function applyAction(s: TripState, action: Action): void {
       return;
     }
   }
+  if (action.type === "reopen" && !action.confirmed && backtrackGate(s, action.slotId)) return;
   if (isLocked(s)) {
     if (AMENDS_WHEN_LOCKED.has(action.type)) {
       if (!checkAmend(s, action)) return;
@@ -68,7 +80,7 @@ export function applyAction(s: TripState, action: Action): void {
       say(s, `Reopened for changes. Version ${s.trip.version} stays as it was until you lock again.`);
     } else if (!ALLOWED_WHEN_LOCKED.has(action.type)) throw new EngineError("locked", "This trip is locked. Amend it to make changes.");
   }
-  if (!PASSIVE.has(action.type)) s.meta.lockRecheck = null;
+  if (!PASSIVE.has(action.type) || UPDATES_PLAN_FROM_BOOKING(action)) s.meta.lockRecheck = null;
   s.event(`action.${action.type}`, action);
   switch (action.type) {
     case "say": return onSay(s, action);
@@ -94,6 +106,15 @@ export function applyAction(s: TripState, action: Action): void {
     case "amend": return amendTrip(s, action.text);
     case "focus": return onFocus(s, action);
     case "explain": return onExplain(s, action);
+    case "booking_submit": return submitBooking(s, action);
+    case "booking_mark": return markBooked(s, action);
+    case "booking_resolve": return resolveBooking(s, action);
+    case "booking_remove": return removeBooking(s, action);
+    case "archive": return archiveTrip(s, action);
+    case "debrief_start": return startDebrief(s);
+    case "debrief_answer": return answerDebrief(s, action);
+    case "vibe_pick": return onVibePick(s, action);
+    case "hesitate": return onHesitate(s, action);
   }
 }
 
@@ -115,8 +136,26 @@ function applyInternal(s: TripState, raw: unknown, via: string): void {
 /* Conversation                                                         */
 /* ------------------------------------------------------------------ */
 
+/** "compare": the options on the table, side by side in one line. Built from the options themselves, no model call. */
+function compareLine(s: TripState): string | null {
+  const card = s.cards.find((c) => c.state === "shown" && c.payload.type === "options");
+  if (!card || card.payload.type !== "options") return null;
+  const parts = card.payload.optionIds.map((id) => s.option(id)).filter((o): o is OptionRec => !!o).map((o) => {
+    const d = o.data;
+    if (d.kind === "stay") return `${o.title}: ${money(d.price.amount, d.price.currency)} a night${d.walkMinToCenter != null ? `, ${Math.round(d.walkMinToCenter)} min walk to the centre` : ""}${d.rating != null ? `, rated ${d.rating.toFixed(1)}` : ""}`;
+    if (d.kind === "flights") return `${o.title}: ${money(d.price.amount, d.price.currency)}, ${d.outbound.stops === 0 ? "nonstop" : plural(d.outbound.stops, "stop")}${d.outbound.durationHours != null ? `, ${Math.round(d.outbound.durationHours)} h out` : ""}`;
+    if (d.kind === "route") return `${o.title}: ${d.bases.map((b) => `${b.name} ${b.nights}N`).join(" + ")}`;
+    return o.title;
+  });
+  return parts.length >= 2 ? `Side by side: ${parts.join("; ")}.` : null;
+}
+
 function onSay(s: TripState, a: Of<"say">): void {
   emitCard(s, { type: "user_message", text: a.text }, { state: "shown" });
+  if (/^\s*compare\b/i.test(a.text)) {
+    const line = compareLine(s);
+    if (line) { emitCard(s, { type: "message", text: line }, { state: "shown" }); return; }
+  }
   ensureTask(s, { agent: "concierge", slotId: null, hash: inputsHash({ text: a.text, seq: s.trip.lastSeq + s.events.length }), input: conciergeIn(s, a.text) });
 }
 
@@ -249,6 +288,47 @@ function onDuelPick(s: TripState, a: Of<"duel_pick">): void {
   rerankPending(s);
 }
 
+/** `vibe_pick`: every tile tapped on the vibe board is a small piece of taste evidence. No taps = skipped. */
+function onVibePick(s: TripState, a: Of<"vibe_pick">): void {
+  const card = needCard(s, a.cardId, "vibe_board");
+  const p = card.payload;
+  const picks = [...new Set(a.picks)].filter((id) => p.tiles.some((t) => t.id === id));
+  p.picked = picks;
+  card.state = "answered";
+  if (picks.length === 0) { s.meta.duels.skipsInRow += 2; return; } // skipping the board is as clear as skipping two duels
+  for (const id of picks) {
+    const tile = p.tiles.find((t) => t.id === id);
+    if (!tile) continue;
+    const seq = s.event("taste.updated", { source: "vibe_board", trait: tile.trait, delta: tile.delta, label: tile.label });
+    s.taste = algos.applyTasteEvidence(s.taste, { trait: tile.trait, delta: tile.delta, why: `Tapped "${tile.label}"`, seq });
+  }
+  rerankPending(s);
+}
+
+/**
+ * `hesitate`: the traveler has been looking at a card for a while. The Concierge says one helpful thing, once per
+ * card: why the pick, and how to see the options side by side. Templates only; nothing is searched or asked.
+ */
+function onHesitate(s: TripState, a: Of<"hesitate">): void {
+  const card = s.card(a.cardId);
+  if (!card || card.state !== "shown" || card.meta.hesitated) return;
+  const p = card.payload;
+  let line: string | null = null;
+  if (p.type === "options" && p.chosenId == null) {
+    const pick = s.option(p.pickId);
+    const why = frag(p.because || pick?.because);
+    if (pick) line = `No rush: my pick is ${pick.title}${why ? `, ${lowerFirst(why)}` : ""}. ${p.optionIds.length >= 2 ? 'Say "compare" and I\'ll line the options up side by side.' : 'Tap "You pick" and I\'ll take it for you.'}`;
+  } else if (p.type === "day_plan" && !p.accepted) line = "No rush. Tell me what to change on any day, or accept it now and adjust later.";
+  else if (p.type === "dining" && !p.accepted) line = "No rush. These are suggestions near each day's route; accept them and swap any of them later.";
+  else if (p.type === "checklist" && !p.accepted) line = "No rush. Nothing here is urgent today; accept the list and I'll keep the reminders.";
+  else if (p.type === "review" && !p.locked) line = p.canLock ? "No rush. Locking keeps everything editable: you can amend any part afterwards." : "No rush. Clear the blockers above and the plan can lock.";
+  else if (p.type === "ask") line = "No rush. A rough answer is enough to start; everything stays editable.";
+  if (!line) return;
+  card.meta.hesitated = true;
+  say(s, line);
+  s.event("engagement.hesitate", { cardId: card.id, type: p.type, slotId: card.slotId });
+}
+
 /* ------------------------------------------------------------------ */
 /* Decisions                                                            */
 /* ------------------------------------------------------------------ */
@@ -309,11 +389,18 @@ function onDelegate(s: TripState, a: Of<"delegate">): void {
   s.meta.delegatesInRow++;
   // Free-form reasons (the strategist's) read better as their own sentence than spliced after a comma.
   const lead = slot.kind === "route" || !because ? `Done: ${opt.title}.` : `Done: ${opt.title}, ${lowerFirst(because)}.`;
-  if (s.meta.delegatesInRow >= 2 && !s.meta.expressOffered) {
+  say(s, slot.kind === "route" && because ? `${lead} ${sentence(because)}` : `${lead} Easy to change.`);
+  // Two "you pick" in a row (the number is a flag): offer to finish the rest, one tap, once per trip.
+  const after = s.flags["express.offer_after_delegations"];
+  const left = s.slots.some((x) => x.required && x.kind !== "review" && !isDecided(x) && x.status !== "waived");
+  if (after > 0 && s.meta.delegatesInRow >= after && !s.meta.expressOffered && !s.meta.flags.express && left) {
     s.meta.expressOffered = true;
-    say(s, `${lead} Want me to finish the rest? Tap "Plan it for me".`);
-  } else {
-    say(s, slot.kind === "route" && because ? `${lead} ${sentence(because)}` : `${lead} Easy to change.`);
+    emitCard(
+      s,
+      { type: "notice", severity: "info", title: "Want me to finish the rest?", detail: "I'll take the best fit for everything still open and bring you one plan to review. Every pick stays easy to change.", choices: [{ value: "express", label: "Plan it for me" }, { value: "keep", label: "I'll keep choosing" }] },
+      { meta: { key: "express_offer", defaultChoice: "keep", actions: { express: { type: "express" } } }, score: { urgency: 0.6 } },
+    );
+    s.event("engagement.express_offered", { after });
   }
 }
 
@@ -366,12 +453,45 @@ function onRefine(s: TripState, a: Of<"refine">): void {
   let versus = "";
   if (pick?.data.kind === "stay") versus = ` (compared with ${pick.data.name}: ${money(pick.data.price.amount)} a night${pick.data.walkMinToCenter != null ? `, a ${Math.round(pick.data.walkMinToCenter)}-minute walk from the centre` : ""}; offer places that beat it on this)`;
   else if (pick?.data.kind === "flights") versus = ` (compared with ${pick.title}: leaves ${pick.data.outbound.departLocal?.slice(11, 16) ?? "?"}, returns ${pick.data.inbound.departLocal?.slice(11, 16) ?? "?"}, ${money(pick.data.price.amount)})`;
-  s.slotMeta(slot.slotId).constraints.push(`${text}${versus}`);
+  const meta = s.slotMeta(slot.slotId);
+  meta.refines = (meta.refines ?? 0) + 1;
+  meta.constraints.push(`${text}${versus}`);
+  // Three refines on one slot: the options keep missing. Widen the search and ask one sharper question, once.
+  if (meta.refines >= 3 && !meta.sharpAsked && SHARP[slot.kind]) {
+    meta.sharpAsked = true;
+    meta.constraints.push("Earlier results kept missing: widen the search (other areas, other providers, other styles) rather than more of the same");
+    const sharp = SHARP[slot.kind] as { ask: string; chips: { value: string; label: string; text: string }[] };
+    emitCard(
+      s,
+      { type: "notice", severity: "info", title: sharp.ask, detail: `That is ${plural(meta.refines, "change")} to ${lowerFirst(meta.label)}, so I'm searching wider this time. One answer here tells me what to put first.`, choices: sharp.chips.map((c) => ({ value: c.value, label: c.label })) },
+      { meta: { key: `sharp:${slot.slotId}`, actions: Object.fromEntries(sharp.chips.map((c) => [c.value, { type: "refine", slotId: slot.slotId, text: c.text }])) }, score: { urgency: 0.7 } },
+    );
+    s.event("engagement.sharper_question", { slotId: slot.slotId, refines: meta.refines });
+  }
   const wants = /\b(closer|nearer|more central|walkable)\b/i.test(text) ? "closer" : /\b(cheaper|less expensive|lower price)\b/i.test(text) ? "cheaper" : null;
   s.slotMeta(slot.slotId).compare = pick && pick.data.kind === "stay" && wants ? { optionId: pick.id, wants } : null;
   resetSlot(s, slot, { remove: false });
   s.event("slot.refined", { slotId: slot.slotId, text });
 }
+
+/** The one sharper question for a slot whose options keep missing the mark. */
+const SHARP: Partial<Record<SlotRec["kind"], { ask: string; chips: { value: string; label: string; text: string }[] }>> = {
+  stay: { ask: "What matters most for this stay?", chips: [
+    { value: "price", label: "Price", text: "Price matters most: put the cheapest good places first" },
+    { value: "location", label: "Location", text: "Location matters most: closest to the centre first" },
+    { value: "character", label: "Character", text: "Character matters most: distinctive, well-reviewed places first" },
+  ] },
+  flights: { ask: "What matters most for the flights?", chips: [
+    { value: "price", label: "Price", text: "Price matters most: cheapest sensible itinerary first" },
+    { value: "time", label: "Shortest trip", text: "Total travel time matters most: fewest stops and shortest duration first" },
+    { value: "schedule", label: "Good hours", text: "Departure and arrival hours matter most: no red-eyes, daytime arrivals first" },
+  ] },
+  route: { ask: "What should this trip be about?", chips: [
+    { value: "slow", label: "Fewer moves", text: "Fewer bases matter most: one or two places, no rushing" },
+    { value: "variety", label: "See more", text: "Variety matters most: cover more ground" },
+    { value: "easy", label: "Easy logistics", text: "Easy logistics matter most: short transfers, simple flights" },
+  ] },
+};
 
 /** Days are refined in place: the Composer gets the current plan and (optionally) the one day that may change. */
 function refineDays(s: TripState, slot: SlotRec, text: string, dayIndex: number | null): void {
@@ -408,7 +528,7 @@ function onExpress(s: TripState): void {
   s.meta.flags.express = true;
   for (const c of s.cards) {
     if (c.state !== "shown") continue;
-    if (c.payload.type === "duel" || c.payload.type === "discovery") c.state = "retired";
+    if (c.payload.type === "duel" || c.payload.type === "discovery" || c.payload.type === "vibe_board") c.state = "retired";
     else if (c.payload.type === "notice" && c.payload.choices.length > 0 && c.payload.choice == null && c.meta.defaultChoice) {
       c.payload.choice = c.meta.defaultChoice;
       c.state = "answered";
@@ -462,9 +582,34 @@ function onMemoryAnswer(s: TripState, a: Of<"memory_answer">): void {
   card.payload.choice = a.choice;
   card.state = "answered";
   if (a.choice === "remember") {
-    s.memoryOps.push({ key: card.payload.key, label: card.payload.label, value: card.payload.value });
-    s.event("memory.saved", { key: card.payload.key });
+    s.memoryOps.push({ key: card.payload.key, label: card.payload.label, value: card.payload.value, drop: card.meta.drop, from: card.meta.from });
+    s.event("memory.saved", { key: card.payload.key, ...(card.meta.from ? { from: card.meta.from } : {}) });
   }
+}
+
+/**
+ * Backtracking: going back to an earlier decision shows what it touches before anything is reopened (and before a
+ * locked trip is put into amend mode). Returns true when the gate was shown instead of reopening.
+ */
+function backtrackGate(s: TripState, slotId: string): boolean {
+  const slot = s.slot(slotId);
+  if (!slot || !isDecided(slot) || isExternal(slot) || slot.kind === "brief" || slot.kind === "review") return false;
+  const impact = algos.previewImpact({ slots: s.slots, changed: { slotId } });
+  if (impact.reopens.length + impact.rechecks.length === 0) return false;
+  for (const c of s.cards) if (c.payload.type === "gate" && (c.state === "shown" || c.state === "candidate")) retireCard(s, c);
+  const label = s.slotMeta(slotId).label;
+  emitCard(
+    s,
+    {
+      type: "gate", gate: "change_brief", title: `Reopen ${lowerFirst(label)}?`,
+      detail: "Later decisions were made around this one. Your current picks are tried first; you are only asked again if something no longer holds.",
+      impact, pendingAction: { type: "reopen", slotId, confirmed: true }, confirmLabel: `Reopen ${lowerFirst(label)}`, cancelLabel: "Keep it",
+    },
+    // On a locked trip the Director is not queueing anything, so the gate is shown at once.
+    { slotId, score: { readiness: 1, urgency: 1 }, ...(isLocked(s) ? { state: "shown" as const } : {}) },
+  );
+  s.event("gate.opened", { gate: "reopen", slotId, reopens: impact.reopens, rechecks: impact.rechecks });
+  return true;
 }
 
 function onReopen(s: TripState, a: Of<"reopen">): void {

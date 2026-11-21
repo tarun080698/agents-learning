@@ -91,6 +91,8 @@ export function summarize(card: Pick<Card, "payload">, options: Record<string, T
     case "gate": return `${p.title} (${p.confirmLabel})`;
     case "review": return `canLock=${p.canLock}; total ${p.budget.total} ${p.budget.currency}; findings: ${p.findings.map((f) => `[${f.severity}] ${f.title}`).join("; ") || "none"}`;
     case "reveal": return `${p.title} · ${p.subtitle} · v${p.version} · ${p.total} ${p.currency}`;
+    case "vibe_board": return `tap what fits: ${p.tiles.map((t) => t.label).join(" / ")}`;
+    case "debrief": return `${p.title} (${p.activities.length} things to pick a favourite from)`;
   }
 }
 

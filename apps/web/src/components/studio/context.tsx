@@ -27,6 +27,8 @@ export interface StudioApi {
   busyNote: (cardId: string) => string | null;
   markBusy: (cardId: string, note: string) => void;
   scrollToSlot: (slotId: string) => void;
+  /** Opens the booking list (attach a confirmation, mark as booked). */
+  openBookings: () => void;
 }
 
 const Ctx = createContext<StudioApi | null>(null);

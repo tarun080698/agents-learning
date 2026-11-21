@@ -18,9 +18,10 @@ import { frag, lowerFirst, money, plural, sentence } from "./text";
  */
 
 const WAIT_AGENTS: ReadonlySet<AgentId> = new Set<AgentId>(["strategist", "flight_scout", "stay_scout", "experience_curator", "logistics_officer", "composer", "critic", "food_scout"]);
-/** Duels are a way to pass a wait, not a questionnaire: few, spread over the journey, never a burst. */
-const MAX_DUELS = 4;
+/** Duels are a way to pass a wait, not a questionnaire: few (the `duels.max` flag), spread over the journey, never a burst. */
 const MAX_DUELS_PER_CHAPTER = 2;
+/** The vibe board shows both sides of this many taste questions as tiles (six to nine, per the card catalog). */
+const VIBE_QUESTIONS = 4;
 
 type Readiness = "ready" | "wait" | "gone";
 
@@ -164,7 +165,7 @@ function chapterAck(s: TripState): void {
 }
 
 function tryDiscovery(s: TripState): boolean {
-  if (!routeDecided(s) || isDecided(s.slot("days"))) return false;
+  if (!s.flags["discoveries.enabled"] || !routeDecided(s) || isDecided(s.slot("days"))) return false;
   const dm = s.meta.discovery;
   const chapter = chapterOf(s);
   if (dm.chapters.includes(chapter)) return false;
@@ -180,13 +181,8 @@ function tryDiscovery(s: TripState): boolean {
   return true;
 }
 
-function tryDuel(s: TripState): boolean {
-  const dm = s.meta.duels;
-  if (dm.shown >= MAX_DUELS || dm.skipsInRow >= 2) return false;
-  // At most two per chapter (so at most two before the first options card), however fast they are answered.
-  const chapter = chapterOf(s);
-  const inChapter = dm.chapters?.[chapter] ?? 0;
-  if (inChapter >= MAX_DUELS_PER_CHAPTER) return false;
+/** The duel bank for this trip (the destination's own duels first) and what the open options would be separated by. */
+function duelContext(s: TripState): { bank: DuelSpec[]; candidateTags: Partial<Record<Trait, number>>[] } {
   const pack = packFor(s.trip.brief);
   const bank: DuelSpec[] = [...(pack?.duels ?? []), ...DUEL_BANK];
   const candidateTags: Partial<Record<Trait, number>>[] = [];
@@ -194,6 +190,44 @@ function tryDuel(s: TripState): boolean {
     if (o.status !== "proposed" || !("traitTags" in o.data) || isDecided(s.slot(o.slotId))) continue;
     candidateTags.push(o.data.traitTags);
   }
+  return { bank, candidateTags };
+}
+
+/**
+ * The vibe board (`duels.style` = "vibe_board"): one grid of photo tiles to tap, served once in place of every duel.
+ * The tiles are the two sides of the most informative taste questions, so each tap is the same evidence a duel gives.
+ */
+function tryVibeBoard(s: TripState): boolean {
+  if (s.meta.vibeShown || s.meta.duels.skipsInRow >= 2) return false;
+  const { bank, candidateTags } = duelContext(s);
+  const asked: Trait[] = [...s.meta.duels.asked];
+  const tiles: { id: string; label: string; image: string | null; trait: Trait; delta: number }[] = [];
+  for (let i = 0; i < VIBE_QUESTIONS; i++) {
+    const pick = algos.pickDuel({ taste: s.taste, bank, asked, candidateTags });
+    if (!pick) break;
+    asked.push(pick.trait);
+    tiles.push({ id: `${pick.trait}:a`, label: pick.a.label, image: pick.a.image, trait: pick.trait, delta: pick.a.delta });
+    tiles.push({ id: `${pick.trait}:b`, label: pick.b.label, image: pick.b.image, trait: pick.trait, delta: pick.b.delta });
+  }
+  if (tiles.length < 4) return false;
+  emitCard(s, { type: "vibe_board", tiles }, { state: "shown", score: { infoGain: 0.6 } });
+  s.meta.vibeShown = true;
+  s.meta.duels.asked = asked;
+  s.event("engagement.vibe_board", { tiles: tiles.length });
+  return true;
+}
+
+function tryDuel(s: TripState): boolean {
+  const dm = s.meta.duels;
+  if (!s.flags["duels.enabled"]) return false;
+  if (s.flags["duels.style"] === "vibe_board") return tryVibeBoard(s);
+  // Two skips in a row: the traveler is not here for quizzes. No more duels on this trip; memory and defaults carry it.
+  if (dm.shown >= s.flags["duels.max"] || dm.skipsInRow >= 2) return false;
+  // At most two per chapter (so at most two before the first options card), however fast they are answered.
+  const chapter = chapterOf(s);
+  const inChapter = dm.chapters?.[chapter] ?? 0;
+  if (inChapter >= MAX_DUELS_PER_CHAPTER) return false;
+  const { bank, candidateTags } = duelContext(s);
   const pick = algos.pickDuel({ taste: s.taste, bank, asked: dm.asked, candidateTags });
   if (!pick) return false;
   emitCard(s, { type: "duel", trait: pick.trait, infoGain: pick.infoGain, a: pick.a, b: pick.b }, { state: "shown", score: { infoGain: pick.infoGain } });
@@ -209,7 +243,7 @@ function fillers(s: TripState): void {
   if (!s.tasks.some((t) => isActive(t) && WAIT_AGENTS.has(t.agent))) return;
   chapterAck(s);
   const openNotice = s.cards.some((c) => c.state === "shown" && c.payload.type === "notice" && c.payload.choices.length > 0 && c.payload.choice == null);
-  const openFiller = s.cards.some((c) => c.state === "shown" && (c.payload.type === "duel" || c.payload.type === "discovery"));
+  const openFiller = s.cards.some((c) => c.state === "shown" && (c.payload.type === "duel" || c.payload.type === "discovery" || c.payload.type === "vibe_board"));
   if (openNotice || openFiller) return;
   if (!tryDiscovery(s)) tryDuel(s);
 }

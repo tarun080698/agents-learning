@@ -29,6 +29,17 @@ export async function hit(db: Db, subject: string, rules: Rule[], nowMs: number 
   return worst ? { ok: false, ...worst } : { ok: true };
 }
 
+/**
+ * The prompt box's "about to type" signal: one per user per two minutes is plenty to keep the worker's model
+ * connection open. Past it the route simply does nothing, so the limit is never shown to anyone.
+ */
+export const WARM_RULE: Rule = { bucket: "warm:120", limit: 1, windowSec: 120, what: "in two minutes" };
+
+/** True when this user's warm-up signal should be passed on; false when one already went out in this window. */
+export async function warmAllowed(db: Db, userId: string, nowMs: number = Date.now()): Promise<boolean> {
+  return (await hit(db, userId, [WARM_RULE], nowMs)).ok;
+}
+
 /** What a trip has cost so far. With `ownerId`, someone else's trip reads as 0, so the guard never describes a trip the caller cannot see. */
 export async function tripSpendUsd(db: Db, tripId: string, ownerId?: string): Promise<number> {
   if (!/^[0-9a-f-]{36}$/i.test(tripId)) return 0;

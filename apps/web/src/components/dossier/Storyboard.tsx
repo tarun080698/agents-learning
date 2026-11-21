@@ -6,14 +6,14 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { dualMoney } from "@/lib/money";
 import { dossierMap, readDossier } from "@/lib/dossier";
-import { dateRange, dayColor, plural, shortDate, shortTitle, weekday } from "@/lib/format";
+import { dateRange, dayColor, isLockedStatus, plural, shortDate, shortTitle, tripStatus, weekday } from "@/lib/format";
 import { DayTimeline } from "../cards/DayPlanCard";
 import type { Highlight } from "../studio/context";
 import { MapPanel } from "../studio/MapPanel";
 import { Mark } from "../ui/Logo";
 import { MoneyProvider } from "../ui/Money";
 import { Photo } from "../ui/Photo";
-import { FlightSummary, StaySummary } from "./DossierView";
+import { BookedMark, FlightSummary, StaySummary } from "./DossierView";
 
 /** The public, read-only telling of a locked trip: a cover, the shape, then one chapter per day. */
 export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; mapMode?: "auto" | "static" }) {
@@ -26,6 +26,10 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
   const nightsFor = (baseId: string) => model.route?.bases.find((x) => x.id === baseId)?.nights ?? null;
   const stayFor = (baseId: string) => model.stays.find((s) => s.baseId === baseId) ?? null;
 
+  // The public page knows only that something is booked: never a code, a name or a price paid.
+  const isBooked = (slotId: string) => (dossier.bookings ?? []).some((r) => r.status === "attached" && r.slotId === slotId && r.itemId == null);
+  const status = dossier.status && isLockedStatus(dossier.status) && dossier.status !== "ready" ? tripStatus(dossier.status).label : null;
+
   const total = dualMoney(dossier.budget.total, dossier.budget.currency, dossier.budget.display);
 
   return (
@@ -36,7 +40,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
         <div className="absolute inset-0 -z-10 bg-gradient-to-t from-black/80 via-black/25 to-black/35" aria-hidden />
         <div className="mx-auto flex w-full max-w-[1080px] items-center justify-between px-5 py-5 desk:px-8">
           <span className="inline-flex items-center gap-2 font-display text-[21px]"><Mark size={24} className="[&>path]:stroke-white" />Trip Studio</span>
-          <span className="rounded-full bg-white/15 px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] backdrop-blur-sm">Shared plan · v{dossier.version}</span>
+          <span className="rounded-full bg-white/15 px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] backdrop-blur-sm" data-testid="share-status" data-status={dossier.status ?? "ready"}>Shared plan · v{dossier.version}{status ? ` · ${status}` : ""}</span>
         </div>
         <div className="mx-auto w-full max-w-[1080px] px-5 pb-10 desk:px-8 desk:pb-14">
           <p className="font-mono text-[12px] uppercase tracking-[0.18em] opacity-80">{[dateRange(b.dates.start, b.dates.end), people === 1 ? "Solo" : plural(people, "traveler"), plural(model.days.length, "day")].filter(Boolean).join(" · ")}</p>
@@ -88,7 +92,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
                     {stay ? (
                       <div className="mt-5 flex items-center gap-3.5 rounded-2xl border border-line bg-surface p-2.5 pr-4">
                         <Photo src={stay.photos[0]} alt="" seed={stay.name} kind="stay" className="size-16 shrink-0 rounded-xl" iconSize={20} />
-                        <div className="min-w-0 leading-snug"><div className="eyebrow">Staying at</div><div className="truncate text-[15px] font-semibold">{stay.name}</div><div className="truncate text-[13px] text-ink-3">{stay.area}{nightsFor(stay.baseId) ? ` · ${plural(nightsFor(stay.baseId) ?? 0, "night")}` : ""}</div></div>
+                        <div className="min-w-0 leading-snug"><div className="flex flex-wrap items-center gap-2"><span className="eyebrow">Staying at</span>{isBooked(`stay:${stay.baseId}`) ? <BookedMark className="!px-2 !py-0.5 !text-[10.5px]" /> : null}</div><div className="truncate text-[15px] font-semibold">{stay.name}</div><div className="truncate text-[13px] text-ink-3">{stay.area}{nightsFor(stay.baseId) ? ` · ${plural(nightsFor(stay.baseId) ?? 0, "night")}` : ""}</div></div>
                       </div>
                     ) : null}
                     <div className="mt-6"><DayTimeline day={day} /></div>
@@ -107,8 +111,8 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
         {model.flights || model.stays.length > 0 ? (
           <section className="space-y-5 border-t border-line py-10 desk:py-14" aria-label="Flights and stays">
             <div className="eyebrow">Getting there and sleeping</div>
-            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} /> : null}
-            <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={{ ...s, bookingUrl: null }} nights={nightsFor(s.baseId)} />)}</div>
+            {model.flights ? <FlightSummary flights={model.flights} tripStart={b.dates.start} booked={isBooked("flights")} /> : null}
+            <div className="grid gap-5 desk:grid-cols-2">{model.stays.map((s) => <StaySummary key={`${s.baseId}-${s.name}`} stay={{ ...s, bookingUrl: null }} nights={nightsFor(s.baseId)} booked={isBooked(`stay:${s.baseId}`)} />)}</div>
           </section>
         ) : null}
 

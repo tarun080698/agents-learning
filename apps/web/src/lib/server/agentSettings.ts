@@ -11,8 +11,10 @@ export interface AgentSettingRow {
   effort: Effort; // effective
   overridden: boolean;
   usesWeb: boolean;
-  last7d: { runs: number; usd: number };
+  last7d: AgentRuns;
 }
+/** Real runs only (the ledger's model is not 'mock'). The averages are null when there is nothing to average. */
+export interface AgentRuns { runs: number; usd: number; avgSeconds: number | null; avgUsd: number | null }
 export interface AgentSettings {
   agents: AgentSettingRow[];
   models: { id: ModelId; label: string; input: number; output: number }[];
@@ -22,15 +24,41 @@ export interface AgentSettings {
 const isModel = (m: unknown): m is ModelId => (ALLOWED_MODELS as readonly string[]).includes(m as string);
 const isEffort = (e: unknown): e is Effort => (ALLOWED_EFFORTS as readonly string[]).includes(e as string);
 
+const NO_RUNS: AgentRuns = { runs: 0, usd: 0, avgSeconds: null, avgUsd: null };
+
+/**
+ * Runs, spend and the two averages per agent over the last `days` days, real runs only. A run is a ledger row;
+ * its cost is the row's. Seconds come from the tasks those rows were written for (started to finished, completed
+ * tasks only), each task counted once however many ledger rows it has.
+ */
+export async function loadAgentRuns(db: Db, days = 7): Promise<Map<string, AgentRuns>> {
+  const since = new Date(Date.now() - Math.max(1, days) * 86_400_000);
+  const rows = await db<{ agent: string | null; runs: number; usd: number; avg_seconds: number | null }[]>`
+    with real as (
+      select agent, task_id, usd from public.cost_ledger where created_at > ${since} and model <> 'mock'
+    ),
+    spend as (
+      select agent, count(*)::int as runs, coalesce(sum(usd), 0)::float8 as usd from real group by agent
+    ),
+    took as (
+      select k.agent, avg(extract(epoch from (k.finished_at - k.started_at)))::float8 as avg_seconds
+      from public.tasks k
+      where k.status = 'done' and k.started_at is not null and k.finished_at is not null
+        and k.id in (select task_id from real where task_id is not null)
+      group by k.agent
+    )
+    select s.agent, s.runs, s.usd, t.avg_seconds from spend s left join took t on t.agent = s.agent`;
+  return new Map(rows.filter((r) => r.agent != null).map((r) => [r.agent as string, {
+    runs: r.runs, usd: r.usd, avgSeconds: r.avg_seconds != null && Number.isFinite(r.avg_seconds) ? Math.max(0, r.avg_seconds) : null, avgUsd: r.runs > 0 ? r.usd / r.runs : null,
+  }]));
+}
+
 export async function loadAgentSettings(db: Db): Promise<AgentSettings> {
-  const [rows, spend] = await Promise.all([
+  const [rows, spendBy] = await Promise.all([
     db<{ agent: string; model: string | null; effort: string | null }[]>`select agent, model, effort from public.agent_settings`,
-    db<{ agent: string; runs: number; usd: number }[]>`
-      select agent, count(*)::int as runs, coalesce(sum(usd), 0)::float8 as usd
-      from public.cost_ledger where created_at > now() - interval '7 days' and model <> 'mock' group by agent`,
+    loadAgentRuns(db),
   ]);
   const byAgent = new Map(rows.map((r) => [r.agent, r]));
-  const spendBy = new Map(spend.map((r) => [r.agent, r]));
   const agents = Object.entries(AGENT_META).map(([agent, meta]) => {
     const o = byAgent.get(agent);
     const model = isModel(o?.model) ? o.model : meta.model;
@@ -39,7 +67,7 @@ export async function loadAgentSettings(db: Db): Promise<AgentSettings> {
     return {
       agent, name: meta.name, persona: meta.persona, defaultModel: meta.model, defaultEffort: meta.effort,
       model, effort, overridden: model !== meta.model || effort !== meta.effort,
-      usesWeb: meta.maxSearches > 0, last7d: { runs: s?.runs ?? 0, usd: s?.usd ?? 0 },
+      usesWeb: meta.maxSearches > 0, last7d: s ?? NO_RUNS,
     };
   });
   return {

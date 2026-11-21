@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { Action } from "./actions";
 import {
-  Activity, Assumption, Base, Blocker, Brief, ChecklistItem, DayPlan, DiningPick, Finding, FlightData,
+  Activity, Assumption, Base, Blocker, Booking, Brief, ChecklistItem, DayPlan, DiningPick, Finding, FlightData,
   LatLng, Price, RouteData, Source, StayData, TasteProfile, Trait, TraitTags,
 } from "./domain";
 
@@ -112,8 +112,27 @@ export const CriticOut = z.object({ findings: z.array(Finding) });
 export const MemoryKeeperIn = z.object({
   recentDecisions: z.array(z.object({ slotId: z.string(), chosenTitle: z.string(), rejected: z.array(z.object({ title: z.string(), reason: z.string().nullable() })), facts: z.array(z.string()) })),
   existing: z.array(Memory),
+  /** Optional: what the traveler said after the trip. The free text is the part worth reading. */
+  debrief: z.object({ note: z.string(), best: z.string().nullable(), issues: z.array(z.string()), pace: z.string().nullable() }).nullable().optional(),
 });
 export const MemoryKeeperOut = z.object({ proposals: z.array(z.object({ key: z.string(), label: z.string(), value: z.unknown(), confidence: z.number() })).max(1) });
+
+/* ---- booking assistant: a confirmation (text, PDF, image) -> a typed booking and the item it belongs to ---- */
+export const BookingAssistantIn = z.object({
+  text: z.string().nullable(),
+  /** `dataBase64` is filled in by the worker just before a real run; it is never stored with the task. */
+  file: z.object({ id: z.string(), name: z.string(), mime: z.string(), dataBase64: z.string().nullable().default(null) }).nullable(),
+  today: z.string(),
+  hintSlotId: z.string().nullable().default(null),
+  candidates: z.array(z.object({ slotId: z.string(), itemId: z.string().nullable().default(null), kind: z.enum(["flight", "stay", "activity"]), label: z.string(), summary: z.string() })),
+});
+export const BookingAssistantOut = z.object({
+  booking: Booking,
+  slotId: z.string().nullable(), // which candidate it belongs to, or null when none fits
+  itemId: z.string().nullable().default(null),
+  confidence: z.number().min(0).max(1),
+  note: z.string().nullable().default(null),
+});
 
 /* ---- pack builder ---- */
 export const PackBuilderIn = z.object({ destination: z.string() });
@@ -153,6 +172,7 @@ export const AGENT_IO = {
   critic: { in: CriticIn, out: CriticOut },
   memory_keeper: { in: MemoryKeeperIn, out: MemoryKeeperOut },
   pack_builder: { in: PackBuilderIn, out: DestinationPack },
+  booking_assistant: { in: BookingAssistantIn, out: BookingAssistantOut },
 } as const;
 
 export type AgentInput<A extends keyof typeof AGENT_IO> = z.infer<(typeof AGENT_IO)[A]["in"]>;

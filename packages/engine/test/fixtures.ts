@@ -338,13 +338,31 @@ export function concierge(input: AgentInput<"concierge">): AgentOutput<"concierg
   return { reply: "Noted. I'll keep that in mind.", actions: [] };
 }
 
-export interface FixtureOptions { priceFactor?: number; blocker?: boolean; badFlights?: boolean }
+/**
+ * Booking Assistant stand-in: reads `key=value` pairs ("kind=stay; name=Riverside boutique; start=2027-02-22; end=2027-02-25;
+ * code=HX12"). `slot=` names the item it belongs to; without it the first candidate of the same kind is proposed.
+ */
+export function bookingAssistant(input: AgentInput<"booking_assistant">): AgentOutput<"booking_assistant"> {
+  const f = Object.fromEntries([...(input.text ?? "").matchAll(/(\w+)\s*=\s*([^;\n]+)/g)].map((m) => [m[1] as string, (m[2] as string).trim()]));
+  const kind = f.kind === "flight" || f.kind === "stay" || f.kind === "activity" ? f.kind : "other";
+  const candidate = input.candidates.find((c) => c.slotId === f.slot) ?? input.candidates.find((c) => c.kind === kind);
+  return {
+    booking: {
+      kind, provider: f.provider ?? null, confirmationCode: f.code ?? null, travelerNames: f.traveler ? [f.traveler] : [], startDate: f.start ?? null, endDate: f.end ?? null,
+      startTime: null, endTime: null, flightNumbers: f.flight ? [f.flight] : [], fromAirport: f.from ?? null, toAirport: f.to ?? null, propertyName: f.name ?? null, address: null,
+      pricePaid: f.paid ? Number(f.paid) : null, currency: f.paid ? "USD" : null, cancellation: f.cancel ?? null,
+    },
+    slotId: candidate?.slotId ?? null, itemId: candidate?.itemId ?? null, confidence: f.confidence ? Number(f.confidence) : candidate ? 0.9 : 0.1, note: null,
+  };
+}
+
+export interface FixtureOptions { priceFactor?: number; blocker?: boolean; badFlights?: boolean; /** Memory Keeper proposal for a debrief note. */ keeper?: { key: string; label: string }; /** The intake reads no pace from the message. */ noPace?: boolean }
 
 /** Output for any agent given its stored task input. Throws if a fixture drifts from the contract. */
 export function fixtureFor(agent: AgentId, input: unknown, o: FixtureOptions = {}): unknown {
   const make = (): unknown => {
     switch (agent) {
-      case "intake": return intake();
+      case "intake": return o.noPace ? { ...intake(), briefPatch: { ...intake().briefPatch, pace: null } } : intake();
       case "strategist": return strategist(input as AgentInput<"strategist">);
       case "flight_scout": return flightScout(input as AgentInput<"flight_scout">, o);
       case "stay_scout": return stayScout(input as AgentInput<"stay_scout">, o);
@@ -355,7 +373,8 @@ export function fixtureFor(agent: AgentId, input: unknown, o: FixtureOptions = {
       case "critic": return critic(input as AgentInput<"critic">, o);
       case "food_scout": return foodScout(input as AgentInput<"food_scout">);
       case "concierge": return concierge(input as AgentInput<"concierge">);
-      case "memory_keeper": return { proposals: [] };
+      case "memory_keeper": return { proposals: o.keeper ? [{ key: o.keeper.key, label: o.keeper.label, value: true, confidence: 0.7 }] : [] };
+      case "booking_assistant": return bookingAssistant(input as AgentInput<"booking_assistant">);
       default: throw new Error(`no fixture for ${agent}`);
     }
   };

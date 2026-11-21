@@ -1,8 +1,9 @@
 import { AGENT_META, setAgentOverrides, EARLY_PREFIX, enableEarlyReply, isMock, isRetryable, keepAlive, prewarm, runAgent, usageOfError } from "@trip/agents";
-import { configureEngine, createDb, earlyReply, heartbeatTask, recoverOrphanedTasks, releaseTask, workerApi } from "@trip/engine";
-import { closeToolCache, fx, routes } from "@trip/tools";
+import { MONITOR, configureEngine, createDb, earlyReply, heartbeatTask, hydrateBookingInput, listenWorkerSignals, loadFlags, monitorDueTrips, recoverOrphanedTasks, releaseTask, runMonitor, workerApi } from "@trip/engine";
+import { closeToolCache, fx, routes, weather } from "@trip/tools";
 import type postgres from "postgres";
 import { Agent, setGlobalDispatcher } from "undici";
+import { startMonitorScheduler, warmHandler } from "./after";
 import { jsonLog, redact, runWorker, type CostRow } from "./loop";
 
 type Db = postgres.Sql;
@@ -48,6 +49,9 @@ async function main(): Promise<void> {
     });
   }
 
+  // The Trip Monitor reads the forecast for trips about to start (keyless public API, cached). Demo mode: no network.
+  if (!isMock()) configureEngine({ forecast: async (lat, lng, start, end) => (await weather.forecast(lat, lng, start, end))?.days ?? null });
+
   // The first reply has two seconds. Idle connections are kept for a minute instead of four seconds, the agent code
   // and the connection are warmed before the first task, and a free request every 45 s keeps one connection open.
   setGlobalDispatcher(new Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000 }));
@@ -73,6 +77,25 @@ async function main(): Promise<void> {
   const settingsTimer = setInterval(() => void loadAgentSettings(), 5_000);
   controller.signal.addEventListener("abort", () => clearInterval(settingsTimer), { once: true });
 
+  // "Someone is about to type" from the web app's prompt box: keep the model connection warm (see after.ts).
+  const onSignal = warmHandler({ isMock, keepAlive, log: jsonLog });
+  const stopListening = await listenWorkerSignals(db, (signal) => { onSignal(signal); }).catch((error: unknown) => {
+    jsonLog("worker.listen_failed", { error: redact(error instanceof Error ? error.message : String(error)) });
+    return null;
+  });
+  controller.signal.addEventListener("abort", () => { void stopListening?.().catch(() => {}); }, { once: true });
+
+  // The Trip Monitor: locked trips are looked at every few hours (weather, deadlines, check-in, unbooked items).
+  // Code only; the paid price re-check stays behind its own flag. MONITOR_SCHEDULER=off leaves it to "Check now".
+  if ((process.env.MONITOR_SCHEDULER ?? "on").toLowerCase() !== "off") {
+    startMonitorScheduler<Db>({
+      db, isMock, log: jsonLog,
+      enabled: async (d) => (await loadFlags(d))["monitor.enabled"],
+      dueTrips: (d, args) => monitorDueTrips(d, { ...args, intervalHours: Number(process.env.MONITOR_INTERVAL_HOURS ?? MONITOR.intervalHours) }),
+      run: (d, args) => runMonitor(d, args),
+    }, { everyMs: Number(process.env.MONITOR_SCAN_MINUTES ?? 10) * 60_000, signal: controller.signal });
+  }
+
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
   // Short visibility timeout, kept alive by the heartbeat: a task whose worker dies is back in the queue within seconds.
   const vtSeconds = 45;
@@ -85,7 +108,8 @@ async function main(): Promise<void> {
     await runWorker<Db>({
       db,
       api: workerApi,
-      runAgent,
+      // A real Booking Assistant run reads the uploaded PDF or image itself: its bytes are attached here, for this call only.
+      runAgent: async (agent, input, ctx) => runAgent(agent, agent === "booking_assistant" && !ctx.mock ? await hydrateBookingInput(db, input) : input, ctx),
       isMock,
       isRetryable,
       timeoutMs: (agent) => AGENT_META[agent]?.timeoutMs ?? 90_000,
