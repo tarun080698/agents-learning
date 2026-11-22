@@ -15,6 +15,7 @@ const Wire = z.object({
   ranked: z.array(z.object({ id: z.string(), priority: z.number() })),
   additions: z.array(z.object({
     placeId: z.string(), baseId: z.string(), blurb: z.string(),
+    englishName: z.string().describe('Only when the Places name is not in Latin script: the name a visitor would search for in English ("Hiyoriyama Coast"). Otherwise "".'),
     doHere: z.string().describe('What the traveler does there: "<specific things to see, eat or try>; allow <time>. Tip: <one practical tip>." 25 to 50 words, never the name again, no praise.'),
     waypoints: z.array(z.object({ name: z.string(), note: z.string() })).describe("2 to 4 named places inside a walk, neighbourhood, beach, market, park, museum with sections or any stop over 2.5 hours, in visiting order; [] for a short single sight."),
     durationMin: z.number(), bestTime: BestTime, openDays: z.array(z.number()), openTime: z.string(), closeTime: z.string(),
@@ -54,8 +55,22 @@ export function rankSights(found: PlaceLite[]): PlaceLite[] {
  * A sight from Google's list as an activity, described only by what Google says about it: its hours as listed, no
  * price (shown as "not confirmed"), a modest priority so the model's own picks are scheduled first.
  */
+/**
+ * A name the traveler can read and an id that is never empty. Google returns some places in the local script only
+ * ("日和山海岸"): with an English name from the model the plan shows both; the id then comes from that name, else from the placeId.
+ */
+export function identOf(baseId: string, place: Pick<PlaceLite, "name" | "placeId">, english = ""): { id: string; name: string; readable: boolean } {
+  const latin = /[A-Za-z]{2}/.test(place.name);
+  const given = english.trim();
+  const name = latin || !given ? place.name : `${given} (${place.name})`;
+  const key = slug(latin ? place.name : given) || `place-${slug(place.placeId).slice(-12).replace(/^-+/, "")}`;
+  return { id: `${baseId}-${key}`.slice(0, 80), name, readable: latin || !!given };
+}
+
 export function sightActivity(place: PlaceLite, base: { id: string; lat: number; lng: number }, now: string): Activity | null {
   if (distanceKm(base, place) > 60 || !place.googleMapsUri) return null;
+  // Added in code with no one to give it a readable name: a stop the traveler cannot read is not offered.
+  if (!identOf(base.id, place).readable) return null;
   const is = (re: RegExp): boolean => place.types.some((t) => re.test(t));
   const listed = summarizeOpening(place);
   const days = listed?.openDays ?? [];
@@ -235,7 +250,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
         if (base && distanceKm(base, place) > 60) continue;
         // Two entries for one spot (a viewpoint and the beach below it) would send the traveler to the same place twice.
         if (activities.some((x) => x.baseId === a.baseId && distanceKm(x, place) < 0.15)) continue;
-        const id = `${a.baseId}-${slug(place.name)}`.slice(0, 80);
+        const { id, name: shownName } = identOf(a.baseId, place, a.englishName);
         if (seen.has(id) || fromPack.some((e) => slug(e.name) === slug(place.name))) continue;
         const maps: Source[] = place.googleMapsUri ? [{ url: place.googleMapsUri, title: `${place.name} on Google Maps`, retrievedAt: ctx.now }] : [];
         const sources = [...maps, ...ledger.stamp(a.sources, { strict: true })].slice(0, 4);
@@ -246,7 +261,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
         const openDays = listed ? listed.openDays ?? [] : stated;
         const openHours = listed ? listed.openHours : HHMM.test(a.openTime) && HHMM.test(a.closeTime) ? { open: a.openTime, close: a.closeTime } : null;
         const parsed = Activity.safeParse({
-          id, baseId: a.baseId, placeId: place.placeId, name: place.name, blurb: a.blurb.trim(), lat: place.lat, lng: place.lng, durationMin: Math.max(15, Math.round(a.durationMin)),
+          id, baseId: a.baseId, placeId: place.placeId, name: shownName, blurb: a.blurb.trim(), lat: place.lat, lng: place.lng, durationMin: Math.max(15, Math.round(a.durationMin)),
           bestTime: a.bestTime, openDays: openDays.length > 0 && openDays.length < 7 ? openDays : null,
           openHours,
           price: a.priceUsd >= 0 ? { amount: Math.round(a.priceUsd * 100) / 100, currency: "USD", basis: "per_person", freshness: "estimate", checkedAt: ctx.now } : null,

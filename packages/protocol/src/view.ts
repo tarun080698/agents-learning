@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Card } from "./cards";
-import { Bookable, BookingRecord, Brief, BudgetSummary, Slot, TasteProfile, TripOption, TripStatus, TripUpdate } from "./domain";
+import { Bookable, BookingRecord, Brief, BudgetSummary, Slot, TasteProfile, TripOption, TripStatus, TripUpdate, UnmetChange, Way } from "./domain";
 
 /** One read model for the Studio. GET /api/trips/:id/view returns this; the client refetches on realtime pings. */
 export const MapFeature = z.discriminatedUnion("kind", [
@@ -26,6 +26,10 @@ export const TripView = z.object({
   map: z.array(MapFeature),
   progress: z.object({ required: z.number().int(), decided: z.number().int(), estSecondsLeft: z.number().int().nullable() }),
   mock: z.boolean(),
+  /** Optional: how the traveler gets there and back, as every part of the plan reads it. */
+  way: Way.optional(),
+  /** Optional: changes asked of the day plan that could not be made and are not yet acknowledged. */
+  unmet: z.array(UnmetChange).optional(),
   /* ---- after the plan (all optional) ---- */
   bookings: z.array(BookingRecord).optional(),
   bookables: z.array(Bookable).optional(),
@@ -55,6 +59,8 @@ export const Dossier = z.object({
   budget: BudgetSummary, bookingLinks: z.array(z.object({ slotId: z.string(), label: z.string(), url: z.string(), deadline: z.string().nullable() })),
   packing: z.array(z.string()), taxiSheet: z.array(z.object({ name: z.string(), address: z.string(), localAddress: z.string().nullable() })),
   ics: z.string(), // iCalendar text
+  /** Optional: how the traveler gets there and back. */
+  way: Way.optional(),
   /* ---- after the plan (all optional). On the public share page confirmation codes and names are removed. ---- */
   status: TripStatus.optional(),
   bookings: z.array(BookingRecord).optional(),

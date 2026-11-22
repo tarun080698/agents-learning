@@ -3,9 +3,10 @@ import type { AgentInput, Brief, DayPlan, DestinationPack, RouteData, StayData }
 import { algos } from "./algos";
 import { ROUTE_CHECK_PREFIX } from "./airports";
 import { todayIso } from "./dates";
-import { flightBriefing } from "./flights";
+import { flightBriefing, flightCheckContext, modesFor } from "./flights";
+import { wayOf } from "./journey";
 import { PRIMARY } from "./ops";
-import { asFlights, asStay, chosenOption, likelyOption, orderedSlots, rejectedNames, staySlotId, stayWindow } from "./slots";
+import { asFlights, asStay, chosenOption, likelyOption, orderedSlots, rejectedNames, staySlotId, stayWindow, wishTexts } from "./slots";
 import { optionToProtocol, type TripState } from "./state";
 
 /**
@@ -75,10 +76,14 @@ export const strategistIn = (s: TripState): AgentInput<"strategist"> => ({ brief
  */
 export const flightScoutIn = (s: TripState, route: RouteData): AgentInput<"flight_scout"> => ({
   brief: s.trip.brief, route,
+  // The only ways that may come back, best first: what the traveler ruled out is not in the list.
+  modes: modesFor(flightCheckContext(s.trip.brief, route, wishTexts(s))),
   constraints: [
-    ...flightBriefing(s.trip.brief, route),
+    ...flightBriefing(s.trip.brief, route, wishTexts(s)),
     ...(s.meta.slots.flights?.constraints ?? []),
     ...(s.meta.slots.flights?.guard ?? []).map((reason) => `${ROUTE_CHECK_PREFIX} your previous answer was rejected: ${reason}`),
+    ...(s.meta.slots.flights?.returnNotBefore ? [`${ROUTE_CHECK_PREFIX} the journey home must leave at or after ${s.meta.slots.flights.returnNotBefore.slice(11, 16)} on ${s.meta.slots.flights.returnNotBefore.slice(0, 10)}: earlier departures are rejected.`] : []),
+    ...(s.meta.slots.flights?.arriveNotAfter ? [`${ROUTE_CHECK_PREFIX} the journey out must arrive by ${s.meta.slots.flights.arriveNotAfter.slice(11, 16)} on ${s.meta.slots.flights.arriveNotAfter.slice(0, 10)}: later arrivals are rejected.`] : []),
   ],
 });
 
@@ -108,7 +113,7 @@ export function stayScoutIn(s: TripState, route: RouteData, baseId: string): Age
 
 export const curatorIn = (s: TripState, route: RouteData): AgentInput<"experience_curator"> => ({ brief: s.trip.brief, taste: s.taste, route, pack: packFor(s.trip.brief) });
 export const discoveryIn = (s: TripState, route: RouteData): AgentInput<"discovery_scout"> => ({ brief: s.trip.brief, taste: s.taste, route });
-export const logisticsIn = (s: TripState, route: RouteData): AgentInput<"logistics_officer"> => ({ brief: briefFor(s, "logistics"), route });
+export const logisticsIn = (s: TripState, route: RouteData): AgentInput<"logistics_officer"> => ({ brief: briefFor(s, "logistics"), route, travel: wayOf(s) });
 export const foodScoutIn = (s: TripState, route: RouteData, days: DayPlan[]): AgentInput<"food_scout"> => ({ brief: briefFor(s, "dining"), taste: s.taste, route, days });
 
 /** Stays in route order, using the decision or (speculatively) the best fit. */
@@ -227,6 +232,6 @@ export function criticIn(s: TripState, route: RouteData, scope: "days" | "final"
     brief: s.trip.brief, route, flights: asFlights(likelyOption(s, "flights")), stays: likelyStays(s, route), days,
     dining: dining && dining.data.kind === "dining" ? dining.data.picks : [],
     logistics: logistics && logistics.data.kind === "logistics" ? logistics.data.items : [],
-    budget: { total: budget.total, cap: budget.cap }, scope,
+    budget: { total: budget.total, cap: budget.cap }, scope, way: wayOf(s),
   };
 }

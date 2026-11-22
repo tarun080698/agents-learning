@@ -64,6 +64,24 @@ export class SourceLedger {
       return { url, title: host, retrievedAt: this.now };
     }).filter((s) => checkSources([s]).ok);
   }
+  /**
+   * The consulted pages that best fit a set of words (a shape's name and its bases): a page whose address names them
+   * comes first, then the order they arrived in. Used when the model cited a page this run never saw.
+   */
+  matching(terms: string[], limit = 2): Source[] {
+    const keys = terms.map((t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()).filter((t) => t.length >= 3).flatMap((t) => [t.replace(/ /g, "-"), t.replace(/ /g, "")]);
+    const score = (url: string) => { let u = url.toLowerCase(); try { u = decodeURIComponent(url).toLowerCase(); } catch { /* keep the raw address */ } return new Set(keys.filter((k) => u.includes(k))).size; };
+    const ranked = this.web.map((url, i) => ({ url, i, n: score(url) })).sort((a, b) => b.n - a.n || a.i - b.i);
+    const out: Source[] = [];
+    for (const r of ranked) {
+      let host = r.url;
+      try { host = new URL(r.url).hostname.replace(/^www\./, ""); } catch { /* keep the url */ }
+      const s = { url: r.url, title: host, retrievedAt: this.now };
+      if (checkSources([s]).ok) out.push(s);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
   get sawWebResults(): boolean {
     return this.webSeen > 0;
   }

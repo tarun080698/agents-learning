@@ -1,0 +1,519 @@
+{
+ "boston": {
+  "brief": {
+   "hard": {
+    "avoid": [
+     "car rental"
+    ],
+    "mustDo": [],
+    "dietary": [],
+    "accessibility": []
+   },
+   "pace": null,
+   "dates": {
+    "end": "2027-04-11",
+    "hint": null,
+    "start": "2027-04-09"
+   },
+   "budget": {
+    "cap": 1400,
+    "level": "mid",
+    "currency": "USD",
+    "displayCurrency": null
+   },
+   "nights": 2,
+   "origin": {
+    "city": "New York",
+    "airport": "JFK"
+   },
+   "interests": [],
+   "rawPrompt": "New York to Boston for a weekend in April, the two of us, no car",
+   "travelers": {
+    "adults": 2,
+    "children": 0
+   },
+   "assumptions": [],
+   "destination": {
+    "query": "Boston",
+    "packId": null,
+    "country": "United States"
+   },
+   "passportCountry": "United States"
+  },
+  "route": {
+   "kind": "route",
+   "name": "Central",
+   "bases": [
+    {
+     "id": "boston",
+     "lat": 42.355507599999996,
+     "lng": -71.0565364,
+     "why": "Downtown or Back Bay puts the Freedom Trail, the North End and the T within a short walk, so you need no car and no transfers after check-in.",
+     "name": "Boston",
+     "nights": 2
+    }
+   ],
+   "tradeoffs": {
+    "pros": [],
+    "cons": []
+   },
+   "traitTags": {
+    "budget": 0.4,
+    "crowds": 0.6,
+    "comfort": 0.6,
+    "culture": 0.8,
+    "walkability": 0.9,
+    "food_adventure": 0.6
+   },
+   "highlights": [],
+   "seasonNote": "April in Boston is cool and damp, typically highs around 13 to 15 C and lows near 5 C, with frequent light rain, so pack a waterproof layer. If your weekend includes Patriots' Day (the third Monday, April 19 in 2027), expect marathon-day crowds and street closures.",
+   "exitAirport": "BOS",
+   "entryAirport": "BOS"
+  },
+  "items": [
+   {
+    "id": "entry",
+    "cost": null,
+    "title": "Photo ID for the flight · REAL ID or passport",
+    "choice": null,
+    "detail": "Every adult (18 and older) needs a REAL ID-compliant driver's license or state ID, or another TSA-accepted ID such as a U.S. passport, to clear the checkpoint. A standard non-REAL ID license will not work, and a temporary paper license is not accepted. Without an acceptable ID you can pay TSA's $45 ConfirmID fee, but TSA treats that as a backup only.",
+    "choices": [
+     "done"
+    ],
+    "sources": [
+     {
+      "url": "https://www.tsa.gov/travel/security-screening/identification",
+      "title": "TSA: Acceptable Identification at the TSA Checkpoint",
+      "retrievedAt": "2026-11-21T23:18:45.806Z"
+     }
+    ],
+    "category": "entry",
+    "deadline": null
+   },
+   {
+    "id": "transport-airport",
+    "cost": 0,
+    "title": "Logan to downtown · free Silver Line SL1 · about 20–30 min",
+    "choice": null,
+    "detail": "Ride the Silver Line SL1 bus from the arrivals level at any Logan terminal; it is free from the airport and runs to South Station, where you can connect to the Red Line. The Blue Line costs $2.40 from the airport shuttle to Airport station, and taxis or rideshares from Logan typically run about $25–$40 plus tip.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://www.mbta.com/destinations/logan-airport",
+      "title": "MBTA: Logan Airport",
+      "retrievedAt": "2026-11-21T23:18:45.806Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": null
+   },
+   {
+    "id": "getting-around-boston",
+    "cost": null,
+    "title": "Getting around Boston",
+    "choice": null,
+    "detail": "Two adults can manage on foot and on the MBTA: the subway (the T), Silver Line buses and the Seaport are all reachable by transit, and the downtown core is compact enough to walk. Use a rideshare app for late evenings or rain; car rental is not needed. Pay for transit with a fare card or the MBTA app, and check the MBTA site for current fares before you travel.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://www.mbta.com/destinations/logan-airport",
+      "title": "MBTA: Logan Airport",
+      "retrievedAt": "2026-11-21T23:18:45.806Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": null
+   },
+   {
+    "id": "packing",
+    "cost": null,
+    "title": "Packing for 4–14 °C and about 11 rain days",
+    "choice": null,
+    "detail": "April in Boston averages highs near 14 °C (57 °F) and lows near 4 °C (39 °F), with rain on roughly 11 of 30 days. Pack layers, a warm jacket for the cool mornings, a compact umbrella or waterproof shell, and comfortable waterproof shoes for walking.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://open-meteo.com/en/docs/historical-weather-api",
+      "title": "Open-Meteo historical weather (Boston, April typical)",
+      "retrievedAt": "2026-11-21T23:18:45.806Z"
+     }
+    ],
+    "category": "packing",
+    "deadline": null
+   }
+  ],
+  "notices": [
+   {
+    "title": "Cool, wet weather expected",
+    "detail": "Typical April conditions in Boston are cool with frequent rain, so plan indoor backups for a rainy day. No forecast is available yet for these dates, so check it closer to departure.",
+    "sources": [
+     {
+      "url": "https://open-meteo.com/en/docs/historical-weather-api",
+      "title": "Open-Meteo historical weather (Boston, April typical)",
+      "retrievedAt": "2026-11-21T23:18:45.806Z"
+     }
+    ],
+    "severity": "info"
+   }
+  ]
+ },
+ "goa": {
+  "brief": {
+   "hard": {
+    "avoid": [],
+    "mustDo": [],
+    "dietary": [],
+    "accessibility": []
+   },
+   "pace": null,
+   "dates": {
+    "end": "2026-12-21",
+    "hint": null,
+    "start": "2026-12-18"
+   },
+   "budget": {
+    "cap": 400,
+    "level": "low",
+    "currency": "USD",
+    "displayCurrency": "INR"
+   },
+   "nights": 3,
+   "origin": {
+    "city": "Mumbai",
+    "airport": "BOM"
+   },
+   "interests": [],
+   "rawPrompt": "Long weekend in Goa from Mumbai in December, two friends, on a budget",
+   "travelers": {
+    "adults": 2,
+    "children": 0
+   },
+   "assumptions": [],
+   "destination": {
+    "query": "Goa",
+    "packId": null,
+    "country": "India"
+   },
+   "passportCountry": "India"
+  },
+  "route": {
+   "kind": "route",
+   "name": "North Beach",
+   "bases": [
+    {
+     "id": "candolim",
+     "lat": 15.5128253,
+     "lng": 73.7688716,
+     "why": "Guesthouses and shacks in the Candolim and Calangute belt are the cheapest beach-side base in Goa, and you can walk to the beach and to cafes without a taxi each time.",
+     "name": "Candolim",
+     "nights": 3
+    }
+   ],
+   "tradeoffs": {
+    "pros": [],
+    "cons": []
+   },
+   "traitTags": {
+    "pace": 0.6,
+    "beach": 0.85,
+    "budget": 0.3,
+    "crowds": 0.75,
+    "nightlife": 0.8,
+    "walkability": 0.45
+   },
+   "highlights": [],
+   "seasonNote": "December is the driest month, with highs around 30 to 32 C, nights around 20 C, almost no rain and calm seas, but the north is at its busiest from about 20 December to New Year's Day.",
+   "exitAirport": "GOX",
+   "entryAirport": "GOX"
+  },
+  "items": [
+   {
+    "id": "domestic-id",
+    "cost": 0,
+    "title": "Domestic flight ID · carry one original government photo ID",
+    "choice": null,
+    "detail": "No passport is needed for a domestic flight. Carry one original government photo ID whose name matches the booking, such as Aadhaar, PAN, driving licence or voter ID, and keep your boarding pass ready. Photocopies and phone screenshots are generally not accepted at security.",
+    "choices": [
+     "done"
+    ],
+    "sources": [
+     {
+      "url": "https://www.allianceair.in/travel",
+      "title": "Alliance Air - BCAS approved photo ID list",
+      "retrievedAt": "2026-11-21T23:13:59.069Z"
+     }
+    ],
+    "category": "entry",
+    "deadline": null
+   },
+   {
+    "id": "getting-around-candolim",
+    "cost": null,
+    "title": "Getting around Candolim · airport bus or prepaid taxi, about 1 hour",
+    "choice": null,
+    "detail": "Mopa (GOX) is about 30 km from Candolim. The KTCL airport bus to Calangute costs about Rs 200 per person and takes around an hour, then Candolim is a 5 km taxi or auto ride. Two adults should pre-book or take a prepaid taxi from the airport, about Rs 1,100 to 1,500 for the whole car, since the bus runs only between 6 am and 4 pm from Calangute to Mopa and the last bus from Mapusa leaves at 7:15 pm. Within Candolim, walk or use autos and app cabs; scooter rental is common for short hops.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://traveltriangle.com/goa-tourism/places-to-visit/candolim-beach/how-to-reach",
+      "title": "TravelTriangle - how to reach Candolim",
+      "retrievedAt": "2026-11-21T23:13:59.069Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": null
+   },
+   {
+    "id": "packing",
+    "cost": 0,
+    "title": "Packing · light cottons, sun protection, one light layer",
+    "choice": null,
+    "detail": "Expect highs near 32 C and lows around 22 C in December, with about two rain days over the month, so light cotton clothing, a hat and high-SPF sunscreen cover most of the trip. Bring a light layer for evenings and air-conditioned transport, and a swimsuit for the beach. Pack a small umbrella or rain jacket only as a backup.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://open-meteo.com/en/docs/historical-weather-api",
+      "title": "Open-Meteo historical weather data for Candolim",
+      "retrievedAt": "2026-11-21T23:13:59.069Z"
+     }
+    ],
+    "category": "packing",
+    "deadline": null
+   },
+   {
+    "id": "book-ahead",
+    "cost": null,
+    "title": "Book ahead · flights and beach-side rooms for 18 to 21 Dec",
+    "choice": null,
+    "detail": "December is peak season in Goa, so book the Mumbai to Goa flight and the three Candolim nights early, and confirm the hotel's airport pickup if you want one. Check that your return flight from GOX is on the same day you leave, since the airport bus schedule is limited.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://traveltriangle.com/goa-tourism/places-to-visit/candolim-beach/how-to-reach",
+      "title": "TravelTriangle - how to reach Candolim",
+      "retrievedAt": "2026-11-21T23:13:59.069Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": "2026-12-01"
+   },
+   {
+    "id": "money",
+    "cost": null,
+    "title": "Payments · rupees in cash for autos and shacks, cards at hotels",
+    "choice": null,
+    "detail": "Taxi and auto fares from Mopa are quoted in rupees, so agree the fare or use a prepaid counter before you leave the terminal. Carry some cash for beach shacks, autos and small vendors, and use cards or UPI at larger hotels and restaurants.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://traveltriangle.com/goa-tourism/places-to-visit/candolim-beach/how-to-reach",
+      "title": "TravelTriangle - how to reach Candolim",
+      "retrievedAt": "2026-11-21T23:13:59.069Z"
+     }
+    ],
+    "category": "money",
+    "deadline": null
+   }
+  ],
+  "notices": [
+   {
+    "title": "Dates clear of Christmas and New Year",
+    "detail": "Your stay runs from 18 to 21 December, so it ends before the Christmas and New Year peak. Goa is still busy in December, so prices and seats sell out faster than in the off-season.",
+    "sources": [],
+    "severity": "info"
+   }
+  ]
+ },
+ "goaFamily": {
+  "brief": {
+   "hard": {
+    "avoid": [
+     "flying"
+    ],
+    "mustDo": [],
+    "dietary": [],
+    "accessibility": []
+   },
+   "pace": null,
+   "dates": {
+    "end": "2027-01-19",
+    "hint": null,
+    "start": "2027-01-15"
+   },
+   "budget": {
+    "cap": 1300,
+    "level": "mid",
+    "currency": "USD",
+    "displayCurrency": "INR"
+   },
+   "nights": 4,
+   "origin": {
+    "city": "Mumbai",
+    "airport": "BOM"
+   },
+   "interests": [],
+   "rawPrompt": "Mumbai to Goa for 4 nights in January with our two kids (6 and 9), mid budget, we would rather not fly",
+   "travelers": {
+    "adults": 2,
+    "children": 2
+   },
+   "assumptions": [],
+   "destination": {
+    "query": "Goa",
+    "packId": null,
+    "country": "India"
+   },
+   "passportCountry": "India"
+  },
+  "route": {
+   "kind": "route",
+   "name": "North Goa",
+   "bases": [
+    {
+     "id": "candolim",
+     "lat": 15.5128253,
+     "lng": 73.7688716,
+     "why": "A beach-side base near Sinquerim and Baga with restaurants, supermarkets and pools, so the kids have a beach and a pool without a second move.",
+     "name": "Candolim",
+     "nights": 4
+    }
+   ],
+   "tradeoffs": {
+    "pros": [],
+    "cons": []
+   },
+   "traitTags": {
+    "pace": 0.2,
+    "beach": 0.85,
+    "budget": 0.4,
+    "crowds": 0.4,
+    "comfort": 0.6,
+    "culture": 0.3,
+    "nightlife": 0.4,
+    "walkability": 0.4
+   },
+   "highlights": [],
+   "seasonNote": "January is dry season in Goa, with highs around 31°C, evenings near 18-20°C and almost no rain, so beach days and outdoor pools work well.",
+   "exitAirport": "MAO",
+   "entryAirport": "GOI"
+  },
+  "items": [
+   {
+    "id": "entry",
+    "cost": 0,
+    "title": "Indian photo ID for domestic flight · no passport needed",
+    "choice": null,
+    "detail": "Carry one original government-issued photo ID that matches the name on your ticket, plus your boarding pass; the children need no ID of their own if they travel with an adult, but carry their birth certificate for age proof. Accepted IDs include Aadhaar (physical, e-Aadhaar or m-Aadhaar), driving licence, voter ID, PAN card and passport. Check the list on your airline's page before you leave.",
+    "choices": [
+     "done"
+    ],
+    "sources": [
+     {
+      "url": "https://www.allianceair.in/travel",
+      "title": "Alliance Air – BCAS approved photo ID list",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "category": "entry",
+    "deadline": null
+   },
+   {
+    "id": "transport-airport",
+    "cost": 14,
+    "title": "Mopa airport to Candolim · about 1 hour · about ₹1,100–1,500 by taxi",
+    "choice": null,
+    "detail": "Manohar International Airport at Mopa is about 30 km from Candolim and the nearest airport, though the bus is cheaper (about ₹200 per person, roughly every few hours, with a stop at Mapusa). Pre-book a sedan or SUV for four people with your name and a fixed fare, because the KTCL airport buses stop running in the late afternoon and early evening. Land before the last bus if you want the bus.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://www.taxibazaar.in/manohar-airport-taxi-guide.php",
+      "title": "TaxiBazaar – Manohar Airport taxi guide",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": null
+   },
+   {
+    "id": "getting-around-candolim",
+    "cost": null,
+    "title": "Getting around Candolim",
+    "choice": null,
+    "detail": "Candolim's beach strip and nearby shacks are walkable, but Calangute and Mapusa are a short taxi, auto or scooter ride away. With two adults and two children, a pre-booked car or a hired car for a day is easier than several autos; app cabs such as Uber, Ola or Rapido operate in North Goa, and the GoaMiles app is an option for fixed-fare taxis. Scooter hire is the usual choice for solo travellers, but with children it is safer to hire a car or taxi for the longer trips.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://www.taxibazaar.in/manohar-airport-taxi-guide.php",
+      "title": "TaxiBazaar – Manohar Airport taxi guide",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "category": "transport",
+    "deadline": null
+   },
+   {
+    "id": "packing",
+    "cost": null,
+    "title": "Light cottons, sun cover, one warm layer for evenings",
+    "choice": null,
+    "detail": "Expect highs around 31°C and lows near 21°C with about two rainy days in a typical January, so pack light cotton or linen clothes, swimwear, a hat and sunscreen. Bring one light jacket or shawl for evenings and boat trips, and sandals plus closed shoes for walking. Rain is unlikely to disrupt the trip, but a small umbrella is useful on the rainy days.",
+    "choices": [],
+    "sources": [
+     {
+      "url": "https://open-meteo.com/en/docs/historical-weather-api",
+      "title": "Open-Meteo historical weather (typical weather pack)",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "category": "packing",
+    "deadline": null
+   },
+   {
+    "id": "insurance",
+    "cost": null,
+    "title": "Travel insurance optional · domestic trip",
+    "choice": null,
+    "detail": "Your health cover at home usually applies within India, and the trip is short and domestic. If you want cover for trip cancellation or medical costs at a Goa clinic, a domestic travel policy for four people is the option to add. Keep a copy of the policy on your phone.",
+    "choices": [
+     "add",
+     "skip"
+    ],
+    "sources": [
+     {
+      "url": "https://www.allianceair.in/travel",
+      "title": "Alliance Air – BCAS approved photo ID list",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "category": "insurance",
+    "deadline": "2027-01-10"
+   }
+  ],
+  "notices": [
+   {
+    "title": "Airport code check: GOI and MAO do not match Goa's airports",
+    "detail": "Your input lists GOI as the arrival airport and MAO as departure. GOI is Dabolim, the older airport in South Goa, while Mopa (Manohar International) is the airport used for Candolim, and MAO is the Madgaon railway station code rather than an airport. Confirm the airport on your booking before you travel, and that the return flight leaves from the same airport you arrive at.",
+    "sources": [
+     {
+      "url": "https://traveltriangle.com/goa-tourism/places-to-visit/candolim-beach/how-to-reach",
+      "title": "TravelTriangle – how to reach Candolim",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "severity": "warning"
+   },
+   {
+    "title": "Your avoid-flying preference",
+    "detail": "Your preference lists flying as something to avoid, but the planned route from Mumbai to Goa is by air. Rail is the alternative to flying between Mumbai and Goa, but the timetable is long, so check train schedules and total travel time with the family before you choose.",
+    "sources": [
+     {
+      "url": "https://traveltriangle.com/goa-tourism/places-to-visit/candolim-beach/how-to-reach",
+      "title": "TravelTriangle – how to reach Candolim",
+      "retrievedAt": "2026-11-21T23:21:41.588Z"
+     }
+    ],
+    "severity": "info"
+   }
+  ]
+ }
+}

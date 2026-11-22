@@ -203,7 +203,7 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(slotOf(v, "days").status).toBe("decided");
     expect(v.map.filter((f) => f.kind === "path" && f.role === "day").length).toBeGreaterThanOrEqual(3);
     expect(v.map.some((f) => f.kind === "pin" && f.role === "activity")).toBe(true);
-    expect(primary(v, "dining").payload.picks).toHaveLength(8);
+    expect(primary(v, "dining").payload.picks).toHaveLength(9); // every lunch and dinner of the plan, the last morning's lunch included
 
     /* 2:48 "Make day 3 slower": only that day re-runs */
     const beforeDays = dayCard.payload.days;
@@ -231,7 +231,7 @@ describe("guided journey: Vietnam, 4 nights", () => {
 
     /* 3:10 Food and logistics */
     const dining = primary(v, "dining");
-    expect(dining.payload.summary).toContain("8 places");
+    expect(dining.payload.summary).toContain("9 places");
     await act(tripId, { type: "accept", cardId: dining.id });
     v = await view(tripId);
     const checklist = primary(v, "checklist");
@@ -266,7 +266,8 @@ describe("guided journey: Vietnam, 4 nights", () => {
     expect(review.payload.findings.filter((f) => !f.id.startsWith("code:")).map((f) => f.severity)).toEqual(["warning"]);
     expect(review.payload.findings.filter((f) => f.id.startsWith("code:")).every((f) => f.severity !== "blocker")).toBe(true);
     const dayCosts = afterDays.flatMap((d) => d.items).reduce((a, i) => a + (i.cost ?? 0), 0);
-    const expectedTotal = 1120 + 78 * 3 + stayTotal + dayCosts + 8 * 10 + 21 + 25;
+    // Dining: four lunches at 6 and four dinners at 14 on the first four days, plus the last morning's lunch (6).
+    const expectedTotal = 1120 + 78 * 3 + stayTotal + dayCosts + 8 * 10 + 6 + 21 + 25;
     expect(review.payload.budget.total).toBeCloseTo(expectedTotal, 2);
     expect(v.budget.total).toBeCloseTo(expectedTotal, 2);
     expect(v.budget.total).toBeLessThanOrEqual(v.budget.cap ?? 0);

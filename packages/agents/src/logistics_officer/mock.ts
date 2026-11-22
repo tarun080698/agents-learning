@@ -6,6 +6,7 @@ import { resolvePack } from "../shared/pack";
 import { DEMO, demoPlaceName, demoSource } from "../shared/demo";
 import { source } from "../shared/text";
 import type { MockFn } from "../shared/types";
+import { fitChecklist, isGround, travelOf } from "./way";
 
 type Notice = { severity: "info" | "warning" | "critical"; title: string; detail: string; sources: Source[] };
 
@@ -74,7 +75,17 @@ export const mock: MockFn<"logistics_officer"> = (input) => {
     const homeCountry = AIRPORTS[(brief.origin?.airport ?? "").toUpperCase()]?.country ?? null;
     const awayCountry = AIRPORTS[route.entryAirport.toUpperCase()]?.country ?? locatePlace(brief.destination?.query ?? "")?.country ?? null;
     const domestic = !!homeCountry && homeCountry === awayCountry;
-    if (domestic) {
+    const way = travelOf(input);
+    if (domestic && isGround(way)) {
+      // No flight on this trip: the list is about the train, coach, ferry or car, and the terminals it really uses.
+      const word = way.in.mode === "drive" ? "drive" : way.in.mode;
+      items.push(
+        ...(way.in.mode === "drive" ? [] : [{ id: "id-check", category: "entry" as const, title: `Photo ID for the ${word}`, detail: `${DEMO}: a domestic trip, so no passport control. Carry the original photo ID you booked with; the ${word} operator can ask for it on board.`, deadline: start ? addDays(start, -7) : null, cost: null, choices: ["remind" as const, "done" as const], choice: null, sources: [demo] }]),
+        { id: "book-seats", category: "transport", title: way.in.mode === "drive" ? `Parking in ${city}` : `Book the ${word} seats early`, detail: way.in.mode === "drive" ? `${DEMO}: check that your stay has parking and what it costs per night.` : `${DEMO}: reserved seats for these dates can sell out. Nothing was looked up for ${way.in.name}.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
+        { id: "insurance", category: "insurance", title: "Trip cancellation cover", detail: `${DEMO}: optional for a short domestic trip. Useful if the tickets or the stay are non-refundable.`, deadline: start, cost: 25, choices: ["add", "skip"], choice: null, sources: [demo] },
+        { id: "packing", category: "packing", title: start ? `Packing for ${monthName(monthOf(start))} in ${city}` : `Packing for ${city}`, detail: `${DEMO}: check the forecast a few days ahead. The weather for these dates was not looked up.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
+      );
+    } else if (domestic) {
       items.push(
         { id: "id-check", category: "entry", title: "Photo ID for the flight", detail: `${DEMO}: a domestic trip, so no passport control. Check that the ID you fly with is valid and accepted for air travel.`, deadline: start ? addDays(start, -7) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [demo] },
         { id: "airport-transfer", category: "transport", title: `Getting from ${route.entryAirport} into ${city}`, detail: `${DEMO}: decide between public transport and a taxi before you land. Nothing was looked up for this airport.`, deadline: null, cost: null, choices: [], choice: null, sources: [demo] },
@@ -92,8 +103,10 @@ export const mock: MockFn<"logistics_officer"> = (input) => {
     }
   }
 
+  // The same check the real agent runs: nothing about flying on a trip with no flight, the real terminal's ride added.
+  const fitted = fitChecklist(items, notices, input, items[0]?.sources.slice(0, 1) ?? []);
   return {
-    output: { items, notices },
+    output: { items: fitted.items, notices: fitted.notices },
     notes: [`checking entry rules for ${passport} passports`, "looking at holidays around your dates", "building the before-you-go list"],
   };
 };

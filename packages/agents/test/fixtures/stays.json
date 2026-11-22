@@ -1,0 +1,321 @@
+{
+ "bali": [
+  {
+   "brief": {
+    "hard": {
+     "avoid": [],
+     "mustDo": [],
+     "dietary": [],
+     "accessibility": []
+    },
+    "pace": "relaxed",
+    "dates": {
+     "end": "2027-07-10",
+     "hint": null,
+     "start": "2027-07-03"
+    },
+    "budget": {
+     "cap": 7000,
+     "level": "mid",
+     "currency": "USD",
+     "displayCurrency": "AUD"
+    },
+    "nights": 7,
+    "origin": {
+     "city": "Sydney",
+     "airport": "SYD"
+    },
+    "interests": [
+     "beach"
+    ],
+    "rawPrompt": "A week at the beach in Bali for a family of four from Sydney in July, kids are 6 and 9, keep it easy",
+    "travelers": {
+     "adults": 2,
+     "children": 2
+    },
+    "assumptions": [],
+    "destination": {
+     "query": "Bali",
+     "packId": null,
+     "country": "Indonesia"
+    },
+    "passportCountry": "Australia"
+   },
+   "constraints": [],
+   "candidates": [
+    {
+     "id": "stay-sanur-prama-sanur-beach-hotel-bali",
+     "data": {
+      "lat": -8.7094494,
+      "lng": 115.25646569999998,
+      "area": "Sanur Beach (Jalan Cemara)",
+      "kind": "stay",
+      "name": "Prama Sanur Beach Hotel Bali",
+      "facts": [
+       "Beachfront property on Jalan Cemara with a sandy beach frontage and open-air dining",
+       "Outdoor pools for adults and separate kids' pools, which suits children aged 6 and 9",
+       "Ask at booking for a family room or two adjoining rooms; the sources do not confirm which is available",
+       "Estimated $176-$288 a night for a family room or two rooms for your party (about 1.6 times the double rate, typical for this kind of place in Sanur Beach (Jalan Cemara) on these dates); ask for connecting rooms and check the live rate when booking"
+      ],
+      "price": {
+       "basis": "per_night",
+       "amount": 224,
+       "currency": "USD",
+       "checkedAt": "2026-11-21T23:09:29.775Z",
+       "freshness": "estimate"
+      },
+      "baseId": "sanur",
+      "photos": [],
+      "rating": 4.4,
+      "placeId": "ChIJl9NSoZVB0i0RmkW-5nyvEDI",
+      "traitTags": {
+       "beach": 0.8,
+       "budget": 0.4,
+       "crowds": 0.4,
+       "comfort": 0.6,
+       "walkability": 0.5
+      },
+      "bookingUrl": "http://pramahotels.com/",
+      "reviewCount": 5977,
+      "walkMinToCenter": 26
+     },
+     "title": "Prama Sanur Beach Hotel Bali",
+     "sources": [
+      {
+       "url": "https://maps.google.com/?cid=3607576252505802138&g_mp=Cidnb29nbGUubWFwcy5wbGFjZXMudjEuUGxhY2VzLlNlYXJjaFRleHQQAhgEIAA",
+       "title": "Prama Sanur Beach Hotel Bali on Google Maps",
+       "retrievedAt": "2026-11-21T23:09:29.775Z"
+      }
+     ]
+    },
+    {
+     "id": "stay-sanur-mercure-resort-sanur",
+     "data": {
+      "lat": -8.7093075,
+      "lng": 115.25406339999998,
+      "area": "Sanur Beach (Jalan Mertasari)",
+      "kind": "stay",
+      "name": "Mercure Resort Sanur",
+      "facts": [
+       "Connecting rooms are available, so the family can sleep in two rooms with a door between them",
+       "Private beach with loungers, two outdoor pools and a free children's club",
+       "Hotel has a 24-hour front desk and free area shuttle; check-in 2 PM",
+       "Estimated $105-$165 a night, typical for this kind of place in Sanur Beach (Jalan Mertasari) on these dates; check the live rate before booking"
+      ],
+      "price": {
+       "basis": "per_night",
+       "amount": 130,
+       "currency": "USD",
+       "checkedAt": "2026-11-21T23:09:29.775Z",
+       "freshness": "estimate"
+      },
+      "baseId": "sanur",
+      "photos": [],
+      "rating": 4.6,
+      "placeId": "ChIJmzm6KBhE0i0Rd5gcl0xg6MY",
+      "traitTags": {
+       "beach": 0.8,
+       "budget": 0.4,
+       "crowds": 0.4,
+       "comfort": 0.6,
+       "walkability": 0.4
+      },
+      "bookingUrl": "https://all.accor.com/lien_externe.svlt?goto=fiche_hotel&code_hotel=5474&merchantid=seo-maps-ID-5474&sourceid=aw-cen&utm_medium=seo%20maps&utm_source=google%20Maps&utm_campaign=seo%20maps",
+      "reviewCount": 6404,
+      "walkMinToCenter": 29
+     },
+     "title": "Mercure Resort Sanur",
+     "sources": [
+      {
+       "url": "https://maps.google.com/?cid=14332811696175618167&g_mp=Cidnb29nbGUubWFwcy5wbGFjZXMudjEuUGxhY2VzLlNlYXJjaFRleHQQAhgEIAA",
+       "title": "Mercure Resort Sanur on Google Maps",
+       "retrievedAt": "2026-11-21T23:09:29.775Z"
+      }
+     ]
+    },
+    {
+     "id": "stay-sanur-sanur-resort-watujimbar",
+     "data": {
+      "lat": -8.6914616,
+      "lng": 115.2627412,
+      "area": "Sanur Beach (Watujimbar)",
+      "kind": "stay",
+      "name": "Sanur Resort Watujimbar",
+      "facts": [
+       "Large, established resort with a casual restaurant, a spa and an outdoor pool",
+       "Relaxed setting a short walk from the Sanur beachfront; more inland than the beach hotels",
+       "Family room or two-room arrangement to confirm at booking; sleeping layout not stated in sources",
+       "Estimated $160-$272 a night for a family room or two rooms for your party (about 1.6 times the double rate, typical for this kind of place in Sanur Beach (Watujimbar) on these dates); ask for connecting rooms and check the live rate when booking"
+      ],
+      "price": {
+       "basis": "per_night",
+       "amount": 208,
+       "currency": "USD",
+       "checkedAt": "2026-11-21T23:09:29.775Z",
+       "freshness": "estimate"
+      },
+      "baseId": "sanur",
+      "photos": [],
+      "rating": 4.6,
+      "placeId": "ChIJF055MspB0i0RfaTc5owsjJA",
+      "traitTags": {
+       "pace": 0.2,
+       "budget": 0.4,
+       "crowds": 0.6,
+       "comfort": 0.5,
+       "walkability": 0.5
+      },
+      "bookingUrl": "http://sanurresortwatujimbar.com/",
+      "reviewCount": 6098,
+      "walkMinToCenter": 10
+     },
+     "title": "Sanur Resort Watujimbar",
+     "sources": [
+      {
+       "url": "https://maps.google.com/?cid=10415749021881377917&g_mp=Cidnb29nbGUubWFwcy5wbGFjZXMudjEuUGxhY2VzLlNlYXJjaFRleHQQAhgEIAA",
+       "title": "Sanur Resort Watujimbar on Google Maps",
+       "retrievedAt": "2026-11-21T23:09:29.775Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "brief": {
+    "hard": {
+     "avoid": [],
+     "mustDo": [],
+     "dietary": [],
+     "accessibility": []
+    },
+    "pace": "relaxed",
+    "dates": {
+     "end": "2027-07-10",
+     "hint": null,
+     "start": "2027-07-03"
+    },
+    "budget": {
+     "cap": 7000,
+     "level": "mid",
+     "currency": "USD",
+     "displayCurrency": "AUD"
+    },
+    "nights": 7,
+    "origin": {
+     "city": "Sydney",
+     "airport": "SYD"
+    },
+    "interests": [
+     "beach"
+    ],
+    "rawPrompt": "A week at the beach in Bali for a family of four from Sydney in July, kids are 6 and 9, keep it easy",
+    "travelers": {
+     "adults": 2,
+     "children": 2
+    },
+    "assumptions": [],
+    "destination": {
+     "query": "Bali",
+     "packId": null,
+     "country": "Indonesia"
+    },
+    "passportCountry": "Australia"
+   },
+   "constraints": [
+    "must have a pool and a family room or two connecting rooms (compared with Sanur Resort Watujimbar: $208 a night, a 10-minute walk from the centre; offer places that beat it on this)"
+   ],
+   "candidates": [
+    {
+     "id": "stay-sanur-sanur-house",
+     "data": {
+      "lat": -8.690712999999999,
+      "lng": 115.26227259999999,
+      "area": "Sanur (Bumi Ayu, central)",
+      "kind": "stay",
+      "name": "Sanur House",
+      "facts": [
+       "Boutique hotel with an open-air restaurant and a swimming pool",
+       "Central Sanur location, a short walk from the beach area",
+       "Room layout for four is not confirmed; ask for a family room or two connecting rooms when booking",
+       "Estimated $128-$240 a night for a family room or two rooms for your party (about 1.6 times the double rate, typical for this kind of place in Sanur (Bumi Ayu, central) on these dates); ask for connecting rooms and check the live rate when booking"
+      ],
+      "price": {
+       "basis": "per_night",
+       "amount": 176,
+       "currency": "USD",
+       "checkedAt": "2026-11-21T23:10:13.815Z",
+       "freshness": "estimate"
+      },
+      "baseId": "sanur",
+      "photos": [],
+      "rating": 4.7,
+      "placeId": "ChIJZXORRspB0i0RZffC1HHxBG4",
+      "traitTags": {
+       "budget": 0.3,
+       "crowds": 0.4,
+       "comfort": 0.6,
+       "culture": 0.4,
+       "walkability": 0.7
+      },
+      "bookingUrl": "http://www.sanurhouse.com/",
+      "reviewCount": 271,
+      "walkMinToCenter": 10
+     },
+     "title": "Sanur House",
+     "sources": [
+      {
+       "url": "https://maps.google.com/?cid=7927726715282061157&g_mp=Cidnb29nbGUubWFwcy5wbGFjZXMudjEuUGxhY2VzLlNlYXJjaFRleHQQAhgEIAA",
+       "title": "Sanur House on Google Maps",
+       "retrievedAt": "2026-11-21T23:10:13.815Z"
+      }
+     ]
+    },
+    {
+     "id": "stay-sanur-sari-villa-sanur-beach",
+     "data": {
+      "lat": -8.6911732,
+      "lng": 115.26451159999999,
+      "area": "Sanur (beach side, Danau Tamblingan)",
+      "kind": "stay",
+      "name": "Sari Villa Sanur Beach",
+      "facts": [
+       "Streamlined hotel with an outdoor pool, a sundeck and bike rentals",
+       "Close to the beach",
+       "Family room or connecting rooms not confirmed; check before booking",
+       "Estimated $112-$208 a night for a family room or two rooms for your party (about 1.6 times the double rate, typical for this kind of place in Sanur (beach side, Danau Tamblingan) on these dates); ask for connecting rooms and check the live rate when booking"
+      ],
+      "price": {
+       "basis": "per_night",
+       "amount": 152,
+       "currency": "USD",
+       "checkedAt": "2026-11-21T23:10:13.815Z",
+       "freshness": "estimate"
+      },
+      "baseId": "sanur",
+      "photos": [],
+      "rating": 4.2,
+      "placeId": "ChIJ04xCB8tB0i0RNkypUY4ubjo",
+      "traitTags": {
+       "beach": 0.6,
+       "budget": 0.25,
+       "nature": 0.3,
+       "comfort": 0.4,
+       "walkability": 0.6
+      },
+      "bookingUrl": "http://www.sarivilla.com/",
+      "reviewCount": 283,
+      "walkMinToCenter": 9
+     },
+     "title": "Sari Villa Sanur Beach",
+     "sources": [
+      {
+       "url": "https://maps.google.com/?cid=4210353890428275766&g_mp=Cidnb29nbGUubWFwcy5wbGFjZXMudjEuUGxhY2VzLlNlYXJjaFRleHQQAhgEIAA",
+       "title": "Sari Villa Sanur Beach on Google Maps",
+       "retrievedAt": "2026-11-21T23:10:13.815Z"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

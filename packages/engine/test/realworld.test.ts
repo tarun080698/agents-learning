@@ -460,14 +460,14 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     const pool = [{ id: "mag-mile", name: "The Magnificent Mile" }, { id: "skydeck", name: "Skydeck Chicago" }, { id: "park", name: "Millennium Park" }, { id: "sanur", name: "Sanur" }, { id: "sanur-beach", name: "Sanur Beach" }, { id: "garden", name: "Big Garden Corner" }];
     const days = [0, 1, 2, 3, 4, 5].map((index) => ({ index, date: "2027-03-12", baseId: "b", title: "", summary: "", items: [] }));
     // The words the Critic's fix used in the live run that was not honoured.
-    expect(requestedHints("Make day 2 lighter by removing The Magnificent Mile, keeping the river and the towers", days, pool)).toMatchObject({ energyBudgetByDay: { "1": 0.35 }, drop: ["mag-mile"], pin: [] });
+    expect(requestedHints("Make day 2 lighter by removing The Magnificent Mile, keeping the river and the towers", days, pool)).toMatchObject({ energyBudgetByDay: { "1": 0.5 }, drop: ["mag-mile"], pin: [] });
     expect(requestedHints("Remove Sanur from day 2; Move Big Garden Corner to day 6", days, pool)).toEqual({ energyBudgetByDay: {}, drop: ["sanur"], pin: [{ activityId: "garden", dayIndex: 5 }] });
     expect(requestedHints("Skip Sanur Beach on day 3", days, pool).drop).toEqual(["sanur-beach"]);
     expect(requestedHints("Move Skydeck Chicago to day 3 alongside Millennium Park", days, pool).pin.sort((a, b) => a.activityId.localeCompare(b.activityId))).toEqual([{ activityId: "park", dayIndex: 2 }, { activityId: "skydeck", dayIndex: 2 }]);
     // Nothing named, a day that does not exist, or no such verb: nothing is invented.
     // "Lighter" without a name is that day's load, read in code as well (the live Vietnam run ignored it twice).
-    expect(requestedHints("Make day 1 lighter; Make day 4 lighter", days, pool)).toMatchObject({ energyBudgetByDay: { "0": 0.35, "3": 0.35 }, drop: [], pin: [] });
-    expect(requestedHints("Day 3 is too packed", days, pool).energyBudgetByDay).toEqual({ "2": 0.35 });
+    expect(requestedHints("Make day 1 lighter; Make day 4 lighter", days, pool)).toMatchObject({ energyBudgetByDay: { "0": 0.5, "3": 0.5 }, drop: [], pin: [] });
+    expect(requestedHints("Day 3 is too packed", days, pool).energyBudgetByDay).toEqual({ "2": 0.5 });
     expect(requestedHints("Make day 12 lighter", days, pool)).toEqual({ energyBudgetByDay: {}, drop: [], pin: [] });
     expect(requestedHints("Move Skydeck Chicago to day 9", days, pool).pin).toEqual([]);
     expect(requestedHints("I loved Millennium Park last time", days, pool)).toEqual({ energyBudgetByDay: {}, drop: [], pin: [] });
@@ -480,7 +480,7 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     expect(laid?.energyBudgetByDay).toEqual({ "1": 0.5 });
     // A figure the Composer gave that already goes the right way is kept as it is.
     expect(withRequested({ energyBudgetByDay: { "1": 0.2 }, drop: [], pin: [] }, asked)?.energyBudgetByDay).toEqual({ "1": 0.2 });
-    expect(withRequested(null, asked)).toMatchObject({ energyBudgetByDay: { "1": 0.35 }, drop: ["mag-mile"], pin: [] });
+    expect(withRequested(null, asked)).toMatchObject({ energyBudgetByDay: { "1": 0.5 }, drop: ["mag-mile"], pin: [] });
     expect(withRequested(null, { energyBudgetByDay: {}, drop: [], pin: [] })).toBeNull();
   });
 
@@ -684,9 +684,11 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     // The last day: a 15:40 short flight means a meal before leaving, check-out, the ride, the airport over two hours ahead.
     const last = r.days[2]!.items;
     expect(last.some((i) => i.type === "meal")).toBe(true); // the live plan had none: "Depart from FCO" and nothing else
-    expect(last.map((i) => i.id).slice(-3)).toEqual(["d2-checkout", "d2-to-airport", "d2-departure"]);
+    // (Leaving the stay before lunch for a mid-afternoon flight: lunch is at the airport, on the plan, not left to chance.)
+    expect(last.map((i) => i.id).slice(-4)).toEqual(["d2-checkout", "d2-to-airport", "d2-airport-meal", "d2-departure"]);
+    expect(last.find((i) => i.id === "d2-airport-meal")?.title).toBe("Lunch at the airport");
     expect(15 * 60 + 40 - min(last.find((i) => i.id === "d2-to-airport")!.end)).toBeGreaterThanOrEqual(120);
-    for (const i of last.filter((x) => x.type === "activity" || x.type === "meal")) expect(min(i.end)).toBeLessThanOrEqual(min(last.find((x) => x.id === "d2-to-airport")!.start) - 15);
+    for (const i of last.filter((x) => (x.type === "activity" || x.type === "meal") && x.id !== "d2-airport-meal")) expect(min(i.end)).toBeLessThanOrEqual(min(last.find((x) => x.id === "d2-to-airport")!.start) - 15);
 
     expect(longExitNote("Kinosaki Onsen", "KIX", 235)).toBe("Kinosaki Onsen is about 4 h from KIX: on the day you fly home you leave for the airport 7 h before the flight. Ending the trip one night nearer the airport makes that day easier.");
   });
@@ -812,7 +814,9 @@ describe("round two: an afternoon landing, and words that name a place", () => {
     expect(faultsOf(clash, fl, dates, true).map((f) => f.id)).toEqual(["code:overlap"]);
     expect(faultsOf(right.map((d) => (d.index === 1 ? { ...d, date: "2026-12-22" } : d)), fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:dates:blocker"]);
     const open = right.map((d) => (d.index === 0 ? { ...d, items: d.items.map((i) => (i.id === "d0" ? { ...i, title: "Dinner near Ashvem Beach: your pick" } : i)) } : d));
-    expect(faultsOf(open, fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:open-meal:warning"]);
+    // One meal left as "your pick" out of a handful is more than a tenth of them: a fault of the plan, until dining has been looked at again.
+    expect(faultsOf(open, fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:open-meal:blocker"]);
+    expect(faultsOf(open, fl, dates, true, { lookedAgain: true }).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:open-meal:warning"]);
     const bare = right.map((d) => (d.index === 0 ? { ...d, items: d.items.map((i) => (i.id === "d0" ? { ...i, title: "Dinner" } : i)) } : d));
     expect(faultsOf(bare, fl, dates, true).map((f) => `${f.id}:${f.severity}`)).toEqual(["code:bare-meal:blocker"]);
     expect(faultsOf(bare, fl, dates, false)).toEqual([]); // before dining is decided a plain "Dinner" is simply not chosen yet

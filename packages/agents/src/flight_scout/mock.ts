@@ -5,6 +5,8 @@ import { DEMO, demoPlaceName, demoSource } from "../shared/demo";
 import { mockNow } from "../shared/mock";
 import { source } from "../shared/text";
 import type { MockFn } from "../shared/types";
+import { AgentInputError } from "../errors";
+import { mainStation, onlyAllowed } from "./stations";
 
 type Candidate = { id: string; title: string; data: FlightData; sources: Source[] };
 type Leg = FlightData["outbound"];
@@ -170,7 +172,7 @@ function demoCandidates(origin: string, entry: string, exit: string, start: stri
  * Demo ways of getting there other than flying, derived from the pair of places: a believable journey time and fare
  * for the mode over that distance, an ordinary departure, and names that say plainly that nothing was looked up.
  */
-function groundCandidates(modes: TravelMode[], origin: string, entry: string, exit: string, start: string | null, end: string | null, people: number, checkedAt: string, fromCity: string, toCity: string, sources: Candidate["sources"]): Candidate[] {
+function groundCandidates(modes: TravelMode[], origin: string, entry: string, exit: string, start: string | null, end: string | null, people: number, checkedAt: string, fromCity: string, toCity: string, sources: Candidate["sources"], ends: { first: Pt | null; last: Pt | null } = { first: null, last: null }): Candidate[] {
   const home = AIRPORTS[origin], there = AIRPORTS[entry];
   if (!home || !there) return [];
   const km = distanceKm(home, there);
@@ -188,8 +190,12 @@ function groundCandidates(modes: TravelMode[], origin: string, entry: string, ex
     const total = mode === "drive" ? each : Math.round(each * people);
     const station = (city: string): string | null => (mode === "drive" ? null : `${city} ${mode === "train" ? "station" : mode === "coach" ? "coach station" : "ferry terminal"} (${DEMO.toLowerCase()})`);
     const operator = mode === "drive" ? null : `${DEMO} ${mode} operator`;
-    const leg = (from: string, to: string, a: string, b: string, dep: string | null, arr: string | null): Leg => ({
-      from, to, stops: 0, via: [], departLocal: dep, arriveLocal: arr, durationHours: hours, airline: operator, mode, operator, fromStation: station(a), toStation: station(b),
+    // Real terminals where the table knows them (Thivim for Candolim, South Station for Boston), with their positions.
+    const homeSt = mainStation(home, mode), outSt = mainStation(ends.first ?? there, mode), backSt = mainStation(ends.last ?? AIRPORTS[exit] ?? there, mode);
+    const pt = (st: typeof homeSt) => (st ? { lat: st.lat, lng: st.lng } : null);
+    const leg = (from: string, to: string, a: string, b: string, dep: string | null, arr: string | null, sa: typeof homeSt, sb: typeof homeSt): Leg => ({
+      from, to, stops: 0, via: [], departLocal: dep, arriveLocal: arr, durationHours: hours, airline: operator, mode, operator, fromStation: sa?.name ?? station(a), toStation: sb?.name ?? station(b),
+      ...(mode === "drive" ? {} : { fromPoint: pt(sa), toPoint: pt(sb) }),
       frequencyNote: mode === "drive" ? null : `${DEMO}: the timetable was not looked up.`, overnight,
     });
     const Mode = `${mode[0]!.toUpperCase()}${mode.slice(1)}`;
@@ -197,7 +203,7 @@ function groundCandidates(modes: TravelMode[], origin: string, entry: string, ex
       id: `${mode}-${origin}-${entry}-demo`.toLowerCase(), title: `${Mode}${overnight ? ", overnight" : ""} · about ${hours} h · ${DEMO}`,
       data: {
         kind: "flights", summary: `${Mode} · about ${hours} h${mode === "drive" ? " · fuel and tolls for one car" : ""} · ${DEMO}, not a real fare`,
-        outbound: leg(origin, entry, fromCity, toCity, depart, arrive), inbound: leg(exit, origin, toCity, fromCity, backDepart, backDepart ? shiftLocal(backDepart, hours) : null),
+        outbound: leg(origin, entry, fromCity, toCity, depart, arrive, homeSt, outSt), inbound: leg(exit, origin, toCity, fromCity, backDepart, backDepart ? shiftLocal(backDepart, hours) : null, backSt, homeSt),
         price: { amount: total, currency: "USD", basis: "total", freshness: "estimate", checkedAt }, baggageNote: null,
       },
       sources,
@@ -223,12 +229,17 @@ export const mock: MockFn<"flight_scout"> = (input) => {
     : demoCandidates(origin, entry, exit, start, end, paying, checkedAt, demoPlaceName(brief, route));
   // Not every trip is by air: where a train, a coach, the car or a ferry is a sensible way, those lead (or follow) the flights.
   const a = AIRPORTS[origin], b = AIRPORTS[entry];
-  const ways: TravelMode[] = !story && a && b ? candidateModes({ km: distanceKm(a, b), originCountry: a.country, destCountry: b.country, originAirport: origin, destAirport: entry }) : ["flight"];
+  // A list from the engine is hard: only those ways are offered, in that order ("we would rather not fly" has no "flight").
+  const only: TravelMode[] | null = input.modes && input.modes.length > 0 ? input.modes : null;
+  const ways: TravelMode[] = only ?? (!story && a && b ? candidateModes({ km: distanceKm(a, b), originCountry: a.country, destCountry: b.country, originAirport: origin, destAirport: entry }) : ["flight"]);
+  const firstBase = route.bases[0], lastBase = route.bases[route.bases.length - 1];
   if (ways.some((m) => m !== "flight")) {
-    const ground = groundCandidates(ways, origin, entry, exit, start, end, paying, checkedAt, brief.origin?.city ?? a?.city ?? origin, demoPlaceName(brief, route), candidates[0]?.sources ?? []);
+    const ground = groundCandidates(ways, origin, entry, exit, start, end, paying, checkedAt, brief.origin?.city ?? a?.city ?? origin, demoPlaceName(brief, route), candidates[0]?.sources ?? [], { first: firstBase ? { lat: firstBase.lat, lng: firstBase.lng } : null, last: lastBase ? { lat: lastBase.lat, lng: lastBase.lng } : null });
     const flights = ways.includes("flight") ? candidates.slice(0, ways[0] === "flight" ? 3 : 1) : [];
     candidates = ways[0] === "flight" ? [...flights, ...ground] : [...ground, ...flights];
   }
+  candidates = onlyAllowed(candidates, only);
+  if (candidates.length === 0) throw new AgentInputError("flight_scout", `nothing can be offered by ${ways.join(", ")} between ${origin || "home"} and ${entry}`);
 
   // Route facts the engine adds are not traveler wishes.
   const wants = input.constraints.filter((c) => !c.startsWith(ROUTE_CHECK_PREFIX)).join(" ").toLowerCase();

@@ -37,10 +37,10 @@ function distance2(a: { lat: number; lng: number }, b: { lat: number | null; lng
 }
 
 function mealsFor(day: DayPlan, i: number, total: number): DiningPick["meal"][] {
-  if (total === 5) return MEALS_BY_POSITION[i] ?? ["dinner"];
-  if (i === 0) return ["dinner"];
-  if (i === total - 1) return ["breakfast"];
-  return i % 2 === 1 ? ["lunch", "dinner"] : ["lunch"];
+  const usual: DiningPick["meal"][] = total === 5 ? MEALS_BY_POSITION[i] ?? ["dinner"] : i === 0 ? ["dinner"] : i === total - 1 ? ["breakfast"] : i % 2 === 1 ? ["lunch", "dinner"] : ["lunch"];
+  // Every sit-down lunch and dinner the day plan holds gets a table: a demo plan never leaves a meal as "your pick".
+  const onPlan = day.items.filter((it) => it.type === "meal" && !/on the way|at the (airport|station)/i.test(it.title)).map((it) => (/^dinner\b/i.test(it.title) ? "dinner" : /^lunch\b/i.test(it.title) ? "lunch" : null)).filter((m): m is "lunch" | "dinner" => m !== null);
+  return [...new Set<DiningPick["meal"]>([...usual, ...onPlan])];
 }
 
 export const mock: MockFn<"food_scout"> = (input) => {
@@ -76,9 +76,14 @@ export const mock: MockFn<"food_scout"> = (input) => {
         });
       } else if (!SPOTS.some((s) => s.baseId === day.baseId)) {
         const dish = pack?.dishes.find((d) => d.where.toLowerCase().includes(base.name.toLowerCase().split(" ")[0]!)) ?? null;
-        const near = (anchor?.title ?? base.name).replace(/^Demo:\s*/i, "");
+        // The placeholder table is where that meal is eaten: by the place the traveler is at just before it (the stay
+        // after a ride back, the stop before lunch), never across town by the day's first stop.
+        const at = day.items.findIndex((it) => it.type === "meal" && it.title.toLowerCase().startsWith(meal));
+        const prior = (at >= 0 ? day.items.slice(0, at).reverse() : []).find((it) => it.lat !== null && it.lng !== null && it.type !== "arrival") ?? null;
+        const spotAt = prior && prior.lat !== null && prior.lng !== null ? { lat: prior.lat + 0.0006, lng: prior.lng + 0.0006 } : here;
+        const near = ((prior && (prior.type === "activity" || prior.type === "anchor") ? prior.title : null) ?? anchor?.title ?? base.name).replace(/^Demo:\s*/i, "");
         picks.push({
-          id: `dining-day-${day.index + 1}-${meal}`, dayIndex: day.index, meal, name: `Demo ${meal} spot near ${near}`, placeId: null, lat: here.lat, lng: here.lng,
+          id: `dining-day-${day.index + 1}-${meal}`, dayIndex: day.index, meal, name: `Demo ${meal} spot near ${near}`, placeId: null, lat: spotAt.lat, lng: spotAt.lng,
           dish: dish?.name ?? null, why: `${DEMO}: a placeholder for ${meal} close to that day's route. No venue was looked up.${dish ? ` ${dish.note}` : ""}`,
           priceLevel: brief.budget.level === "high" ? "$$$" : brief.budget.level === "low" ? "$" : "$$", estCost: Math.round(DEMO_MEAL_USD[brief.budget.level][meal] * party), needsBooking: false, rating: null, photos: [],
           sources: pack ? sourcesForBase(pack, day.baseId, 1) : [demoSource(base.name, retrievedAt)],

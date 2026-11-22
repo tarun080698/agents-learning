@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RefineOp } from "./domain";
 
 /** Everything the UI (or the Concierge, on the user's behalf) can ask the engine to do. */
 export const Action = z.discriminatedUnion("type", [
@@ -8,7 +9,7 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("duel_pick"), cardId: z.string(), choice: z.enum(["a", "b", "skip"]) }),
   z.object({ type: z.literal("choose"), slotId: z.string(), optionId: z.string(), reason: z.string().optional() }),
   z.object({ type: z.literal("reject"), slotId: z.string(), optionId: z.string(), reason: z.string().optional() }),
-  z.object({ type: z.literal("refine"), slotId: z.string(), text: z.string(), dayIndex: z.number().int().optional() }),
+  z.object({ type: z.literal("refine"), slotId: z.string(), text: z.string(), dayIndex: z.number().int().optional(), /** Optional: the same request as exact operations (a Critic fix button sends the finding's `fix.ops`). */ ops: z.array(RefineOp).optional() }),
   z.object({ type: z.literal("delegate"), slotId: z.string() }), // "You pick"
   z.object({ type: z.literal("express") }), // "Plan it for me": delegate every open slot
   z.object({ type: z.literal("accept"), cardId: z.string() }), // accept a day_plan / dining / checklist card as-is

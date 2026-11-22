@@ -119,7 +119,7 @@ export async function assess(db: Db, persona: Persona, journey: JourneyResult, o
   }
   const failedTasks = facts.tasks.filter((t) => t.status === "failed").map((t) => ({ agent: t.agent, error: t.error }));
   const checks = journey.view
-    ? runChecks({ persona, view: journey.view, dossier: journey.dossier, shared: journey.shared, activities: facts.activities, shareStatus, failedTasks, steps: journey.steps, startedAt: journey.startedAt })
+    ? runChecks({ persona, view: journey.view, dossier: journey.dossier, shared: journey.shared, activities: facts.activities, shareStatus, failedTasks, steps: journey.steps, startedAt: journey.startedAt, timing: { lockMs: journey.timeline.lockMs, thinkMs: journey.timeline.thinkMs, observed: journey.observed === true }, plans: journey.plans })
     : [{ id: "journey", severity: "blocker" as const, pass: false, evidence: journey.error ?? "no trip view" }];
   if (journey.error) checks.unshift({ id: "journey.completed", severity: "blocker", pass: false, evidence: journey.error });
 

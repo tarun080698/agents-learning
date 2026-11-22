@@ -200,9 +200,17 @@ describe("trial checks", () => {
     asked.startedAt = AT;
     asked.steps = [{ atMs: 90_000, kind: "refine", detail: 'days: "No early mornings please"' }];
     expect(failed(asked)).toContain("days.refine_ops_honoured");
-    // Told plainly why: that is honest, and passes.
-    asked.view.feed = [...asked.view.feed, card("m", { type: "message", text: "I could not do all of that: day 2 still starts at 08:00 with Architecture walk (it only happens at that hour, or you put it there yourself)." }, "2026-11-21T06:02:00.000Z")] as never;
+    // A line in passing while the plan is shown as updated is not enough any more (the Chicago trial was told
+    // "I could not do all of that" and handed a plan with Willis Tower still on day 2).
+    const fed = asked.view.feed;
+    asked.view.feed = [...fed, card("m", { type: "message", text: "I could not do all of that: day 2 still starts at 08:00 with Architecture walk (it only happens at that hour, or you put it there yourself)." }, "2026-11-21T06:02:00.000Z")] as never;
+    expect(failed(asked)).toContain("days.refine_ops_honoured");
+    // Put to the traveler as its own note and answered by them: that is honest, and passes.
+    asked.view.feed = [...fed, card("n", { type: "notice", severity: "warning", title: "One change you asked for was not made", detail: "day 2 still starts at 08:00 with Architecture walk.", choices: [{ value: "keep", label: "Keep the plan as it is" }], choice: "keep", sources: [] }, "2026-11-21T06:02:00.000Z")] as never;
     expect(failed(asked)).not.toContain("days.refine_ops_honoured");
+    // Shown and not answered: the request is still open.
+    asked.view.feed = [...fed, card("n", { type: "notice", severity: "warning", title: "One change you asked for was not made", detail: "day 2 still starts at 08:00 with Architecture walk.", choices: [{ value: "keep", label: "Keep the plan as it is" }], choice: null, sources: [] }, "2026-11-21T06:02:00.000Z")] as never;
+    expect(failed(asked)).toContain("days.refine_ops_honoured");
     // And a plan that does start later passes without a word.
     const later = build();
     later.view.feed = [card("dp", { type: "day_plan", title: null, slotId: "days", optionId: "days", days: early, findings: [], accepted: true }, "2026-11-21T06:01:00.000Z")] as never;

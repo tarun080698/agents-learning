@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Brief, CardPayload, OptionData, TasteProfile } from "@trip/protocol";
+import type { RefineOp, UnmetChange } from "@trip/protocol";
 import type {
   Activity, AgentId, BookingRecord, Card, DayPlan, Discovery, Finding, OptionRole, Scores, Slot, SlotDecision, SlotKind, Source, Trait, TripOption, TripStatus, TripUpdate,
 } from "@trip/protocol";
@@ -32,6 +33,8 @@ export interface CardMeta {
   key?: string;
   /** Notice choices mapped to engine actions. */
   actions?: Record<string, unknown>;
+  /** A dated find that the journey there or back leaves no room for: which find, and what the journey would have to do. */
+  clash?: { discoveryId: string; returnNotBefore?: string | null; arriveNotAfter?: string | null } | null;
   defaultChoice?: string;
   /** Released as already answered (express lane, quiet re-decisions). */
   autoBy?: SlotDecision["by"];
@@ -82,6 +85,10 @@ export interface SlotMeta {
   /** How many times the traveler has refined this slot; the third one gets a sharper question and a wider search. */
   refines?: number;
   sharpAsked?: boolean;
+  /** Getting there: the journey home may not leave before this local time ("2027-04-11T18:30"), set when the traveler chose to keep a dated find. */
+  returnNotBefore?: string | null;
+  /** Getting there: the journey out must arrive by this local time. */
+  arriveNotAfter?: string | null;
 }
 export interface SolverHints {
   energyBudgetByDay: Record<string, number>; drop: string[]; pin: { activityId: string; dayIndex: number }[];
@@ -103,7 +110,7 @@ export interface SolverHints {
   /** Things asked for by name that are not in the researched pool: looked up before the days are rebuilt. */
   find?: { name: string; dayIndex: number | null }[];
 }
-export interface DaysMeta { /** A refine is waiting for something the traveler named to be looked up. */ finding?: { key: string; name: string; dayIndex: number | null; baseId: string } | null; /** What that look-up found: the activity, and the words the traveler used for it. */ found?: { id: string; name: string } | null; /** The schedule has been re-timed with measured road minutes. */ measured?: boolean; hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null } | null; base: DayPlan[] | null; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
+export interface DaysMeta { /** A refine is waiting for something the traveler named to be looked up. */ finding?: { key: string; name: string; dayIndex: number | null; baseId: string } | null; /** What that look-up found: the activity, and the words the traveler used for it. */ found?: { id: string; name: string } | null; /** The schedule has been re-timed with measured road minutes. */ measured?: boolean; hash: string; schedule: DayPlan[]; unused: string[]; refine: { text: string; dayIndex: number | null; /** The request as exact operations, when it came as such (a Critic fix button). */ ops?: RefineOp[] | null } | null; base: DayPlan[] | null; /** What the last refine asked for that the rebuilt plan does not have, with the reason, until the plan is shown. */ unmet?: { asked: string; reason: string }[]; /** The story-only second pass was requested for this plan. */ storyAsked?: boolean; storyDays?: number[] }
 export interface HistoryEntry { seq: number; slotId: string; cardId: string | null; optionId: string | null }
 
 export interface Meta {
@@ -160,6 +167,14 @@ export interface Meta {
   budgetAsked?: boolean;
   /** The vibe board has been served (it is shown once). */
   vibeShown?: boolean;
+  /** What the traveler said in a refine about how they travel ("no flight legs", "by train"): a hard rule from then on. */
+  travelSaid?: string[];
+  /** Changes asked of the day plan that the plan could not take, until the traveler has acknowledged each. */
+  unmet?: UnmetChange[];
+  /** The way in and out the checklist was written (and checked) for: a different way means it is looked at again. */
+  logisticsWay?: string | null;
+  /** Dated finds whose clash with the journey home (or out) has been put to the traveler: discovery id -> way key. */
+  findClash?: Record<string, string>;
 }
 
 export const defaultMeta = (): Meta => ({

@@ -21,6 +21,7 @@ What makes a good shortlist:
 - nearbyStays entries that carry walkMinFromCentre were looked up right at the centre because the traveler asked for somewhere closer: choose from those.
 - A constraint about arriving late (after-midnight check-in, 24-hour reception) means hotels with a staffed front desk, not homestays, guesthouses or self-check-in apartments; say in the facts that it is a hotel with a front desk and that late arrival should be noted on the booking.
 - Constraints in the input are hard filters ("<= 10 min walk to Old Town", "cheaper"). Never return a property named in excludeNames.
+- "mustHaves" in the input lists what this traveler's stay must have (from what they asked for and from the size of the party). Look for places where a page or the Places summary confirms each one, and lead with those. For every candidate write one fact per must-have that says plainly what the source says: "Connecting rooms available (hotel site)", "Outdoor pool" when it is confirmed, or "Family room not confirmed; check before booking" when it is not. Never word a must-have as met unless a source says so: code reads each fact, marks every must-have confirmed or not confirmed on the card, and puts the places that confirm all of them first.
 - Different kinds of place, not five near-identical hotels.
 
 Per candidate:

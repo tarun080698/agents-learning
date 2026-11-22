@@ -1,5 +1,5 @@
-import { AIRPORTS, doorToDoorOverheadHours, localTransport, modeOf } from "@trip/knowledge";
-import { packFor } from "./context";
+import { AIRPORTS, MODE_WORD, doorToDoorOverheadHours, fitToWay, localTransport, modeOf, nearestAirport } from "@trip/knowledge";
+import { allActivities, packFor } from "./context";
 import { Brief, Finding } from "@trip/protocol";
 import type { AgentOutput, OptionData, Source } from "@trip/protocol";
 import { reconcileOrigin } from "./airports";
@@ -9,11 +9,13 @@ import { deepMerge, normalizeBrief, refreshTitle, updateBlockers } from "./brief
 import { isMonitorPriceTask, onMonitorPrice } from "./monitor";
 import { buildChecklistCard, buildDiningCard, buildOptionsCard, buildReviewCard, currentBudget, diningSummary, fallbackSource } from "./cards";
 import type { Ranked } from "./contracts";
-import { NARRATE, applyComposer, applyFound, criticDaysKey, fallbackNarrative, finishDays } from "./days";
+import { NARRATE, applyComposer, applyFound, criticDaysKey, exactFindings, fallbackNarrative, finishDays } from "./days";
+import { tripFlightContext, tripModes, wayFacts, wayOf } from "./journey";
 import { EngineError } from "./errors";
-import { checkFlight, flightCheckContext, modesFor, screenFlights } from "./flights";
+import { checkFlight, screenFlights } from "./flights";
 import { clearOptions, decide, emitCard, retireSlotCards, say } from "./ops";
-import { honestRoles, normalizeRoles, rankSlot } from "./ranking";
+import { honestRoles, modeRoles, normalizeRoles, rankSlot } from "./ranking";
+export { modeRoles } from "./ranking";
 import { applyAction } from "./reducer";
 import { chosenOption, curatorKey, kindOf, rejectedNames, routeKey, workingRoute } from "./slots";
 import type { OptionRec, SlotRec, TaskRec, TripState } from "./state";
@@ -146,7 +148,21 @@ function onConcierge(s: TripState, out: AgentOutput<"concierge">): void {
 function onStrategist(s: TripState, task: TaskRec, out: AgentOutput<"strategist">): void {
   const slot = s.slot("route");
   if (!isCurrent(task, slot)) return;
-  const cands: Cand<Extract<OptionData, { kind: "route" }>>[] = out.shapes;
+  // A route's airports are airports the engine knows: a station code or a typo is replaced by the nearest real airport
+  // to the base it serves, so every check downstream is about a real place.
+  const real = (code: string, near: { lat: number; lng: number } | undefined, other: string): string => {
+    const c = code.trim().toUpperCase();
+    if (AIRPORTS[c]) return c;
+    const o = other.trim().toUpperCase();
+    if (AIRPORTS[o] && near && Math.hypot((AIRPORTS[o].lat - near.lat) * 111, (AIRPORTS[o].lng - near.lng) * 111 * Math.cos((near.lat * Math.PI) / 180)) <= 250) return o;
+    return (near ? nearestAirport(near, 400)?.iata : null) ?? c;
+  };
+  const cands: Cand<Extract<OptionData, { kind: "route" }>>[] = out.shapes.map((sh) => {
+    const first = sh.data.bases[0], last = sh.data.bases[sh.data.bases.length - 1];
+    const entry = real(sh.data.entryAirport, first, sh.data.exitAirport);
+    const exit = real(sh.data.exitAirport, last, entry);
+    return entry === sh.data.entryAirport && exit === sh.data.exitAirport ? sh : { ...sh, data: { ...sh.data, entryAirport: entry, exitAirport: exit } };
+  });
   const ranked = normalizeRoles(algos.rankRoutes(cands.map((c) => ({ id: c.id, title: c.title, data: c.data })), { taste: s.taste, brief: s.trip.brief }), out.recommendedId);
   const because = (c: Cand): string => (c.id === out.recommendedId && out.because.trim() ? out.because.trim() : becauseFor(c.data, s.taste));
   const prior = s.slotMeta("route").prior;
@@ -228,16 +244,19 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
   if (kind === "flights" && R) {
     // Sanity checks in code: an itinerary nobody would fly is never ranked, stored or shown.
     const flights = cands.flatMap((c) => (c.data.kind === "flights" ? [{ ...c, data: c.data }] : []));
-    const screen = screenFlights(flights, flightCheckContext(s.trip.brief, R.data));
+    const screen = screenFlights(flights, tripFlightContext(s, R.data));
     if (screen.rejected.length > 0) {
       s.event("flights.rejected", { slotId: slot.slotId, kept: screen.kept.length, rejected: screen.rejected.map((r) => ({ title: r.title, reasons: r.reasons.slice(0, 3) })) });
     }
     if (screen.kept.length === 0) return onFlightsUnusable(s, task, slot, [...new Set(screen.rejected.flatMap((r) => r.reasons))]);
-    cands = withPartyNotes(screen.kept, s.trip.brief);
+    // A journey the traveler asked to be later (or earlier) to keep a dated find: the ones that do it are the ones offered.
+    const meta = s.slotMeta(slot.slotId);
+    const inTime = screen.kept.filter((c) => (!meta.returnNotBefore || (c.data.inbound.departLocal ?? "") >= meta.returnNotBefore) && (!meta.arriveNotAfter || ((c.data.outbound.arriveLocal ?? "9") <= meta.arriveNotAfter)));
+    cands = withPartyNotes(inTime.length > 0 ? inTime : screen.kept, s.trip.brief);
   }
 
-  const scored = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, cands)), cands);
-  const ranked = kind === "flights" && R ? modeRoles(scored, cands, modesFor(flightCheckContext(s.trip.brief, R.data)), s.trip.brief) : scored;
+  const scored = confirmedFirst(honestRoles(normalizeRoles(rankSlot(s, slot.slotId, cands)), cands), cands);
+  const ranked = kind === "flights" && R ? modeRoles(scored, cands, tripModes(s, R.data), s.trip.brief) : scored;
   const because = (c: Cand): string => becauseFor(c.data, s.taste);
   const label = s.slotMeta(slot.slotId).label;
   const prior = s.slotMeta(slot.slotId).prior;
@@ -312,6 +331,21 @@ function onScout(s: TripState, task: TaskRec, raw: Cand[]): void {
 }
 
 /**
+ * A stated must-have decides the recommendation before taste does: when some stays confirm everything the traveler
+ * said they must have (a family room, a pool) and the best fit does not, the best-scored one that does becomes the
+ * best fit, and the other keeps its place below it (shown with its "not confirmed" warning, never as if it were met).
+ */
+export function confirmedFirst(ranked: Ranked[], cands: { id: string; data: OptionData }[]): Ranked[] {
+  const open = (id: string): number => { const d = cands.find((c) => c.id === id)?.data; return d && d.kind === "stay" ? (d.unconfirmed ?? []).length : 0; };
+  const fit = ranked.find((r) => r.role === "best_fit");
+  if (!fit || open(fit.id) === 0) return ranked;
+  const better = ranked.filter((r) => open(r.id) === 0 && cands.find((c) => c.id === r.id)?.data.kind === "stay").sort((a, b) => b.scores.total - a.scores.total)[0];
+  if (!better) return ranked;
+  const freed = better.role;
+  return [{ ...better, role: "best_fit" as const }, ...ranked.filter((r) => r.id !== better.id).map((r) => (r.id === fit.id ? { ...r, role: freed === "best_fit" ? null : freed } : r))];
+}
+
+/**
  * The traveler asked for somewhere closer (or cheaper) than the pick on the table. If the new search found nothing
  * that beats it, the honest answer is the earlier pick itself, said plainly, with the nearest (or cheapest) others
  * beside it; if it found something, the recommendation must be one that really does beat it.
@@ -372,7 +406,7 @@ function onFlightsUnusable(s: TripState, task: TaskRec, slot: SlotRec, reasons: 
     title: "Flights need a second look",
     detail: `Twice in a row, every itinerary the search returned failed the sanity checks for this route.${example} Try again, or book flights yourself and I'll plan around them.`,
     // A decided flight survives a failed re-check only if it still makes sense for the trip as it is now.
-    keepDecision: (o) => { const R = workingRoute(s); return !!R && o.data.kind === "flights" && checkFlight(o.data, flightCheckContext(s.trip.brief, R.data)).ok; },
+    keepDecision: (o) => { const R = workingRoute(s); return !!R && o.data.kind === "flights" && checkFlight(o.data, tripFlightContext(s, R.data)).ok; },
   });
 }
 
@@ -425,31 +459,6 @@ export function withPartyNotes<C extends { id: string; title: string; data: Opti
   });
 }
 
-/**
- * Roles when getting there is not only by air. The best fit is the best-scored option of the most sensible way for
- * this pair (the train before the plane from New York to Boston); the best value is the cheapest for the whole party
- * among the rest, when it really is cheaper (one car for four, the coach for one); the wildcard is the fastest door
- * to door of what is left, by a different way. With only flights on the table the ranking stands as it is.
- */
-export function modeRoles(ranked: Ranked[], cands: { id: string; data: OptionData }[], modes: string[], brief: Brief): Ranked[] {
-  const data = new Map(cands.flatMap((c) => (c.data.kind === "flights" ? [[c.id, c.data] as const] : [])));
-  const modeOfId = (id: string): string => modeOf(data.get(id)?.outbound);
-  if (!ranked.some((r) => modeOfId(r.id) !== "flight")) return ranked;
-  const people = Math.max(1, brief.travelers.adults + brief.travelers.children);
-  const total = (id: string): number => { const d = data.get(id); return d ? (d.price.basis === "per_person" ? d.price.amount * people : d.price.amount) : Number.POSITIVE_INFINITY; };
-  const door = (id: string): number => { const d = data.get(id); return d && d.outbound.durationHours != null ? d.outbound.durationHours + doorToDoorOverheadHours(modeOf(d.outbound)) : Number.POSITIVE_INFINITY; };
-  const first = modes.find((m) => ranked.some((r) => modeOfId(r.id) === m));
-  const fit = ranked.find((r) => modeOfId(r.id) === first) ?? ranked[0];
-  if (!fit) return ranked;
-  const rest = ranked.filter((r) => r.id !== fit.id);
-  const value = [...rest].filter((r) => total(r.id) < total(fit.id) * 0.97).sort((a, b) => total(a.id) - total(b.id) || b.scores.total - a.scores.total)[0];
-  const left = rest.filter((r) => r.id !== value?.id);
-  const other = left.filter((r) => modeOfId(r.id) !== modeOfId(fit.id) && modeOfId(r.id) !== (value ? modeOfId(value.id) : ""));
-  const wild = [...(other.length > 0 ? other : left)].sort((a, b) => door(a.id) - door(b.id) || b.scores.total - a.scores.total)[0];
-  const role = (r: Ranked): Ranked["role"] => (r.id === fit.id ? "best_fit" : r.id === value?.id ? "best_value" : r.id === wild?.id ? "wildcard" : null);
-  return [fit, ...(value ? [value] : []), ...(wild ? [wild] : []), ...ranked.filter((r) => r.id !== fit.id && r.id !== value?.id && r.id !== wild?.id)].map((r) => ({ ...r, role: role(r) }));
-}
-
 /** A short "getting around" line for each base the checklist says nothing about, sized to the party (code and pack, no model). */
 function gettingAround(s: TripState, items: AgentOutput<"logistics_officer">["items"]): AgentOutput<"logistics_officer">["items"] {
   const R = workingRoute(s);
@@ -462,6 +471,10 @@ function gettingAround(s: TripState, items: AgentOutput<"logistics_officer">["it
     const covered = out.some((i) => i.category === "transport" && /getting around|get around|metro|subway|transit|ride-?hail|taxi|tuk|scooter|bike|bus pass|walkable|on foot/i.test(`${i.title} ${i.detail}`) && (R.data.bases.length === 1 || `${i.title} ${i.detail}`.toLowerCase().includes(word)));
     if (covered) continue;
     const t = localTransport(b, country, s.trip.brief.travelers, { transportApps: pack?.practical.transportApps });
+    // The advice names the terminal this trip really uses: an airport run on a trip by train is somebody else's trip.
+    const way = wayOf(s);
+    const run = !way || way.source === "none" ? "the run to and from where you arrive" : way.in.mode === "flight" || way.out.mode === "flight" ? "the airport run" : way.in.mode === "drive" ? "the longer days out" : `the ${way.in.mode === "ferry" ? "ferry terminal" : "station"} run`;
+    t.detail = t.detail.replace(/the airport or station run/g, run);
     const packSources = (pack?.sources ?? []).filter((x) => x.title.toLowerCase().includes(word)).slice(0, 1);
     out.push({
       id: `getting-around-${b.id}`, category: "transport", title: t.title, detail: t.detail, deadline: null, cost: null, choices: [], choice: null,
@@ -471,10 +484,45 @@ function gettingAround(s: TripState, items: AgentOutput<"logistics_officer">["it
   return out;
 }
 
+type Items = AgentOutput<"logistics_officer">["items"];
+const wayKey = (s: TripState): string => { const w = wayOf(s); return w ? `${w.source}:${w.in.mode}:${w.in.name}|${w.out.mode}:${w.out.name}` : "none"; };
+
+/**
+ * A checklist held to the way the traveler actually goes. Nothing is preset (the traveler decides each item). On a
+ * journey with no flight, sentences about flights and airports are taken out, an item that was only about them goes,
+ * and the ride between the real terminal and the stay is stated from the same figures the day plan uses.
+ */
+export function fitChecklist(s: TripState, given: Items): Items {
+  let items: Items = given.map((i) => ({ ...i, choice: null }));
+  const way = wayOf(s);
+  const R = workingRoute(s);
+  if (!way || !R || way.source === "none") return items;
+  const fit = fitToWay(items, wayFacts(s, way));
+  if (fit.removed.length > 0) s.event("logistics.fitted", { removed: fit.removed, mode: way.in.mode });
+  items = fit.items;
+  if (way.in.mode === "flight" && way.out.mode === "flight") return items;
+  const add = (id: string, e: typeof way.in, base: string, toStay: boolean): void => {
+    if (e.mode === "flight" || e.mode === "drive" || !e.name || items.some((i) => i.id === id || (i.category === "transport" && i.title.toLowerCase().includes(e.name.toLowerCase())))) return;
+    const word = MODE_WORD[e.mode];
+    const minutes = e.transferConfirmed && e.transferMin != null ? `about ${e.transferMin} min${e.transferMin > 20 ? " by taxi or a pre-booked car" : " on foot or by a short ride"}` : "transfer time not confirmed";
+    items.push({
+      id, category: "transport", title: toStay ? `${e.name} to ${base} · ${minutes}` : `${base} to ${e.name} · ${minutes}`,
+      detail: `${toStay ? `Your ${word} arrives at ${e.name}${e.timeLocal ? ` at ${e.timeLocal.slice(11, 16)}` : ""}.` : `Your ${word} home leaves from ${e.name}${e.timeLocal ? ` at ${e.timeLocal.slice(11, 16)}` : ""}.`} ${e.transferConfirmed ? `Allow ${e.transferMin} min door to door between the ${e.mode === "ferry" ? "terminal" : "station"} and your stay; agree the fare before you get in.` : `How far ${e.name} is from your stay could not be confirmed: check the distance before you book the ride.`}`,
+      deadline: null, cost: null, choices: [], choice: null, sources: [{ url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.name)}`, title: `${e.name} on Google Maps`, retrievedAt: s.clock() }],
+    });
+  };
+  const first = R.data.bases[0]?.name ?? "your stay";
+  const last = R.data.bases[R.data.bases.length - 1]?.name ?? "your stay";
+  add("arrival-transfer", way.in, first, true);
+  if (way.out.name !== way.in.name || last !== first) add("departure-transfer", way.out, last, false);
+  return items;
+}
+
 function onLogistics(s: TripState, task: TaskRec, given: AgentOutput<"logistics_officer">): void {
   const slot = s.slot("logistics");
   if (!isCurrent(task, slot)) return;
-  const out = { ...given, items: gettingAround(s, given.items) };
+  const out = { ...given, items: gettingAround(s, fitChecklist(s, given.items)) };
+  s.meta.logisticsWay = wayKey(s);
   const prior = s.slotMeta("logistics").prior;
   const old = s.option(prior?.optionId);
   const sources: Source[] = [];
@@ -553,7 +601,9 @@ function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void
   if (task.slotId === "days") {
     const opt = s.optionsOf("days").filter((o) => o.status === "proposed").pop();
     if (!opt || opt.data.kind !== "days" || task.key !== criticDaysKey(opt.data.days)) return;
-    finishDays(s, findings);
+    // Every fix on the days becomes exact operations and is worded from them; a "blocker" the traveler can fix with
+    // one tap is a warning (it does not strand the plan), and the plan's own faults are checked in code.
+    finishDays(s, heldSeverity(exactFindings(findings, opt.data.days, allActivities(s)), s.clock()));
     return;
   }
   const slot = s.slot("review");
@@ -564,7 +614,27 @@ function onCritic(s: TripState, task: TaskRec, out: AgentOutput<"critic">): void
   const insured = items.some((i) => i.category === "insurance" && (i.choice === "add" || i.choice === "done"));
   const entryDone = items.filter((i) => i.category === "entry").every((i) => i.choice === "done") && items.some((i) => i.category === "entry");
   findings = findings.filter((f) => !(f.id === "insurance-skipped" && insured) && !(f.id === "evisa-pending" && entryDone) && f.id !== "over-budget");
-  finishReview(s, slot, findings);
+  const chosenDays = chosenOption(s, "days");
+  finishReview(s, slot, heldSeverity(chosenDays && chosenDays.data.kind === "days" ? exactFindings(findings, chosenDays.data.days, allActivities(s)) : findings, s.clock()));
+}
+
+const TODO = /\b(apply|applied|application|deadline|by (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|before (you|departure|travel)|still to (do|handle|arrange)|not yet (arranged|applied|bought|booked)|pending|remind|e-?visa|visa|insurance|vaccin|permit|passport validity)\b/i;
+/**
+ * What may stop a plan from locking is decided in code (see faults.ts). A Critic "blocker" is kept only when it is
+ * about the plan itself; one that is a to-do with time still to do it (an e-visa to apply for
+ * by a date that has not passed, insurance not yet bought), or anything on the checklist, is a warning: it is said
+ * plainly and never strands the traveler at the last step.
+ */
+export function heldSeverity(findings: Finding[], now: string): Finding[] {
+  const today = now.slice(0, 10);
+  return findings.map((f) => {
+    if (f.severity !== "blocker") return f;
+    const dates = `${f.title} ${f.detail}`.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
+    const overdue = dates.some((d) => d < today) && /\b(deadline|apply|applied|by)\b/i.test(`${f.title} ${f.detail}`);
+    const todo = f.slotId === "logistics" || TODO.test(`${f.id} ${f.title}`);
+    if (todo && !overdue) return { ...f, severity: "warning" as const };
+    return f;
+  });
 }
 
 /** The review card, from the Critic's findings or (with the final review switched off) from the code checks alone. */

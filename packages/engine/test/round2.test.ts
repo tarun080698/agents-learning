@@ -450,7 +450,19 @@ describe("refining the days by operation", () => {
     expect(await acceptOpen(tripId, [])).toBe("day_plan");
   }
   const plan = async (tripId: string) => {
-    const v = await view(tripId);
+    let v = await view(tripId);
+    // A request that could not be carried out in full is never applied quietly: the traveler acknowledges what was
+    // not done ("keep the plan as it is") and takes the plan again, after which nothing blocks the lock.
+    if (slotOf(v, "days").status !== "decided") {
+      expect((v.unmet ?? []).length).toBeGreaterThan(0);
+      const card = primary(v, "day_plan");
+      expect(card.payload.unmet?.length).toBeGreaterThan(0);
+      for (const c of v.feed) if (c.payload.type === "notice" && c.state === "shown" && c.payload.choices.some((x) => x.value === "keep") && c.payload.choice == null) await act(tripId, { type: "notice_choice", cardId: c.id, choice: "keep" });
+      await act(tripId, { type: "accept", cardId: card.id });
+      await runTasks(tripId);
+      v = await view(tripId);
+      expect(v.unmet ?? []).toHaveLength(0);
+    }
     const o = v.options[slotOf(v, "days").decision?.optionId ?? ""];
     if (o?.data.kind !== "days") throw new Error("no decided day plan");
     return { v, days: o.data.days };
@@ -469,6 +481,7 @@ describe("refining the days by operation", () => {
     let p = await plan(tripId);
     expect(slotOf(p.v, "days").status).toBe("decided");
     expect(said(p.v)).toMatch(/I looked for Precious Heritage museum in Hoi An and could not find it/);
+    for (const c of p.v.feed) if (c.payload.type === "notice" && c.state === "shown" && c.payload.choices.length > 0 && c.payload.choice == null) await act(tripId, { type: "notice_choice", cardId: c.id, choice: "keep" });
 
     // Found this time: it joins the pool and lands on the day that was asked for.
     await act(tripId, { type: "refine", slotId: "days", text: "add the Precious Heritage museum to day 2" });

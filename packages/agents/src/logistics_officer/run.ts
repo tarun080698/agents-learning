@@ -9,6 +9,7 @@ import { slug } from "../shared/text";
 import { climateTool, fxRateTool } from "../shared/tools";
 import { SourceLedger, WireSource } from "../shared/wire";
 import { SYSTEM } from "./prompt";
+import { fitChecklist, isGround, travelOf } from "./way";
 
 const Category = z.enum(["entry", "health", "money", "connectivity", "insurance", "transport", "safety", "packing", "etiquette"]);
 const Choice = z.enum(["remind", "add", "skip", "done"]);
@@ -72,7 +73,7 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
   const { brief, route } = input;
   const pack = resolvePack(null, brief, route);
   const start = isIsoDate(brief.dates.start) ? brief.dates.start : null;
-  const end = isIsoDate(brief.dates.end) ? brief.dates.end : start && brief.nights ? addDays(start, brief.nights) : null;
+  const tripEnd = isIsoDate(brief.dates.end) ? brief.dates.end : start && brief.nights ? addDays(start, brief.nights) : null;
   const first = route.bases[0]!;
   // Domestic is decided in code from the airports: same country at both ends means no border is crossed.
   const homeCountry = AIRPORTS[(brief.origin?.airport ?? "").toUpperCase()]?.country ?? null;
@@ -86,13 +87,18 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
   const destName = regionName(destCountry) ?? brief.destination?.country ?? null;
   const countries = [...new Set([destCountry, exitCountry].filter((c): c is string => !!c && c !== homeCountry))].map((c) => regionName(c) ?? c);
   const ledger = new SourceLedger(ctx.now);
+  // How the traveler gets there decides what the list is about: a train trip has no airport, no boarding pass, no TSA.
+  const way = travelOf(input);
+  const byAir = !!way && (way.in.mode === "flight" || way.out.mode === "flight");
+  const ground = isGround(way);
+  const end = (e: NonNullable<typeof way>["in"]) => ({ mode: e.mode, terminal: e.name, timeLocal: e.timeLocal, minutesToStay: e.transferConfirmed ? e.transferMin : null, transferConfirmed: e.transferConfirmed });
   ctx.note(`checking entry rules for ${brief.passportCountry ?? "your"} passport`);
 
   const localCurrency = pack?.practical.currency.match(/\(([A-Z]{3})\)/)?.[1] ?? null;
   // Weather and exchange rate are looked up in code so the model spends its searches on entry rules.
   const [climate, forecast, rate] = await withRunTools(ctx, () => Promise.all([
     start ? weather.climate(first.lat, first.lng, monthOf(start), { signal: ctx.signal }).catch(() => null) : Promise.resolve(null),
-    start && end ? weather.forecast(first.lat, first.lng, start, end, { signal: ctx.signal }).catch(() => null) : Promise.resolve(null),
+    start && tripEnd ? weather.forecast(first.lat, first.lng, start, tripEnd, { signal: ctx.signal }).catch(() => null) : Promise.resolve(null),
     localCurrency ? fx.rate("USD", localCurrency, { signal: ctx.signal }).catch(() => null) : Promise.resolve(null),
   ]));
   if (pack) ledger.allow(pack.sources.map((s) => s.url));
@@ -109,8 +115,11 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
         officialAdvice: domestic ? null : adviceFor(brief.passportCountry ?? homeCountry),
         countriesEntered: domestic ? [] : countries,
         adviceUrl: domestic ? null : adviceUrlFor(brief.passportCountry ?? homeCountry, destName),
-        adviceUrls: domestic ? [] : countries.map((c) => adviceUrlFor(brief.passportCountry ?? homeCountry, c)).filter((u): u is string => !!u), originAirport: brief.origin?.airport ?? null, originCity: brief.origin?.city ?? null,
-        tripStart: start, tripEnd: end, travelMonth: start ? monthName(monthOf(start)) : null, travelers: brief.travelers, arrivalAirport: route.entryAirport, departureAirport: route.exitAirport,
+        adviceUrls: domestic ? [] : countries.map((c) => adviceUrlFor(brief.passportCountry ?? homeCountry, c)).filter((u): u is string => !!u), originCity: brief.origin?.city ?? null, ...(ground ? {} : { originAirport: brief.origin?.airport ?? null }),
+        tripStart: start, tripEnd, travelMonth: start ? monthName(monthOf(start)) : null, travelers: brief.travelers,
+        // The journey that was chosen. With no flight in it the airports are left out entirely, so nothing can be written for them.
+        travel: way ? { decided: way.decided, label: way.label, byAir, noFly: way.noFly, arrive: end(way.in), leave: end(way.out) } : null,
+        ...(ground ? {} : { arrivalAirport: route.entryAirport, departureAirport: route.exitAirport }),
         bases: route.bases.map((b) => ({ name: b.name, nights: b.nights })), hard: brief.hard,
         typicalWeather: climate ? { place: first.name, ...climate } : null, forecast: forecast?.days ?? null, exchangeRate: rate,
       },
@@ -148,8 +157,13 @@ export async function run(input: AgentInput<"logistics_officer">, ctx: RunCtx): 
           deadline: start && addDays(start, -21) > ctx.now.slice(0, 10) ? addDays(start, -21) : null, cost: null, choices: ["remind", "done"], choice: null, sources: [{ url, title, retrievedAt: ctx.now }],
         });
       }
+      // The list is checked against the way in code: whatever cannot be true of this journey is taken out, and the ride
+      // from the real terminal is written from the way's own figures.
+      const fitted = fitChecklist(items, w.notices.slice(0, 3).map((n) => ({ severity: n.severity, title: n.title.trim(), detail: n.detail.trim(), sources: ledger.stamp(n.sources) })), input, packSource ? [packSource] : ledger.consulted(1));
+      if (fitted.removed.length > 0) ctx.note(`rewrote the list for the ${way?.in.mode ?? "journey"}`);
+      items.splice(0, items.length, ...fitted.items);
       if (items.length === 0) throw new Error("No usable items: every item needs at least one source URL from the input or from web_search / web_fetch results in this run.");
-      const notices = w.notices.slice(0, 3).map((n) => ({ severity: n.severity, title: n.title.trim(), detail: n.detail.trim(), sources: ledger.stamp(n.sources) })).filter((n) => n.sources.length > 0 || n.severity === "info");
+      const notices = fitted.notices.filter((n) => n.sources.length > 0 || n.severity === "info");
       return { items, notices };
     },
   });

@@ -8,7 +8,10 @@ import { resolvePack } from "../shared/pack";
 import { normalize, slug } from "../shared/text";
 import { PlaceRegistry, fxRateTool, placeForModel, placesSearchTool } from "../shared/tools";
 import { SourceLedger, WireSource, WireTags, toTraitTags } from "../shared/wire";
+import { UNSURE, applyMusts, confirms, mustHaves } from "./musts";
 import { SYSTEM } from "./prompt";
+
+const ROOM_FOR_PARTY = mustHaves({ constraints: ["family room"], brief: { travelers: { adults: 2, children: 0 } } as AgentInput<"stay_scout">["brief"] })[0]!;
 
 const Wire = z.object({
   areaNote: z.string(),
@@ -20,11 +23,9 @@ const Wire = z.object({
 });
 type Candidate = AgentOutput<"stay_scout">["candidates"][number];
 
-const ROOMY = /\b(family (room|suite|villa)|connecting rooms?|interconnecting|two rooms|2 rooms|suite|villa|apartment|two[- ]bedroom|2[- ]bedroom|sleeps (four|five|six|4|5|6)|quad)\b/i;
-const UNSURE = /\b(confirm|check|ask|verify|whether|unclear|unknown|not (listed|confirmed|stated|shown|sure)|may|might|could|if (they|it|the)|before booking)\b/i;
 /** True when a fact says the place has a room for a family or a group. "Confirm a family room before booking" does not say so. */
 export function sleepsTheParty(facts: string[]): boolean {
-  return facts.some((f) => ROOMY.test(f) && !UNSURE.test(f));
+  return confirms(ROOM_FOR_PARTY, facts) || facts.some((f) => /\b(suite|villa|apartment|two rooms|2 rooms)\b/i.test(f) && !UNSURE.test(f));
 }
 
 export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise<AgentOutput<"stay_scout">> {
@@ -73,6 +74,8 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
     }
   }
   const excluded = input.excludeNames.map(normalize).filter(Boolean);
+  // What this traveler's stay must have, decided in code; each candidate is checked against it after the model answers.
+  const musts = mustHaves(input);
   const toOutput = (w: z.infer<typeof Wire>): AgentOutput<"stay_scout"> => {
     const candidates: Candidate[] = [];
     const unknown: string[] = [];
@@ -139,7 +142,7 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
       checkIn: input.checkIn, checkOut: input.checkOut, checkInWeekday: weekdayName(input.checkIn), nights: base.nights, budgetPerNightUsd: budgetPerNight, budgetLevel: brief.budget.level, request: brief.rawPrompt,
       travelers: brief.travelers, pace: brief.pace, interests: brief.interests, hard: brief.hard,
       taste: Object.fromEntries(Object.entries(input.taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
-      constraints: input.constraints, excludeNames: input.excludeNames, nearbyStays: nearby,
+      constraints: input.constraints, mustHaves: musts.map((m) => m.label), excludeNames: input.excludeNames, nearbyStays: nearby,
     }),
   });
 
@@ -184,5 +187,8 @@ export async function run(input: AgentInput<"stay_scout">, ctx: RunCtx): Promise
     const affordable = out.candidates.filter((c) => c.data.price.amount <= budgetPerNight.max * 1.5);
     if (affordable.length > 0) out.candidates = affordable;
   }
+  // Must-haves are confirmed per place from its facts and its Places summary, never assumed; the places that confirm
+  // all of them come first and the others say what is not confirmed.
+  out.candidates = applyMusts(out.candidates, musts, (c) => { const p = registry.get(c.data.placeId); return p?.editorialSummary ? [p.editorialSummary] : []; });
   return out;
 }

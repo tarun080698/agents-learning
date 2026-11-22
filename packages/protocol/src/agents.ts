@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Action } from "./actions";
-import { DiningCandidate, SignatureDish,
+import { DiningCandidate, SignatureDish, RefineOp, TravelModeZ, Way,
   Activity, Assumption, Base, Blocker, Booking, Brief, ChecklistItem, DayPlan, DiningPick, Finding, FlightData,
   LatLng, Price, RouteData, Source, StayData, TasteProfile, Trait, TraitTags,
 } from "./domain";
@@ -43,7 +43,11 @@ export const StrategistOut = z.object({
 });
 
 /* ---- scouts ---- */
-export const FlightScoutIn = z.object({ brief: Brief, route: RouteData, constraints: z.array(z.string()).default([]) });
+export const FlightScoutIn = z.object({
+  brief: Brief, route: RouteData, constraints: z.array(z.string()).default([]),
+  /** Optional: the only ways of travelling that may be offered, best first (no "flight" when the traveler will not fly). Hard: anything else is thrown out in code. */
+  modes: z.array(TravelModeZ).optional(),
+});
 export const FlightScoutOut = z.object({
   candidates: z.array(z.object({ id: z.string(), title: z.string(), data: FlightData, sources: z.array(Source).min(1) })).min(1).max(8),
 });
@@ -69,7 +73,11 @@ export const ExperienceCuratorOut = z.object({ activities: z.array(Activity).min
 export const FoodScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, days: z.array(DayPlan) });
 export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string(), pool: z.array(DiningCandidate).optional(), /** Optional: the destination's signature dishes and the picked place each is eaten at (null when no meal could hold it). */ signatureDishes: z.array(SignatureDish).optional() });
 
-export const LogisticsOfficerIn = z.object({ brief: Brief, route: RouteData });
+export const LogisticsOfficerIn = z.object({
+  brief: Brief, route: RouteData,
+  /** Optional: how the traveler gets there and back (mode, terminals, times). The checklist is written for this and checked against it in code. */
+  travel: Way.nullable().optional(),
+});
 export const LogisticsOfficerOut = z.object({
   items: z.array(ChecklistItem).min(1),
   notices: z.array(z.object({ severity: z.enum(["info", "warning", "critical"]), title: z.string(), detail: z.string(), sources: z.array(Source).default([]) })).default([]),
@@ -81,19 +89,13 @@ export const Discovery = z.object({
   location: LatLng.nullable().default(null), price: Price.nullable().default(null), traitTags: TraitTags, sources: z.array(Source).min(1),
   /** Optional: when it actually happens ("10:00"-"12:00" for a parade, "17:30"-"21:30" for a nightly ritual), so it is scheduled then. */
   openHours: z.object({ open: z.string(), close: z.string() }).nullable().optional(),
+  /** Optional: the one date it happens on ("2027-04-11") when it is a dated event. It is then planned on that date or not at all. */
+  date: z.string().nullable().optional(),
 });
 export type Discovery = z.infer<typeof Discovery>;
 export const DiscoveryScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData });
 export const DiscoveryScoutOut = z.object({ discoveries: z.array(Discovery).max(3) });
 
-/** One thing a refine of the day plan asks for. `target` and `with` are activity ids or names; `dayIndex` is 0-based. */
-export const RefineOp = z.object({
-  op: z.enum(["swap", "add", "start_later", "earlier_nights", "less_walking", "more_walking", "more_food", "more_time"]),
-  target: z.string().nullable().default(null),
-  with: z.string().nullable().default(null),
-  dayIndex: z.number().int().nullable().default(null),
-});
-export type RefineOp = z.infer<typeof RefineOp>;
 
 /* ---- composer: narrate + adjust the solver's schedule ---- */
 export const ComposerIn = z.object({
@@ -120,6 +122,8 @@ export const CriticIn = z.object({
   brief: Brief, route: RouteData, flights: FlightData.nullable(), stays: z.array(StayData), days: z.array(DayPlan),
   dining: z.array(DiningPick), logistics: z.array(ChecklistItem), budget: z.object({ total: z.number(), cap: z.number().nullable() }),
   scope: z.enum(["days", "final"]),
+  /** Optional: how the traveler gets there and back, so the plan is checked against the way that was chosen. */
+  way: Way.nullable().optional(),
 });
 export const CriticOut = z.object({ findings: z.array(Finding) });
 

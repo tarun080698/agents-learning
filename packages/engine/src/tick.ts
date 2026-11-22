@@ -1,4 +1,4 @@
-import { currentBudget } from "./cards";
+import { currentBudget, refreshReview } from "./cards";
 import { refreshTitle } from "./brief";
 import type { Db } from "./contracts";
 import type { Tx } from "./db";
@@ -41,6 +41,13 @@ export async function settle(s: TripState, tx: Tx): Promise<void> {
   const required = s.slots.filter((x) => x.required);
   s.trip.progress = { required: required.length, decided: required.filter((x) => isSettled(x)).length };
   for (const c of s.cards) if (c.payload.type === "review" && (c.state === "shown" || c.state === "candidate")) c.payload.budget = currentBudget(s);
+  refreshReview(s);
+  // The day-plan card on screen carries what is still unanswered about the last request, and nothing that has been answered.
+  for (const c of s.cards) {
+    if (c.payload.type !== "day_plan" || (c.state !== "shown" && c.state !== "candidate")) continue;
+    const open = (s.meta.unmet ?? []).filter((u) => !u.acknowledged);
+    if (open.length > 0) c.payload.unmet = open; else delete c.payload.unmet;
+  }
   if (s.meta.intakeDone) refreshTitle(s);
   // After the lock the status follows the bookings and the calendar; a debrief card may be released by it.
   applyLifecycle(s);

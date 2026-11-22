@@ -123,13 +123,13 @@ describe("mock trips that are not by air", () => {
     const train = t.flights.candidates[0]!;
     expect(train.title).toMatch(/^Train .*Demo data/);
     expect(train.data.outbound).toMatchObject({ from: "JFK", to: "BOS", stops: 0, via: [] });
-    expect(train.data.outbound.toStation).toMatch(/Boston station/);
+    expect(train.data.outbound.toStation).toBe("Boston South Station"); // the real terminal, with its position, not a made-up "Boston station"
     expect(train.data.outbound.durationHours).toBeGreaterThan(3);
     expect(train.data.outbound.durationHours).toBeLessThan(6);
     for (const c of t.flights.candidates) expect(checkFlight(c.data, ctxOf(t)), `${c.title}`).toEqual({ ok: true, reasons: [] });
     // The first and last day are built around a station, not an airport.
     const days = algos.solveDays({ startDate: "2027-03-12", route: t.route, flights: train.data, stays: [], activities: [], anchors: [], pace: "moderate" }).days;
-    expect(days[0]?.items[0]?.title).toMatch(/^Arrive at Boston station/);
+    expect(days[0]?.items[0]?.title).toBe("Arrive at Boston South Station");
     expect(days[days.length - 1]?.items.some((i) => /airport/i.test(i.title))).toBe(false);
   });
 

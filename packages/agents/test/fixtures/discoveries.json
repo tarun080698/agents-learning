@@ -1,0 +1,130 @@
+{
+ "awkward": {
+  "dates": {
+   "start": "2026-12-11",
+   "end": "2026-12-13"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-santa-llucia-christmas-fair",
+    "title": "Santa Llúcia Christmas fair by the Cathedral",
+    "detail": "Barcelona's oldest Christmas market has run beside the Cathedral since 1786, selling nativity figures, moss, cork and the traditional caganer figurines. It is open daily through 23 December, and 13 December is the feast day of Santa Llúcia that the fair was first held to celebrate. Add an evening stroll through the stalls on your last night?",
+    "suggestedDayIndex": 2
+   }
+  ]
+ },
+ "boston": {
+  "dates": {
+   "start": "2027-04-09",
+   "end": "2027-04-11"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-boston-philharmonic-britten-mahler",
+    "title": "Mahler Ninth at Symphony Hall",
+    "detail": "The Boston Philharmonic is performing Britten's Sinfonia da Requiem and Mahler's Symphony No. 9 at Symphony Hall on Sunday afternoon, April 11, 2027. It is a full-scale orchestral programme on your last afternoon, and tickets are usually bought in advance. Add the concert to your last afternoon?",
+    "suggestedDayIndex": 2
+   },
+   {
+    "id": "discovery-somerville-winter-farmers-market",
+    "title": "Indoor farmers market on Saturday",
+    "detail": "The Somerville Winter Farmers Market runs on Saturdays through April 17, 2027, with more than 75 vendors selling produce, baked goods, coffee and prepared foods under one roof at Arts at the Armory. It is a short trip across the river from Boston and is free to enter. Add a morning stop there on Saturday?",
+    "suggestedDayIndex": 1
+   }
+  ]
+ },
+ "chicago": {
+  "dates": {
+   "start": "2027-03-12",
+   "end": "2027-03-14"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-chicago-river-dyeing",
+    "title": "Chicago River turns green at dawn",
+    "detail": "Plumbers in boats spread a dye that turns the Chicago River emerald green within minutes, a tradition that has run for more than fifty years. The parade organizers list Saturday, March 13, 2027 as the river dyeing date, with the start time still to be announced, and crowds on the riverwalk gather early. Add the river dyeing to your Saturday morning?",
+    "suggestedDayIndex": 1
+   }
+  ]
+ },
+ "goa": {
+  "dates": {
+   "start": "2026-12-18",
+   "end": "2026-12-21"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-arpora-saturday-night-market",
+    "title": "Arpora Saturday night market",
+    "detail": "Arpora's Saturday Night Market runs on Saturday evenings with food stalls and live music, a short drive from Candolim. Your first Saturday in Candolim falls on December 19, so add it to that evening?",
+    "suggestedDayIndex": 1
+   },
+   {
+    "id": "discovery-candolim-beach-sunset-shacks",
+    "title": "Sunset over Candolim beach shacks",
+    "detail": "Candolim's long sandy beach is calmer than Calangute and Baga in December, and the beach shacks serve seafood and sunset drinks as the light goes. Would you like to spend your second evening watching the sunset here?",
+    "suggestedDayIndex": 2
+   }
+  ]
+ },
+ "japan": {
+  "dates": {
+   "start": "2027-04-05",
+   "end": "2027-04-16"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-miyako-odori-geiko-dance",
+    "title": "Geisha spring dance in Gion",
+    "detail": "Miyako Odori is the Gion Kobu geiko and maiko dance show, running three times a day through all of April 2027, and it is the one Kyoto dance festival with confirmed 2027 dates. Add the 2:30 pm performance on your Kyoto Saturday?",
+    "suggestedDayIndex": 5
+   }
+  ]
+ },
+ "lisbon": {
+  "dates": {
+   "start": "2027-05-14",
+   "end": "2027-05-19"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-lx-rural-farmers-market",
+    "title": "Sunday farmers market at LxFactory",
+    "detail": "Lx Rural is a weekly farmers market where producers from across Portugal sell bread, seasonal fruit and vegetables, eggs and preserves directly to shoppers, and it runs on Sunday 16 May 2027 during your stay. Add a slow Sunday morning here, with brunch and a wander through the old factory, to your second day?",
+    "suggestedDayIndex": 2
+   },
+   {
+    "id": "discovery-coopera-market-fair",
+    "title": "Weekend market fair at Bombarda",
+    "detail": "Festival Coopera, a free two-day cooperative festival at Jardins do Bombarda, has a market fair, workshops and live music on 16 and 17 May 2027. Add a free Sunday stop here, ending with the jazz set at 17:00 on the 17th, to your trip?",
+    "suggestedDayIndex": 2
+   }
+  ]
+ },
+ "vietnam": {
+  "dates": {
+   "start": "2027-02-22",
+   "end": "2027-02-26"
+  },
+  "discoveries": [
+   {
+    "id": "discovery-lantern-boats-hoai-river",
+    "title": "Lantern boats on the Hoai River",
+    "detail": "At dusk the Old Town riverfront glows with silk lanterns, and small wooden boats take you out for about 20 minutes to float a paper lantern with a candle. The ritual runs every evening, so your first night in Hoi An is a good time to see it. Add a lantern boat to your first night?",
+    "suggestedDayIndex": 0
+   },
+   {
+    "id": "discovery-han-river-night-cruise",
+    "title": "Han River night cruise past lit bridges",
+    "detail": "A 45 to 90 minute evening boat runs along the Han River past the lit Dragon, Han and Tran Thi Ly bridges, leaving from the Bach Dang riverfront. It is a easy way to see Da Nang's skyline from the water on your first night there. Add the river cruise to your first Da Nang evening?",
+    "suggestedDayIndex": 2
+   },
+   {
+    "id": "discovery-thanh-ha-pottery-wheel",
+    "title": "Throw a pot at Thanh Ha",
+    "detail": "Thanh Ha is a riverside village where families still throw pots on kick wheels, and visitors can try the wheel themselves. It is a quiet craft session away from the Old Town crowds. Add a pottery wheel session to your afternoon in Hoi An?",
+    "suggestedDayIndex": 1
+   }
+  ]
+ }
+}

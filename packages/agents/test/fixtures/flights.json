@@ -1,0 +1,1094 @@
+{
+ "goa": [
+  {
+   "id": "train-bom-gox-konkan-kanya-express",
+   "title": "Train · Konkan Kanya Express / Mandovi Express · 9.1 h · overnight, late evening out, morn",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 60,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:13:59.066Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "GOX",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Mandovi Express",
+     "operator": "Mandovi Express",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2026-12-21T21:45",
+     "departLocal": "2026-12-21T10:08",
+     "fromStation": "Thivim railway station",
+     "durationHours": 11.6,
+     "frequencyNote": "Konkan Kanya daily from CSMT at about 23:00; Mandovi daily, stops at Thivim about 10:00"
+    },
+    "summary": "Train · Konkan Kanya Express / Mandovi Express · 9.1 h · overnight",
+    "outbound": {
+     "to": "GOX",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Kanya Express",
+     "operator": "Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Thivim railway station",
+     "arriveLocal": "2026-12-18T08:10",
+     "departLocal": "2026-12-17T23:05",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 9.1,
+     "frequencyNote": "Konkan Kanya daily from CSMT at about 23:00; Mandovi daily, stops at Thivim about 10:00"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.ixigo.com/trains/10111",
+     "title": "ixigo 10111 Konkan Kanya Exp",
+     "retrievedAt": "2026-11-21T23:13:59.066Z"
+    }
+   ]
+  },
+  {
+   "id": "coach-bom-gox-intrcity-smartbus",
+   "title": "Coach · IntrCity SmartBus · 13.2 h · overnight, evening out, evening back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 70,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:13:59.066Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "GOX",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "IntrCity SmartBus",
+     "operator": "IntrCity SmartBus",
+     "overnight": true,
+     "toStation": "Borivali West bus stop",
+     "arriveLocal": "2026-12-22T08:30",
+     "departLocal": "2026-12-21T19:00",
+     "fromStation": "Mapusa bus stand",
+     "durationHours": 13.5,
+     "frequencyNote": "Many daily departures, mostly evening (listed as 82+ daily services)"
+    },
+    "summary": "Coach · IntrCity SmartBus · 13.2 h · overnight",
+    "outbound": {
+     "to": "GOX",
+     "via": [],
+     "from": "BOM",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "IntrCity SmartBus",
+     "operator": "IntrCity SmartBus",
+     "overnight": true,
+     "toStation": "Mapusa bus stand",
+     "arriveLocal": "2026-12-18T08:10",
+     "departLocal": "2026-12-17T19:00",
+     "fromStation": "Borivali West bus stop",
+     "durationHours": 13.2,
+     "frequencyNote": "Many daily departures, mostly evening (listed as 82+ daily services)"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.goibibo.com/bus/mumbai-to-goa-sleeper-bus-ticket-booking/",
+     "title": "Goibibo Mumbai to Goa sleeper bus",
+     "retrievedAt": "2026-11-21T23:13:59.066Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-gox-own-car",
+   "title": "Drive · 10.5 h",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 105,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:13:59.066Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "GOX",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10.5,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 10.5 h",
+    "outbound": {
+     "to": "GOX",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10.5,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.zingbus.com/bus-tickets/mumbai-to-goa-bus-route",
+     "title": "Zingbus Mumbai to Goa route (588 km)",
+     "retrievedAt": "2026-11-21T23:13:59.066Z"
+    }
+   ]
+  },
+  {
+   "id": "flight-bom-gox-indigo",
+   "title": "Nonstop · IndiGo / Air India Express, morning out, late evening back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 280,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:13:59.066Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "GOX",
+     "stops": 0,
+     "airline": "Air India Express",
+     "arriveLocal": "2026-12-21T23:00",
+     "departLocal": "2026-12-21T21:40",
+     "durationHours": 1.3
+    },
+    "summary": "Nonstop · IndiGo / Air India Express",
+    "outbound": {
+     "to": "GOX",
+     "via": [],
+     "from": "BOM",
+     "stops": 0,
+     "airline": "IndiGo",
+     "arriveLocal": "2026-12-18T08:40",
+     "departLocal": "2026-12-18T07:25",
+     "durationHours": 1.3
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.directflights.com/BOM-GOX",
+     "title": "DirectFlights BOM to GOX",
+     "retrievedAt": "2026-11-21T23:13:59.066Z"
+    }
+   ]
+  }
+ ],
+ "goaFamily": [
+  {
+   "id": "train-bom-goi-konkan-railway-konkan-kanya-express",
+   "title": "Train · Konkan Railway · Konkan Kanya Express · 12.6 h · overnight, late evening out, even",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 86,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:21:41.586Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Railway · Konkan Kanya Express",
+     "operator": "Konkan Railway · Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-20T05:40",
+     "departLocal": "2027-01-19T19:00",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 10.7,
+     "frequencyNote": "daily, one overnight departure from Mumbai and one from Madgaon"
+    },
+    "summary": "Train · Konkan Railway · Konkan Kanya Express · 12.6 h · overnight",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Railway · Konkan Kanya Express",
+     "operator": "Konkan Railway · Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T11:40",
+     "departLocal": "2027-01-14T23:05",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 12.6,
+     "frequencyNote": "daily, one overnight departure from Mumbai and one from Madgaon"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Konkan_Kanya_Express",
+     "title": "Wikipedia, Konkan Kanya Express",
+     "retrievedAt": "2026-11-21T23:21:41.586Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-konkan-railway-konkan-kanya-express-2",
+   "title": "Train · Konkan Railway · Konkan Kanya Express / Konkan Railway · Mao Janshatabdi, late eve",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 77,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:21:41.586Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Railway · Mao Janshatabdi Express",
+     "operator": "Konkan Railway · Mao Janshatabdi Express",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-19T21:20",
+     "departLocal": "2027-01-19T12:00",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 9.3,
+     "frequencyNote": "Jan Shatabdi daily from Madgaon; Konkan Kanya daily"
+    },
+    "summary": "Train · Konkan Railway · Konkan Kanya Express / Konkan Railway · Mao Janshatabdi",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Railway · Konkan Kanya Express",
+     "operator": "Konkan Railway · Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T11:40",
+     "departLocal": "2027-01-14T23:05",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 12.6,
+     "frequencyNote": "Jan Shatabdi daily from Madgaon; Konkan Kanya daily"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.prokerala.com/travel/indian-railway/trains/from-madgaon/",
+     "title": "Prokerala, Madgaon train timetable",
+     "retrievedAt": "2026-11-21T23:21:41.586Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-goi-own-car",
+   "title": "Drive · 11.5 h, morning out, morning back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 193,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:21:41.586Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": "2027-01-19T17:30",
+     "departLocal": "2027-01-19T06:00",
+     "fromStation": null,
+     "durationHours": 11.5,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 11.5 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": "2027-01-15T17:00",
+     "departLocal": "2027-01-15T05:30",
+     "fromStation": null,
+     "durationHours": 11.5,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.statushub.in/fuel-cost-mumbai-to-goa/",
+     "title": "StatusHub, Mumbai to Goa fuel cost",
+     "retrievedAt": "2026-11-21T23:21:41.586Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-konkan-railway-konkan-kanya-express-20111",
+   "title": "Train · Konkan Railway, Konkan Kanya Express (20111) / Indian Railways, Tejas Ex, late eve",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 85,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:22:48.875Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways, Tejas Express (22120)",
+     "operator": "Indian Railways, Tejas Express (22120)",
+     "overnight": true,
+     "toStation": "Mumbai CSMT (Chhatrapati Shivaji Maharaj Terminus)",
+     "arriveLocal": "2027-01-20T00:30",
+     "departLocal": "2027-01-19T15:35",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 8.9,
+     "frequencyNote": "Konkan Kanya daily; Tejas five days a week, including Tuesday"
+    },
+    "summary": "Train · Konkan Railway, Konkan Kanya Express (20111) / Indian Railways, Tejas Ex",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Railway, Konkan Kanya Express (20111)",
+     "operator": "Konkan Railway, Konkan Kanya Express (20111)",
+     "overnight": true,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T09:45",
+     "departLocal": "2027-01-14T23:02",
+     "fromStation": "Mumbai CSMT (Chhatrapati Shivaji Maharaj Terminus)",
+     "durationHours": 10.7,
+     "frequencyNote": "Konkan Kanya daily; Tejas five days a week, including Tuesday"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.ixigo.com/trains/20111",
+     "title": "ixigo 20111 schedule",
+     "retrievedAt": "2026-11-21T23:22:48.875Z"
+    }
+   ]
+  },
+  {
+   "id": "coach-bom-goi-zingbus-ac-sleeper-operators-vary",
+   "title": "Coach · zingbus AC sleeper (operators vary) · 12.5 h · overnight, evening out, evening bac",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 105,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:22:48.875Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "zingbus AC sleeper (operators vary)",
+     "operator": "zingbus AC sleeper (operators vary)",
+     "overnight": true,
+     "toStation": "Mumbai, drop point varies by operator",
+     "arriveLocal": "2027-01-20T09:00",
+     "departLocal": "2027-01-19T19:30",
+     "fromStation": "Goa boarding point, varies by operator",
+     "durationHours": 13.5,
+     "frequencyNote": "Several daily evening departures, roughly 17:00 to 22:00"
+    },
+    "summary": "Coach · zingbus AC sleeper (operators vary) · 12.5 h · overnight",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "zingbus AC sleeper (operators vary)",
+     "operator": "zingbus AC sleeper (operators vary)",
+     "overnight": true,
+     "toStation": "Goa drop point, varies by operator",
+     "arriveLocal": "2027-01-15T08:00",
+     "departLocal": "2027-01-14T19:30",
+     "fromStation": "Mumbai, boarding point varies by operator",
+     "durationHours": 12.5,
+     "frequencyNote": "Several daily evening departures, roughly 17:00 to 22:00"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.zingbus.com/blog/mumbai-to-goa-bus-route-guide/",
+     "title": "zingbus Mumbai to Goa guide",
+     "retrievedAt": "2026-11-21T23:22:48.875Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-goi-own-car",
+   "title": "Drive · 10 h",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 120,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:22:48.875Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 10 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.redbus.in/bus-tickets/mumbai-to-goa",
+     "title": "redBus Mumbai to Goa distance",
+     "retrievedAt": "2026-11-21T23:22:48.875Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-indian-railways-tejas-express-22119",
+   "title": "Train · Indian Railways Tejas Express (22119) / Indian Railways Vande Bharat Exp, morning ",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 125,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:23:52.196Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways Vande Bharat Express (22230)",
+     "operator": "Indian Railways Vande Bharat Express (22230)",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+     "arriveLocal": "2027-01-19T22:30",
+     "departLocal": "2027-01-19T12:20",
+     "fromStation": "Madgaon Junction railway station, Goa",
+     "durationHours": 10.2,
+     "frequencyNote": "Tejas once daily, five days a week; Vande Bharat back on Tue, Thu, Sat only"
+    },
+    "summary": "Train · Indian Railways Tejas Express (22119) / Indian Railways Vande Bharat Exp",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways Tejas Express (22119)",
+     "operator": "Indian Railways Tejas Express (22119)",
+     "overnight": false,
+     "toStation": "Madgaon Junction railway station, Goa",
+     "arriveLocal": "2027-01-15T15:00",
+     "departLocal": "2027-01-15T05:50",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+     "durationHours": 9.2,
+     "frequencyNote": "Tejas once daily, five days a week; Vande Bharat back on Tue, Thu, Sat only"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.ixigo.com/trains/22119",
+     "title": "ixigo 22119 Tejas Express schedule",
+     "retrievedAt": "2026-11-21T23:23:52.196Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-indian-railways-mandovi-express-10103",
+   "title": "Train · Indian Railways Mandovi Express (10103) / Indian Railways Vande Bharat E, morning ",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 120,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:23:52.196Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways Vande Bharat Express (22230)",
+     "operator": "Indian Railways Vande Bharat Express (22230)",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+     "arriveLocal": "2027-01-19T22:30",
+     "departLocal": "2027-01-19T12:20",
+     "fromStation": "Madgaon Junction railway station, Goa",
+     "durationHours": 10.2,
+     "frequencyNote": "Mandovi once daily; Vande Bharat back on Tue, Thu, Sat only"
+    },
+    "summary": "Train · Indian Railways Mandovi Express (10103) / Indian Railways Vande Bharat E",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways Mandovi Express (10103)",
+     "operator": "Indian Railways Mandovi Express (10103)",
+     "overnight": false,
+     "toStation": "Madgaon Junction railway station, Goa",
+     "arriveLocal": "2027-01-15T19:30",
+     "departLocal": "2027-01-15T07:10",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus, Mumbai",
+     "durationHours": 12.3,
+     "frequencyNote": "Mandovi once daily; Vande Bharat back on Tue, Thu, Sat only"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://railjournal.in/Trains/10103/",
+     "title": "Railjournal 10103 timetable",
+     "retrievedAt": "2026-11-21T23:23:52.196Z"
+    }
+   ]
+  },
+  {
+   "id": "coach-bom-goi-intrcity-smartbus-ac-sleeper",
+   "title": "Coach · IntrCity SmartBus AC sleeper · 11.9 h · overnight, evening out, evening back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 112,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:23:52.196Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "IntrCity SmartBus AC sleeper",
+     "operator": "IntrCity SmartBus AC sleeper",
+     "overnight": true,
+     "toStation": "Borivali West bus stop, Mumbai",
+     "arriveLocal": "2027-01-20T06:25",
+     "departLocal": "2027-01-19T18:30",
+     "fromStation": "Mapusa bus stand, Goa",
+     "durationHours": 11.9,
+     "frequencyNote": "Several departures each evening on most days"
+    },
+    "summary": "Coach · IntrCity SmartBus AC sleeper · 11.9 h · overnight",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "coach",
+     "stops": 0,
+     "airline": "IntrCity SmartBus AC sleeper",
+     "operator": "IntrCity SmartBus AC sleeper",
+     "overnight": true,
+     "toStation": "Mapusa bus stand, Goa",
+     "arriveLocal": "2027-01-15T06:30",
+     "departLocal": "2027-01-14T18:35",
+     "fromStation": "Borivali West bus stop, Mumbai",
+     "durationHours": 11.9,
+     "frequencyNote": "Several departures each evening on most days"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.cleartrip.com/bus-tickets/mumbai-to-goa/",
+     "title": "Cleartrip Mumbai to Goa bus",
+     "retrievedAt": "2026-11-21T23:23:52.196Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-goi-own-car",
+   "title": "Drive · 10 h",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 300,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:25:10.155Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 10 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 10,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.stayvista.com/blog/mumbai-to-goa-road-trip-best-route-stops-travel-time-2026-guide/",
+     "title": "StayVista Mumbai to Goa road trip guide",
+     "retrievedAt": "2026-11-21T23:25:10.155Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-mandovi-express-konkan-railway",
+   "title": "Train · Mandovi Express (Konkan Railway) / Vande Bharat Express 22230 · 12.3 h, morning ou",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 160,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:26:09.437Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Vande Bharat Express 22230",
+     "operator": "Vande Bharat Express 22230",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-19T22:30",
+     "departLocal": "2027-01-19T14:40",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 7.8,
+     "frequencyNote": "Mandovi daily; Vande Bharat not on Fridays"
+    },
+    "summary": "Train · Mandovi Express (Konkan Railway) / Vande Bharat Express 22230 · 12.3 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Mandovi Express (Konkan Railway)",
+     "operator": "Mandovi Express (Konkan Railway)",
+     "overnight": false,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T19:30",
+     "departLocal": "2027-01-15T07:10",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 12.3,
+     "frequencyNote": "Mandovi daily; Vande Bharat not on Fridays"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.railyatri.in/trains/route-10103-mandovi-express",
+     "title": "RailYatri",
+     "retrievedAt": "2026-11-21T23:26:09.437Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-konkan-kanya-express-konkan-railway",
+   "title": "Train · Konkan Kanya Express (Konkan Railway) / Vande Bharat Express 22230 · 10., late eve",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 140,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:26:09.437Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Vande Bharat Express 22230",
+     "operator": "Vande Bharat Express 22230",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-19T22:30",
+     "departLocal": "2027-01-19T14:40",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 7.8,
+     "frequencyNote": "Konkan Kanya daily; Vande Bharat not on Fridays"
+    },
+    "summary": "Train · Konkan Kanya Express (Konkan Railway) / Vande Bharat Express 22230 · 10.",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Konkan Kanya Express (Konkan Railway)",
+     "operator": "Konkan Kanya Express (Konkan Railway)",
+     "overnight": true,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T09:42",
+     "departLocal": "2027-01-14T23:02",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 10.7,
+     "frequencyNote": "Konkan Kanya daily; Vande Bharat not on Fridays"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.railyatri.in/trains/route-20111-konkan-kanya-sf-expres",
+     "title": "RailYatri",
+     "retrievedAt": "2026-11-21T23:26:09.437Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-goi-own-car",
+   "title": "Drive · 11 h",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 125,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:26:09.437Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 11,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 11 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": null,
+     "departLocal": null,
+     "fromStation": null,
+     "durationHours": 11,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://routeplanning.in/routes/mumbai-to-goa",
+     "title": "routeplanning.in",
+     "retrievedAt": "2026-11-21T23:26:09.437Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-indian-railways-konkan-kanya-express",
+   "title": "Train · Indian Railways, Konkan Kanya Express · 9.1 h · overnight, late evening out, eveni",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 102,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:27:04.513Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways, Konkan Kanya Express",
+     "operator": "Indian Railways, Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-20T05:40",
+     "departLocal": "2027-01-19T19:00",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 10.7,
+     "frequencyNote": "daily; leaves Mumbai 23:02, Madgaon 19:00"
+    },
+    "summary": "Train · Indian Railways, Konkan Kanya Express · 9.1 h · overnight",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways, Konkan Kanya Express",
+     "operator": "Indian Railways, Konkan Kanya Express",
+     "overnight": true,
+     "toStation": "Thivim railway station",
+     "arriveLocal": "2027-01-15T08:10",
+     "departLocal": "2027-01-14T23:02",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 9.1,
+     "frequencyNote": "daily; leaves Mumbai 23:02, Madgaon 19:00"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://traveltriangle.com/tour-packages/from-mumbai-to-goa",
+     "title": "TravelTriangle Mumbai to Goa",
+     "retrievedAt": "2026-11-21T23:27:04.513Z"
+    }
+   ]
+  },
+  {
+   "id": "train-bom-goi-indian-railways-mandovi-express",
+   "title": "Train · Indian Railways, Mandovi Express · 12.3 h, morning out, morning back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 98,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:27:04.513Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways, Mandovi Express",
+     "operator": "Indian Railways, Mandovi Express",
+     "overnight": false,
+     "toStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "arriveLocal": "2027-01-19T21:45",
+     "departLocal": "2027-01-19T09:15",
+     "fromStation": "Madgaon Junction",
+     "durationHours": 12.5,
+     "frequencyNote": "daily; leaves Mumbai 07:10, Madgaon 09:15"
+    },
+    "summary": "Train · Indian Railways, Mandovi Express · 12.3 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "train",
+     "stops": 0,
+     "airline": "Indian Railways, Mandovi Express",
+     "operator": "Indian Railways, Mandovi Express",
+     "overnight": false,
+     "toStation": "Madgaon Junction",
+     "arriveLocal": "2027-01-15T19:30",
+     "departLocal": "2027-01-15T07:10",
+     "fromStation": "Chhatrapati Shivaji Maharaj Terminus",
+     "durationHours": 12.3,
+     "frequencyNote": "daily; leaves Mumbai 07:10, Madgaon 09:15"
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.ixigo.com/by-train-rail/mumbai-to-goa-by-train",
+     "title": "ixigo Mumbai to Goa trains",
+     "retrievedAt": "2026-11-21T23:27:04.513Z"
+    }
+   ]
+  },
+  {
+   "id": "drive-bom-goi-own-car",
+   "title": "Drive · 11 h, morning out, morning back",
+   "data": {
+    "kind": "flights",
+    "price": {
+     "basis": "total",
+     "amount": 88,
+     "currency": "USD",
+     "checkedAt": "2026-11-21T23:27:04.513Z",
+     "freshness": "estimate"
+    },
+    "inbound": {
+     "to": "BOM",
+     "via": [],
+     "from": "MAO",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": "2027-01-19T17:00",
+     "departLocal": "2027-01-19T06:00",
+     "fromStation": null,
+     "durationHours": 11,
+     "frequencyNote": null
+    },
+    "summary": "Drive · 11 h",
+    "outbound": {
+     "to": "GOI",
+     "via": [],
+     "from": "BOM",
+     "mode": "drive",
+     "stops": 0,
+     "airline": null,
+     "operator": null,
+     "overnight": false,
+     "toStation": null,
+     "arriveLocal": "2027-01-15T16:30",
+     "departLocal": "2027-01-15T05:30",
+     "fromStation": null,
+     "durationHours": 11,
+     "frequencyNote": null
+    },
+    "baggageNote": null
+   },
+   "sources": [
+    {
+     "url": "https://www.statushub.in/fuel-cost-mumbai-to-goa/",
+     "title": "StatusHub Mumbai to Goa fuel cost",
+     "retrievedAt": "2026-11-21T23:27:04.513Z"
+    }
+   ]
+  }
+ ]
+}

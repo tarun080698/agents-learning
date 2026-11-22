@@ -5,6 +5,7 @@ import { resolvePack, sourcesForBase } from "../shared/pack";
 import { DEMO, demoSource } from "../shared/demo";
 import { normalize, slug } from "../shared/text";
 import type { MockFn } from "../shared/types";
+import { applyMusts, mustHaves } from "./musts";
 
 type Candidate = { id: string; title: string; data: StayData; sources: Source[] };
 interface Fixture { key: string; name: string; area: string; lat: number; lng: number; rating: number | null; reviews: number | null; price: number; walk: number; facts: string[]; tags: TraitTags }
@@ -153,7 +154,7 @@ export const mock: MockFn<"stay_scout"> = (input) => {
   }
 
   return {
-    output: { candidates, areaNote },
+    output: { candidates: applyMusts(candidates, mustHaves(input)), areaNote },
     notes: [`choosing a neighbourhood in ${base.name}`, `shortlisting stays near ${candidates[0]!.data.area}`, "checking ratings, walk times and nightly rates"],
   };
 };

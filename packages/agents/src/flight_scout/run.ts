@@ -1,13 +1,15 @@
 import { AIRPORTS, ROUTE_CHECK_PREFIX, candidateModes, detourLimitFor, detourRatio, distanceKm, durationBand, flightFacts, maxStopsFor, modeBand, modeOf, type TravelMode } from "@trip/knowledge";
 import type { AgentInput, AgentOutput, FlightData } from "@trip/protocol";
 import { z } from "zod";
-import { agentLoop, userContent, type RunCtx } from "../claude";
+import { places } from "@trip/tools";
+import { agentLoop, userContent, withRunTools, type RunCtx } from "../claude";
 import { AgentInputError } from "../errors";
 import { addDays, diffDays, isIsoDate, weekdayName } from "../shared/dates";
 import { slug } from "../shared/text";
 import { fxRateTool } from "../shared/tools";
 import { SourceLedger, WireSource } from "../shared/wire";
 import { SYSTEM } from "./prompt";
+import { applyPoints, modesAllowed, unlocated, vagueStation, withPoints } from "./stations";
 
 const Leg = z.object({
   mode: z.enum(["flight", "train", "coach", "drive", "ferry"]).describe("How this direction is travelled."),
@@ -75,6 +77,8 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
       if (!ways.includes(mode)) return `${label}: ${mode} is not a way people travel this route (research ${ways.join(", ")})`;
       const band = modeBand(mode, km, AIRPORTS[entry]?.country ?? null);
       if (l.durationHours !== null && (l.durationHours < band.minHours * 0.9 || l.durationHours > band.maxHours * 1.1)) return `${label}: ${l.durationHours} h by ${mode} is outside ${band.minHours}-${band.maxHours} h for ${Math.round(km)} km`;
+      // "Boarding point varies by operator" is not a place a traveler can go to, and nothing can be timed from it.
+      if (mode !== "drive" && [l.fromStation, l.toStation].some(vagueStation)) return `${label}: name the real station, terminal or boarding point of this ${mode} (the main one this operator uses), not "varies"`;
       if (mode !== "drive" && (!l.airline || !l.fromStation || !l.toStation)) return `${label}: a ${mode} needs its operator (in "airline") and both station or terminal names`;
       return null;
     }
@@ -112,7 +116,10 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     return null;
   };
   // The ways worth researching for this pair, most sensible first (a flight alone when the distance or the sea says so).
-  const ways: TravelMode[] = here && there ? candidateModes({ km: distanceKm(here, there), originCountry: AIRPORTS[origin]?.country ?? null, destCountry: AIRPORTS[entry]?.country ?? null, originAirport: origin, destAirport: entry }) : ["flight"];
+  const researched: TravelMode[] = here && there ? candidateModes({ km: distanceKm(here, there), originCountry: AIRPORTS[origin]?.country ?? null, destCountry: AIRPORTS[entry]?.country ?? null, originAirport: origin, destAirport: entry }) : ["flight"];
+  // A list from the engine is the traveler's own rule ("we would rather not fly"): only those ways, in that order.
+  const only: TravelMode[] | null = input.modes && input.modes.length > 0 ? input.modes : null;
+  const ways: TravelMode[] = only ?? researched;
   let varietyAsked = false;
   const cabinOnly = /carry[- ]?on|cabin bag|hand (luggage|baggage)|no checked/i.test(`${brief.rawPrompt} ${brief.hard.mustDo.join(" ")} ${brief.hard.avoid.join(" ")} ${wishes.join(" ")}`);
   ctx.note(`searching ${origin || brief.origin?.city || "home"} to ${entry}${start ? ` around ${start}` : ""}`);
@@ -139,10 +146,10 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
     };
   };
 
-  return agentLoop({
+  const out = await agentLoop({
     agent: "flight_scout", run: ctx, system: SYSTEM, wire: Wire, maxTurns: 5, tools: [fxRateTool], onUrls: (urls) => ledger.addWeb(urls),
     content: userContent({
-      originAirport: origin || null, originCity: brief.origin?.city ?? null, arrivalAirport: entry, departureAirport: exit, waysToGetThere: ways,
+      originAirport: origin || null, originCity: brief.origin?.city ?? null, arrivalAirport: entry, departureAirport: exit, waysToGetThere: ways, onlyTheseWays: only,
       destination: brief.destination?.query ?? null, firstBase: route.bases[0]?.name ?? null, lastBase: route.bases[route.bases.length - 1]?.name ?? null,
       landOn: start, returnOn: end, landOnWeekday: start ? weekdayName(start) : null, returnOnWeekday: end ? weekdayName(end) : null, nights: brief.nights, travelers: brief.travelers, budgetLevel: brief.budget.level,
       request: brief.rawPrompt, avoid: brief.hard.avoid, mustDo: brief.hard.mustDo,
@@ -164,9 +171,14 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
       for (const c of w.candidates) {
         const sources = ledger.stamp(c.sources, { strict: ledger.sawWebResults });
         if (sources.length === 0 || !(c.priceTotalUsd > 0)) continue;
-        const outbound = settle(leg(c.outbound, from, entry, c.frequencyNote), home, there), inbound = settle(leg(c.inbound, exit, from, c.frequencyNote), back, home);
+        // A train, coach or ferry leg carries where its stations are, so the ride to the stay starts from the real terminal.
+        const outbound = withPoints(settle(leg(c.outbound, from, entry, c.frequencyNote), home, there), home, there), inbound = withPoints(settle(leg(c.inbound, exit, from, c.frequencyNote), back, home), back, home);
         const mode: TravelMode = modeOf(outbound);
         const ground = mode !== "flight" || modeOf(inbound) !== "flight";
+        if (!modesAllowed(only, outbound, inbound)) {
+          problems.push(`"${c.title.trim() || c.summary.trim()}" travels by ${[...new Set([mode, modeOf(inbound)])].join(" and ")}, which may not be offered on this trip: only ${ways.join(", ")}, both directions`);
+          continue;
+        }
         const problem = legProblem(outbound, home, there, "outbound") ?? legProblem(inbound, back, home, "return") ?? dateProblem(outbound, inbound);
         if (problem) {
           problems.push(`"${c.title.trim() || c.summary.trim()}" ${problem}`);
@@ -218,9 +230,22 @@ export async function run(input: AgentInput<"flight_scout">, ctx: RunCtx): Promi
         varietyAsked = true;
         throw new Error(`${candidates.length} usable ${candidates.length === 1 ? "itinerary" : "itineraries"}${carriers.size < 2 ? ", all on one airline and routing" : ""}${allLate ? ", all landing late at night (the traveler loses the first evening and has to check in after dark)" : ""}. Return 3 to 5 that give a real choice: at least two different airlines or connection points${allLate ? ", and at least one that lands before 18:00 local time on the landing day if any airline flies it (leave home earlier if needed)" : ""}. Keep the good ones you already have. If no such alternative really exists on this route, return the same list again.`);
       }
-      if (candidates.length === 0 && problems.length > 0) throw new Error(`Every candidate breaks the rules for this route:\n- ${problems.slice(0, 6).join("\n- ")}\nReturn itineraries a person would actually fly (see routeCheck in the input): the real nonstop or one-stop options with their true total duration, local departure and arrival times, landing on ${start ?? "the trip's first day"} and leaving on ${end ?? "its last day"}.`);
+      if (candidates.length === 0 && problems.length > 0) throw new Error(`Every candidate breaks the rules for this route:\n- ${problems.slice(0, 6).join("\n- ")}\nReturn ${only && !only.includes("flight") ? `journeys by ${ways.join(" or ")} only (no flights: the traveler does not fly), with real operators and stations,` : "itineraries a person would actually fly (see routeCheck in the input): the real nonstop or one-stop options"} with their true total duration, local departure and arrival times, landing on ${start ?? "the trip's first day"} and leaving on ${end ?? "its last day"}.`);
       if (candidates.length === 0) throw new Error("No usable candidates: each needs a positive priceTotalUsd and at least one source URL that web_search or web_fetch returned in this run.");
       return { candidates: candidates.slice(0, 6) };
     },
   });
+  // Stations the table does not know are looked up once each; a result far from that end of the journey is not taken.
+  const missing = unlocated(out.candidates, here, there, back).slice(0, 4);
+  if (missing.length === 0) return out;
+  const found = new Map<string, { lat: number; lng: number }>();
+  await withRunTools(ctx, () => Promise.all(missing.map(async ({ name, near }) => {
+    try {
+      const spot = (await places.searchText({ query: name, near, radiusM: 50_000, maxResults: 1 }, { signal: ctx.signal }))[0];
+      if (spot && distanceKm(near, spot) <= 150) found.set(name, { lat: spot.lat, lng: spot.lng });
+    } catch {
+      // No position: the transfer from this station is then marked as not confirmed downstream.
+    }
+  })));
+  return { candidates: applyPoints(out.candidates, found) };
 }

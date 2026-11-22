@@ -1,0 +1,1544 @@
+{
+ "chicago": [
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2027-03-12",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at ORD",
+       "start": "09:24",
+       "end": "10:24",
+       "activityId": null
+      },
+      {
+       "id": "d0-chicago-the-art-institute-of-chicago",
+       "type": "activity",
+       "title": "The Art Institute of Chicago",
+       "start": "13:15",
+       "end": "15:45",
+       "activityId": "chicago-the-art-institute-of-chicago"
+      },
+      {
+       "id": "d0-chicago-museum-of-illusions-chicago",
+       "type": "activity",
+       "title": "Museum of Illusions Chicago",
+       "start": "15:55",
+       "end": "16:55",
+       "activityId": "chicago-museum-of-illusions-chicago"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2027-03-13",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d1-discovery-chicago-river-dyeing",
+       "type": "anchor",
+       "title": "Chicago River turns green at dawn",
+       "start": "09:00",
+       "end": "11:00",
+       "activityId": "discovery-chicago-river-dyeing"
+      },
+      {
+       "id": "d1-chicago-field-museum",
+       "type": "activity",
+       "title": "Field Museum",
+       "start": "13:15",
+       "end": "15:45",
+       "activityId": "chicago-field-museum"
+      },
+      {
+       "id": "d1-chicago-willis-tower",
+       "type": "activity",
+       "title": "Willis Tower",
+       "start": "17:00",
+       "end": "18:00",
+       "activityId": "chicago-willis-tower"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2027-03-14",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d2-chicago-chicago-riverwalk",
+       "type": "activity",
+       "title": "Chicago Riverwalk",
+       "start": "08:00",
+       "end": "09:00",
+       "activityId": "chicago-chicago-riverwalk"
+      },
+      {
+       "id": "d2-chicago-millennium-park",
+       "type": "activity",
+       "title": "Millennium Park",
+       "start": "09:10",
+       "end": "10:10",
+       "activityId": "chicago-millennium-park"
+      },
+      {
+       "id": "d2-chicago-navy-pier",
+       "type": "activity",
+       "title": "Navy Pier",
+       "start": "11:00",
+       "end": "13:00",
+       "activityId": "chicago-navy-pier"
+      },
+      {
+       "id": "d2-departure",
+       "type": "departure",
+       "title": "Depart from ORD",
+       "start": "16:15",
+       "end": "18:31",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "day1-crosses-loop-twice",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 2 crosses the city twice",
+     "detail": "Day 2 goes from the Loop riverfront to the Field Museum on the south lakefront, then back to Willis Tower in the Loop, with about 18 minutes of travel and a dense 08:28 to 19:30 schedule in March cold.",
+     "fix": {
+      "label": "Make day 2 lighter",
+      "instruction": "Remove the Willis Tower visit from day 2 or move it to day 1 so the Field Museum is the only stop south of the river that day."
+     }
+    },
+    {
+     "id": "day3-outdoor-rain-exposure",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 3 is mostly outdoors with no rain cover",
+     "detail": "Riverwalk and Millennium Park on Sunday 14 March are open-air stops, and the route note expects about 10 rain days across March, so a wet morning would leave the day with no backup.",
+     "fix": {
+      "label": "Make day 3 lighter",
+      "instruction": "Move Navy Pier or Millennium Park to day 1 so day 3 keeps only one outdoor stop, or keep the Riverwalk as the morning option if it rains."
+     }
+    }
+   ]
+  },
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2027-03-12",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at ORD",
+       "start": "09:24",
+       "end": "10:24",
+       "activityId": null
+      },
+      {
+       "id": "d0-chicago-millennium-park",
+       "type": "activity",
+       "title": "Millennium Park",
+       "start": "11:30",
+       "end": "12:30",
+       "activityId": "chicago-millennium-park"
+      },
+      {
+       "id": "d0-chicago-field-museum",
+       "type": "activity",
+       "title": "Field Museum",
+       "start": "14:00",
+       "end": "16:30",
+       "activityId": "chicago-field-museum"
+      },
+      {
+       "id": "d0-chicago-navy-pier",
+       "type": "activity",
+       "title": "Navy Pier",
+       "start": "16:50",
+       "end": "18:50",
+       "activityId": "chicago-navy-pier"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2027-03-13",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d1-discovery-chicago-river-dyeing",
+       "type": "anchor",
+       "title": "Chicago River turns green at dawn",
+       "start": "09:00",
+       "end": "11:00",
+       "activityId": "discovery-chicago-river-dyeing"
+      },
+      {
+       "id": "d1-chicago-the-art-institute-of-chicago",
+       "type": "activity",
+       "title": "The Art Institute of Chicago",
+       "start": "13:15",
+       "end": "15:45",
+       "activityId": "chicago-the-art-institute-of-chicago"
+      },
+      {
+       "id": "d1-chicago-museum-of-illusions-chicago",
+       "type": "activity",
+       "title": "Museum of Illusions Chicago",
+       "start": "15:55",
+       "end": "16:55",
+       "activityId": "chicago-museum-of-illusions-chicago"
+      },
+      {
+       "id": "d1-chicago-willis-tower",
+       "type": "activity",
+       "title": "Willis Tower",
+       "start": "17:10",
+       "end": "18:10",
+       "activityId": "chicago-willis-tower"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2027-03-14",
+     "baseId": "chicago",
+     "items": [
+      {
+       "id": "d2-chicago-chicago-riverwalk",
+       "type": "activity",
+       "title": "Chicago Riverwalk",
+       "start": "08:00",
+       "end": "09:00",
+       "activityId": "chicago-chicago-riverwalk"
+      },
+      {
+       "id": "d2-chicago-shedd-aquarium",
+       "type": "activity",
+       "title": "Shedd Aquarium",
+       "start": "09:20",
+       "end": "11:20",
+       "activityId": "chicago-shedd-aquarium"
+      },
+      {
+       "id": "d2-departure",
+       "type": "departure",
+       "title": "Depart from ORD",
+       "start": "16:15",
+       "end": "18:31",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "river-dyeing-dawn-label",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "River dyeing labelled dawn but set at 09:00",
+     "detail": "Day 2 (Saturday 13 March) lists the Chicago River dyeing as 'at dawn' but schedules it 09:00 to 11:00. Sunrise that week is around 06:30, so the label and time disagree; confirm the actual dyeing time before you plan the morning around it.",
+     "fix": null
+    },
+    {
+     "id": "day-two-pace",
+     "severity": "info",
+     "slotId": "days",
+     "title": "Saturday packs four attractions in one day",
+     "detail": "Saturday 13 March has the river dyeing, the Art Institute, Museum of Illusions and Willis Tower, with little slack in cold, wet March weather. Dropping one indoor stop would leave room for weather changes.",
+     "fix": {
+      "label": "Make day 1 lighter",
+      "instruction": "Make day 1 lighter"
+     }
+    }
+   ]
+  }
+ ],
+ "bali": [
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2027-07-03",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at DPS",
+       "start": "10:50",
+       "end": "11:50",
+       "activityId": null
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2027-07-04",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d1-sanur-sanur-beach",
+       "type": "activity",
+       "title": "Sanur Beach",
+       "start": "09:00",
+       "end": "11:00",
+       "activityId": "sanur-sanur-beach"
+      },
+      {
+       "id": "d1-sanur-sindhu-night-market",
+       "type": "activity",
+       "title": "Sindhu Night Market",
+       "start": "19:45",
+       "end": "21:15",
+       "activityId": "sanur-sindhu-night-market"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2027-07-05",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d2-sanur-big-garden-corner",
+       "type": "activity",
+       "title": "Big Garden Corner",
+       "start": "09:00",
+       "end": "10:30",
+       "activityId": "sanur-big-garden-corner"
+      },
+      {
+       "id": "d2-sanur-sanur-harbour",
+       "type": "activity",
+       "title": "Sanur Harbour",
+       "start": "13:15",
+       "end": "19:15",
+       "activityId": "sanur-sanur-harbour"
+      }
+     ]
+    },
+    {
+     "index": 3,
+     "date": "2027-07-06",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d3-sanur-karang-beach",
+       "type": "activity",
+       "title": "Karang Beach",
+       "start": "09:00",
+       "end": "11:00",
+       "activityId": "sanur-karang-beach"
+      },
+      {
+       "id": "d3-sanur-sanur-ridge",
+       "type": "activity",
+       "title": "Sanur Ridge",
+       "start": "11:10",
+       "end": "12:10",
+       "activityId": "sanur-sanur-ridge"
+      }
+     ]
+    },
+    {
+     "index": 4,
+     "date": "2027-07-07",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d4-sanur-escape-room-sos-from-the-deep",
+       "type": "activity",
+       "title": "Escape Room SOS from the Deep",
+       "start": "14:00",
+       "end": "15:00",
+       "activityId": "sanur-escape-room-sos-from-the-deep"
+      },
+      {
+       "id": "d4-sanur-taman-inspirasi-mertasari",
+       "type": "activity",
+       "title": "Taman Inspirasi Mertasari",
+       "start": "15:15",
+       "end": "16:15",
+       "activityId": "sanur-taman-inspirasi-mertasari"
+      },
+      {
+       "id": "d4-sanur-tanah-lot",
+       "type": "activity",
+       "title": "Tanah Lot",
+       "start": "17:05",
+       "end": "18:35",
+       "activityId": "sanur-tanah-lot"
+      }
+     ]
+    },
+    {
+     "index": 5,
+     "date": "2027-07-08",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d5-sanur-sindhu-beach-market",
+       "type": "activity",
+       "title": "Sindhu Beach Market",
+       "start": "09:00",
+       "end": "10:15",
+       "activityId": "sanur-sindhu-beach-market"
+      },
+      {
+       "id": "d5-sanur-bajra-sandhi-monument",
+       "type": "activity",
+       "title": "Bajra Sandhi Monument",
+       "start": "10:35",
+       "end": "11:35",
+       "activityId": "sanur-bajra-sandhi-monument"
+      }
+     ]
+    },
+    {
+     "index": 6,
+     "date": "2027-07-09",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d6-sanur-sea-turtle-village",
+       "type": "activity",
+       "title": "Sea Turtle village",
+       "start": "09:00",
+       "end": "10:00",
+       "activityId": "sanur-sea-turtle-village"
+      },
+      {
+       "id": "d6-sanur-taman-safari",
+       "type": "activity",
+       "title": "Taman Safari",
+       "start": "13:45",
+       "end": "18:45",
+       "activityId": "sanur-taman-safari"
+      }
+     ]
+    },
+    {
+     "index": 7,
+     "date": "2027-07-10",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d7-departure",
+       "type": "departure",
+       "title": "Depart from DPS",
+       "start": "10:45",
+       "end": "13:00",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "day-2-harbour-long",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Six-hour harbour block on day 2",
+     "detail": "Day 2 runs Big Garden Corner in the morning, then Sanur Harbour from 13:15 to 19:15, which is a long afternoon for a relaxed pace with children.",
+     "fix": {
+      "label": "Make day 2 lighter",
+      "instruction": "Make day 2 lighter"
+     }
+    },
+    {
+     "id": "day-6-safari-transfers-short",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Safari transfers look too short",
+     "detail": "Day 6 allows 41 minutes to reach Taman Safari at 13:04 and 35 minutes to return at 18:45, which is probably too little for the drive from Sanur with two children, so the afternoon could run late.",
+     "fix": null
+    },
+    {
+     "id": "day-6-turtles-then-safari",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Turtles and safari fill day 6",
+     "detail": "Day 6 combines a morning turtle village visit with a five-hour safari and a long transfer each way, which is a full day after several busy ones under a relaxed pace.",
+     "fix": {
+      "label": "Make day 6 lighter",
+      "instruction": "Make day 6 lighter"
+     }
+    },
+    {
+     "id": "day-4-tight-sequence",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 4 chains three stops with tight gaps",
+     "detail": "Day 4 moves from the escape room at 14:00 to Taman Inspirasi at 15:15, then straight into a ride to Tanah Lot and back to Sanur by 19:20, with only 14 to 16 minute gaps between stops.",
+     "fix": {
+      "label": "Make day 4 lighter",
+      "instruction": "Make day 4 lighter"
+     }
+    },
+    {
+     "id": "departure-airport-tight",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Airport arrival tight for 13:00 flight",
+     "detail": "Day 7 has the transfer ending at DPS at 10:45 for a 13:00 departure with two children, and the bag collection starts at 09:45, leaving little margin for check-in queues.",
+     "fix": null
+    }
+   ]
+  },
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2027-07-03",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at DPS",
+       "start": "10:50",
+       "end": "11:50",
+       "activityId": null
+      },
+      {
+       "id": "d0-sanur-escape-room-sos-from-the-deep",
+       "type": "activity",
+       "title": "Escape Room SOS from the Deep",
+       "start": "14:10",
+       "end": "15:10",
+       "activityId": "sanur-escape-room-sos-from-the-deep"
+      },
+      {
+       "id": "d0-sanur-taman-inspirasi-mertasari",
+       "type": "activity",
+       "title": "Taman Inspirasi Mertasari",
+       "start": "15:25",
+       "end": "16:25",
+       "activityId": "sanur-taman-inspirasi-mertasari"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2027-07-04",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d1-sanur-sanur-beach",
+       "type": "activity",
+       "title": "Sanur Beach",
+       "start": "09:00",
+       "end": "11:00",
+       "activityId": "sanur-sanur-beach"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2027-07-05",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d2-sanur-big-garden-corner",
+       "type": "activity",
+       "title": "Big Garden Corner",
+       "start": "09:00",
+       "end": "10:30",
+       "activityId": "sanur-big-garden-corner"
+      },
+      {
+       "id": "d2-sanur-sindhu-night-market",
+       "type": "activity",
+       "title": "Sindhu Night Market",
+       "start": "19:45",
+       "end": "21:15",
+       "activityId": "sanur-sindhu-night-market"
+      }
+     ]
+    },
+    {
+     "index": 3,
+     "date": "2027-07-06",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d3-sanur-sindhu-beach-market",
+       "type": "activity",
+       "title": "Sindhu Beach Market",
+       "start": "09:00",
+       "end": "10:15",
+       "activityId": "sanur-sindhu-beach-market"
+      }
+     ]
+    },
+    {
+     "index": 4,
+     "date": "2027-07-07",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d4-sanur-bajra-sandhi-monument",
+       "type": "activity",
+       "title": "Bajra Sandhi Monument",
+       "start": "10:00",
+       "end": "11:00",
+       "activityId": "sanur-bajra-sandhi-monument"
+      },
+      {
+       "id": "d4-sanur-tanah-lot",
+       "type": "activity",
+       "title": "Tanah Lot",
+       "start": "17:00",
+       "end": "18:30",
+       "activityId": "sanur-tanah-lot"
+      }
+     ]
+    },
+    {
+     "index": 5,
+     "date": "2027-07-08",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d5-sanur-taman-safari",
+       "type": "activity",
+       "title": "Taman Safari",
+       "start": "13:40",
+       "end": "18:40",
+       "activityId": "sanur-taman-safari"
+      }
+     ]
+    },
+    {
+     "index": 6,
+     "date": "2027-07-09",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d6-sanur-sanur-ridge",
+       "type": "activity",
+       "title": "Sanur Ridge",
+       "start": "09:00",
+       "end": "10:00",
+       "activityId": "sanur-sanur-ridge"
+      },
+      {
+       "id": "d6-sanur-sea-turtle-village",
+       "type": "activity",
+       "title": "Sea Turtle village",
+       "start": "10:05",
+       "end": "11:05",
+       "activityId": "sanur-sea-turtle-village"
+      },
+      {
+       "id": "d6-sanur-karang-beach",
+       "type": "activity",
+       "title": "Karang Beach",
+       "start": "11:15",
+       "end": "13:15",
+       "activityId": "sanur-karang-beach"
+      }
+     ]
+    },
+    {
+     "index": 7,
+     "date": "2027-07-10",
+     "baseId": "sanur",
+     "items": [
+      {
+       "id": "d7-departure",
+       "type": "departure",
+       "title": "Depart from DPS",
+       "start": "10:45",
+       "end": "13:00",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "night-market-overlap-day2",
+     "severity": "blocker",
+     "slotId": "days",
+     "title": "Night market starts before dinner ends",
+     "detail": "On day 2, dinner ends at 19:30 and the 19 minute travel to Sindhu Night Market puts arrival at 19:49, after its 19:45 start.",
+     "fix": {
+      "label": "Move Sindhu Night Market to day 1",
+      "instruction": "Move Sindhu Night Market to day 1"
+     }
+    },
+    {
+     "id": "day0-after-long-haul",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Two outings on arrival afternoon",
+     "detail": "Day 0 starts at 10:50 after a 6.6 hour flight and about 10.5 hours door to door with children, then schedules an escape room and a garden visit before dinner, which conflicts with the relaxed pace in the brief.",
+     "fix": {
+      "label": "Remove Taman Inspirasi Mertasari from day 0",
+      "instruction": "Remove Taman Inspirasi Mertasari from day 0"
+     }
+    },
+    {
+     "id": "day5-long-safari-afternoon",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Five hour safari day after busy day 4",
+     "detail": "Day 5 holds a 13:40 to 18:40 safari visit plus about 90 minutes of rides, following day 4's monument and Tanah Lot outing, which is a heavy stretch for a relaxed pace with children.",
+     "fix": {
+      "label": "Make day 5 lighter",
+      "instruction": "Make day 5 lighter"
+     }
+    }
+   ]
+  }
+ ],
+ "awkward": [
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2026-12-11",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at BCN",
+       "start": "14:45",
+       "end": "15:45",
+       "activityId": null
+      },
+      {
+       "id": "d0-barcelona-magic-fountain-of-montjuic",
+       "type": "activity",
+       "title": "Magic Fountain of Montjuïc",
+       "start": "21:00",
+       "end": "21:45",
+       "activityId": "barcelona-magic-fountain-of-montjuic"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2026-12-12",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d1-barcelona-gothic-quarter",
+       "type": "activity",
+       "title": "Gothic Quarter",
+       "start": "08:00",
+       "end": "10:00",
+       "activityId": "barcelona-gothic-quarter"
+      },
+      {
+       "id": "d1-barcelona-museu-nacional-d-art-de-catalunya",
+       "type": "activity",
+       "title": "Museu Nacional d'Art de Catalunya",
+       "start": "10:20",
+       "end": "11:50",
+       "activityId": "barcelona-museu-nacional-d-art-de-catalunya"
+      },
+      {
+       "id": "d1-barcelona-mercat-de-la-boqueria",
+       "type": "activity",
+       "title": "Mercat de la Boqueria",
+       "start": "12:10",
+       "end": "13:25",
+       "activityId": "barcelona-mercat-de-la-boqueria"
+      },
+      {
+       "id": "d1-barcelona-basilica-of-the-sagrada-familia",
+       "type": "activity",
+       "title": "Basilica of the Sagrada Familia",
+       "start": "15:00",
+       "end": "17:00",
+       "activityId": "barcelona-basilica-of-the-sagrada-familia"
+      },
+      {
+       "id": "d1-barcelona-barri-de-gracia",
+       "type": "activity",
+       "title": "Barri de Gràcia",
+       "start": "18:30",
+       "end": "20:30",
+       "activityId": "barcelona-barri-de-gracia"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2026-12-13",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d2-barcelona-casa-batllo",
+       "type": "activity",
+       "title": "Casa Batlló",
+       "start": "08:30",
+       "end": "09:45",
+       "activityId": "barcelona-casa-batllo"
+      },
+      {
+       "id": "d2-barcelona-park-guell",
+       "type": "activity",
+       "title": "Park Güell",
+       "start": "10:05",
+       "end": "12:05",
+       "activityId": "barcelona-park-guell"
+      },
+      {
+       "id": "d2-departure",
+       "type": "departure",
+       "title": "Depart from BCN",
+       "start": "14:45",
+       "end": "17:00",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "day1-museu-travel-too-short",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 1 museum leg has too little travel time",
+     "detail": "Museu Nacional d'Art de Catalunya (10:20) is listed 17 minutes after the Gothic Quarter, but the museum sits on Montjuïc across the city, so the transfer is likely longer and the museum visit gets squeezed.",
+     "fix": {
+      "label": "Make day 1 lighter",
+      "instruction": "Make day 1 lighter by removing one stop, such as the Museu Nacional, so the Gothic Quarter to Boqueria stretch has room."
+     }
+    },
+    {
+     "id": "day1-too-many-stops",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 1 packs six stops across the city",
+     "detail": "Day 1 runs from 08:00 to 20:45 with five sights crossing the old town, Montjuïc, Eixample and Gràcia, which is heavy after a day of arrival travel for a traveler who has not stated a pace.",
+     "fix": {
+      "label": "Make day 1 lighter",
+      "instruction": "Make day 1 lighter by moving one sight, such as the Barri de Gràcia evening, to day 0 or day 2."
+     }
+    },
+    {
+     "id": "day2-park-guell-to-checkout-gap",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 2 has no trip back to the guesthouse",
+     "detail": "After lunch at 13:20 the day moves to checking out at Casa Lolita at 13:50, but Park Güell is far north and no transit from it to the guesthouse is shown, so the 13:50 check-out is probably not reachable.",
+     "fix": null
+    }
+   ]
+  },
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2026-12-11",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at BCN",
+       "start": "14:45",
+       "end": "15:45",
+       "activityId": null
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2026-12-12",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d1-barcelona-mercat-de-la-boqueria",
+       "type": "activity",
+       "title": "Mercat de la Boqueria",
+       "start": "11:30",
+       "end": "12:45",
+       "activityId": "barcelona-mercat-de-la-boqueria"
+      },
+      {
+       "id": "d1-barcelona-casa-batllo",
+       "type": "activity",
+       "title": "Casa Batlló",
+       "start": "13:00",
+       "end": "14:15",
+       "activityId": "barcelona-casa-batllo"
+      },
+      {
+       "id": "d1-barcelona-basilica-of-the-sagrada-familia",
+       "type": "activity",
+       "title": "Basilica of the Sagrada Familia",
+       "start": "15:45",
+       "end": "17:45",
+       "activityId": "barcelona-basilica-of-the-sagrada-familia"
+      },
+      {
+       "id": "d1-barcelona-barri-de-gracia",
+       "type": "activity",
+       "title": "Barri de Gràcia",
+       "start": "18:30",
+       "end": "20:30",
+       "activityId": "barcelona-barri-de-gracia"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2026-12-13",
+     "baseId": "barcelona",
+     "items": [
+      {
+       "id": "d2-barcelona-park-guell",
+       "type": "activity",
+       "title": "Park Güell",
+       "start": "09:30",
+       "end": "11:30",
+       "activityId": "barcelona-park-guell"
+      },
+      {
+       "id": "d2-departure",
+       "type": "departure",
+       "title": "Depart from BCN",
+       "start": "14:45",
+       "end": "17:00",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "day-one-heavy-pace",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 2 packs four major sites in one day",
+     "detail": "Saturday 12 December runs Boqueria, Casa Batlló, Sagrada Família and Gràcia from 11:30 to 20:30, the first full day after a 14:45 arrival. The transfers are short, but the pace is high for a trip with no stated pace preference.",
+     "fix": {
+      "label": "Make day 2 lighter",
+      "instruction": "Make day 2 lighter by removing one of the four sites (Casa Batlló or Sagrada Família) so the day has more slack."
+     }
+    }
+   ]
+  }
+ ],
+ "goa": [
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2026-12-18",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at Thivim railway station",
+       "start": "08:10",
+       "end": "08:20",
+       "activityId": null
+      },
+      {
+       "id": "d0-candolim-vola-art-escape",
+       "type": "activity",
+       "title": "VOLA ART ESCAPE",
+       "start": "13:05",
+       "end": "14:05",
+       "activityId": "candolim-vola-art-escape"
+      },
+      {
+       "id": "d0-candolim-aaa-all-about-alcohol-museum",
+       "type": "activity",
+       "title": "AAA All About Alcohol Museum",
+       "start": "14:15",
+       "end": "15:15",
+       "activityId": "candolim-aaa-all-about-alcohol-museum"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2026-12-19",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d1-candolim-shri-shantadurga-devasthan",
+       "type": "activity",
+       "title": "Shri Shantadurga Devasthan",
+       "start": "08:00",
+       "end": "08:45",
+       "activityId": "candolim-shri-shantadurga-devasthan"
+      },
+      {
+       "id": "d1-candolim-candolim-lotus-pond-naag-tale",
+       "type": "activity",
+       "title": "Candolim Lotus Pond (naag tale)",
+       "start": "09:00",
+       "end": "09:45",
+       "activityId": "candolim-candolim-lotus-pond-naag-tale"
+      },
+      {
+       "id": "d1-candolim-sinquerim-beach",
+       "type": "activity",
+       "title": "Sinquerim Beach",
+       "start": "10:05",
+       "end": "12:05",
+       "activityId": "candolim-sinquerim-beach"
+      },
+      {
+       "id": "d1-candolim-reis-magos-fort",
+       "type": "activity",
+       "title": "Reis Magos Fort",
+       "start": "13:50",
+       "end": "14:50",
+       "activityId": "candolim-reis-magos-fort"
+      },
+      {
+       "id": "d1-candolim-fort-aguada",
+       "type": "activity",
+       "title": "Fort Aguada",
+       "start": "15:25",
+       "end": "16:55",
+       "activityId": "candolim-fort-aguada"
+      },
+      {
+       "id": "d1-discovery-arpora-saturday-night-market",
+       "type": "anchor",
+       "title": "Arpora Saturday night market",
+       "start": "20:10",
+       "end": "22:40",
+       "activityId": "discovery-arpora-saturday-night-market"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2026-12-20",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d2-candolim-vagator-beach",
+       "type": "activity",
+       "title": "Vagator Beach",
+       "start": "08:00",
+       "end": "10:00",
+       "activityId": "candolim-vagator-beach"
+      },
+      {
+       "id": "d2-candolim-mapusa-municipal-market",
+       "type": "activity",
+       "title": "Mapusa Municipal Market",
+       "start": "10:40",
+       "end": "12:10",
+       "activityId": "candolim-mapusa-municipal-market"
+      },
+      {
+       "id": "d2-candolim-vagator-beach-sunset-point",
+       "type": "activity",
+       "title": "Vagator Beach Sunset Point",
+       "start": "17:00",
+       "end": "18:15",
+       "activityId": "candolim-vagator-beach-sunset-point"
+      }
+     ]
+    },
+    {
+     "index": 3,
+     "date": "2026-12-21",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d3-departure",
+       "type": "departure",
+       "title": "Depart from Thivim railway station",
+       "start": "09:43",
+       "end": "10:08",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "thivim-transfer-too-short",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Station transfers look too short",
+     "detail": "Day 1 has 13 minutes from Thivim station to the guest house and day 4 has 13 minutes back to Thivim for a 10:08 train. Both are shorter than the road distance, so the plan may leave the traveler with no margin for the 10:08 departure.",
+     "fix": null
+    },
+    {
+     "id": "day2-packed-after-arrival",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 2 is packed after the overnight train",
+     "detail": "Day 2 has eight stops from 08:00 to 22:40, including the night market, and follows the 08:10 arrival on day 1. The pace is heavy for a traveler who has just spent a night on a train.",
+     "fix": {
+      "label": "Make day 2 lighter",
+      "instruction": "Make day 2 lighter"
+     }
+    },
+    {
+     "id": "day3-vagator-twice",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 3 returns to Vagator Beach twice",
+     "detail": "Day 3 goes to Vagator Beach in the morning, then Mapusa, then back to Vagator Beach Sunset Point at 17:00, which crosses the same area twice on one day.",
+     "fix": {
+      "label": "Remove Vagator Beach Sunset Point from day 3",
+      "instruction": "Remove Vagator Beach Sunset Point from day 3"
+     }
+    },
+    {
+     "id": "mapusa-sunday-check",
+     "severity": "info",
+     "slotId": "days",
+     "title": "Confirm Mapusa market is open on Sunday",
+     "detail": "Mapusa Municipal Market is scheduled for 10:40 to 12:10 on Sunday 20 December. Opening days were not verified for this market.",
+     "fix": null
+    }
+   ]
+  },
+  {
+   "days": [
+    {
+     "index": 0,
+     "date": "2026-12-18",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d0-arrival",
+       "type": "arrival",
+       "title": "Arrive at Thivim railway station",
+       "start": "08:10",
+       "end": "08:20",
+       "activityId": null
+      },
+      {
+       "id": "d0-candolim-vola-art-escape",
+       "type": "activity",
+       "title": "VOLA ART ESCAPE",
+       "start": "13:05",
+       "end": "14:05",
+       "activityId": "candolim-vola-art-escape"
+      },
+      {
+       "id": "d0-candolim-aaa-all-about-alcohol-museum",
+       "type": "activity",
+       "title": "AAA All About Alcohol Museum",
+       "start": "14:15",
+       "end": "15:15",
+       "activityId": "candolim-aaa-all-about-alcohol-museum"
+      }
+     ]
+    },
+    {
+     "index": 1,
+     "date": "2026-12-19",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d1-candolim-vagator-beach",
+       "type": "activity",
+       "title": "Vagator Beach",
+       "start": "08:00",
+       "end": "10:00",
+       "activityId": "candolim-vagator-beach"
+      },
+      {
+       "id": "d1-discovery-arpora-saturday-night-market",
+       "type": "anchor",
+       "title": "Arpora Saturday night market",
+       "start": "19:45",
+       "end": "22:15",
+       "activityId": "discovery-arpora-saturday-night-market"
+      }
+     ]
+    },
+    {
+     "index": 2,
+     "date": "2026-12-20",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d2-candolim-shri-shantadurga-devasthan",
+       "type": "activity",
+       "title": "Shri Shantadurga Devasthan",
+       "start": "08:00",
+       "end": "08:45",
+       "activityId": "candolim-shri-shantadurga-devasthan"
+      },
+      {
+       "id": "d2-candolim-candolim-lotus-pond-naag-tale",
+       "type": "activity",
+       "title": "Candolim Lotus Pond (naag tale)",
+       "start": "09:00",
+       "end": "09:45",
+       "activityId": "candolim-candolim-lotus-pond-naag-tale"
+      },
+      {
+       "id": "d2-candolim-mapusa-municipal-market",
+       "type": "activity",
+       "title": "Mapusa Municipal Market",
+       "start": "10:15",
+       "end": "11:45",
+       "activityId": "candolim-mapusa-municipal-market"
+      },
+      {
+       "id": "d2-candolim-reis-magos-fort",
+       "type": "activity",
+       "title": "Reis Magos Fort",
+       "start": "13:40",
+       "end": "14:40",
+       "activityId": "candolim-reis-magos-fort"
+      },
+      {
+       "id": "d2-candolim-fort-aguada",
+       "type": "activity",
+       "title": "Fort Aguada",
+       "start": "15:15",
+       "end": "16:45",
+       "activityId": "candolim-fort-aguada"
+      },
+      {
+       "id": "d2-candolim-sinquerim-beach",
+       "type": "activity",
+       "title": "Sinquerim Beach",
+       "start": "17:00",
+       "end": "19:00",
+       "activityId": "candolim-sinquerim-beach"
+      }
+     ]
+    },
+    {
+     "index": 3,
+     "date": "2026-12-21",
+     "baseId": "candolim",
+     "items": [
+      {
+       "id": "d3-departure",
+       "type": "departure",
+       "title": "Depart from Thivim railway station",
+       "start": "09:43",
+       "end": "10:08",
+       "activityId": null
+      }
+     ]
+    }
+   ],
+   "findings": [
+    {
+     "id": "day1-dinner-market-overlap",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Dinner ends too late for night market",
+     "detail": "Dinner runs 18:30 to 19:30 but the Arpora Saturday night market starts at 19:45 after a 24-minute transfer, so the traveler would arrive about 15 minutes late. Dinner also has no location, so the gap may be larger.",
+     "fix": {
+      "label": "Make day 1 lighter",
+      "instruction": "Remove the Arpora Saturday night market from day 1 or move it to a later evening."
+     }
+    },
+    {
+     "id": "day2-overloaded-crosses-map",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Day 2 packs four areas into one day",
+     "detail": "Day 2 moves from the Shantadurga temple and Candolim to Mapusa, then Reis Magos across the river, then Fort Aguada and Sinquerim, with 3 to 8 minute transfers between the temple and the pond that look too short for the distances involved. The day crosses the map twice and is too full for a relaxed pace.",
+     "fix": {
+      "label": "Make day 2 lighter",
+      "instruction": "Remove Shri Shantadurga Devasthan and Mapusa Municipal Market from day 2 so the day covers only the forts and Sinquerim."
+     }
+    },
+    {
+     "id": "day3-thivim-transfer-tight",
+     "severity": "warning",
+     "slotId": "days",
+     "title": "Checkout to train transfer is very tight",
+     "detail": "The plan allows 13 minutes from Candolim to Thivim station after a 09:15 checkout, with the train departing at 10:08. The departure line reads 09:43, which can be read as the train leaving then. The traveler may miss the train if the road journey takes longer.",
+     "fix": null
+    }
+   ]
+  }
+ ],
+ "vietnamReview": {
+  "now": "2026-11-21T23:07:30.381Z",
+  "dates": {
+   "end": "2027-02-26",
+   "hint": null,
+   "start": "2027-02-22"
+  },
+  "days": [
+   {
+    "index": 0,
+    "date": "2027-02-22",
+    "baseId": "hoi-an",
+    "items": [
+     {
+      "id": "d0-arrival",
+      "type": "arrival",
+      "title": "Arrive at DAD",
+      "start": "09:50",
+      "end": "10:50",
+      "activityId": null
+     },
+     {
+      "id": "d0-hoi-an-old-town-walk",
+      "type": "activity",
+      "title": "Hoi An Old Town on foot",
+      "start": "14:30",
+      "end": "17:00",
+      "activityId": "hoi-an-old-town-walk"
+     },
+     {
+      "id": "d0-hoi-an-lantern-boat",
+      "type": "anchor",
+      "title": "Lantern boat on the Hoai River",
+      "start": "19:35",
+      "end": "20:20",
+      "activityId": "hoi-an-lantern-boat"
+     }
+    ]
+   },
+   {
+    "index": 1,
+    "date": "2027-02-23",
+    "baseId": "hoi-an",
+    "items": [
+     {
+      "id": "d1-tra-que-cooking-class",
+      "type": "activity",
+      "title": "Tra Que herb village cooking class",
+      "start": "08:00",
+      "end": "12:00",
+      "activityId": "tra-que-cooking-class"
+     },
+     {
+      "id": "d1-an-bang-beach",
+      "type": "activity",
+      "title": "An Bang Beach afternoon",
+      "start": "14:00",
+      "end": "17:00",
+      "activityId": "an-bang-beach"
+     },
+     {
+      "id": "d1-hoi-an-countryside-cycle",
+      "type": "activity",
+      "title": "Rice-paddy bike loop to Tra Que and An Bang",
+      "start": "17:20",
+      "end": "19:20",
+      "activityId": "hoi-an-countryside-cycle"
+     }
+    ]
+   },
+   {
+    "index": 2,
+    "date": "2027-02-24",
+    "baseId": "da-nang",
+    "items": [
+     {
+      "id": "d2-han-market",
+      "type": "activity",
+      "title": "Han Market",
+      "start": "09:30",
+      "end": "10:30",
+      "activityId": "han-market"
+     },
+     {
+      "id": "d2-museum-of-cham-sculpture",
+      "type": "activity",
+      "title": "Museum of Cham Sculpture",
+      "start": "10:45",
+      "end": "12:00",
+      "activityId": "museum-of-cham-sculpture"
+     }
+    ]
+   },
+   {
+    "index": 3,
+    "date": "2027-02-25",
+    "baseId": "da-nang",
+    "items": [
+     {
+      "id": "d3-my-khe-beach",
+      "type": "activity",
+      "title": "My Khe Beach at sunrise",
+      "start": "05:30",
+      "end": "07:00",
+      "activityId": "my-khe-beach"
+     },
+     {
+      "id": "d3-son-tra-linh-ung-pagoda",
+      "type": "activity",
+      "title": "Linh Ung Pagoda and Son Tra Peninsula",
+      "start": "17:00",
+      "end": "18:30",
+      "activityId": "son-tra-linh-ung-pagoda"
+     }
+    ]
+   },
+   {
+    "index": 4,
+    "date": "2027-02-26",
+    "baseId": "da-nang",
+    "items": [
+     {
+      "id": "d4-marble-mountains",
+      "type": "activity",
+      "title": "Marble Mountains",
+      "start": "08:00",
+      "end": "10:30",
+      "activityId": "marble-mountains"
+     },
+     {
+      "id": "d4-departure",
+      "type": "departure",
+      "title": "Depart from DAD",
+      "start": "18:00",
+      "end": "21:00",
+      "activityId": null
+     }
+    ]
+   }
+  ],
+  "logistics": [
+   {
+    "id": "evisa",
+    "category": "entry",
+    "title": "e-visa · 90 days · apply by Feb 1, 2027",
+    "detail": "US citizens need a visa for Vietnam, and the 45-day visa-free exemption does not apply to them. Apply for the e-visa at evisa.gov.vn: the government fee is US$25 for single entry (about 657,250 VND) or US$50 for multiple entry, paid by card, with standard processing of about 3 to 7 working days. Print the approved e-visa and carry it with your passport; enter and leave on the same passport, and use the port of entry named on the approval.",
+    "deadline": "2027-02-01",
+    "choice": null
+   },
+   {
+    "id": "esim",
+    "category": "connectivity",
+    "title": "eSIM or SIM · Viettel, Vinaphone or MobiFone · buy at airport",
+    "detail": "Tourist SIMs and eSIMs from Viettel, Vinaphone or MobiFone are cheap and sold at Da Nang airport, and 4G coverage is good along the coast. Hotels and cafes usually have free Wi-Fi, so a small data plan is enough for maps and ride apps. Check that your US phone is unlocked and eSIM-capable before you fly.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "money",
+    "category": "money",
+    "title": "Cash in dong · about 100,000 VND is $3.90",
+    "detail": "The rate today is about 25,700 VND to the US dollar, so 100,000 VND is roughly $3.90. Cards work in hotels and larger restaurants, but markets, street food and small shops need cash. Count notes carefully: the 20,000 and 500,000 VND notes are both blue.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "insurance",
+    "category": "insurance",
+    "title": "Travel medical insurance · optional",
+    "detail": "Foreign medical care in Vietnam can be expensive, and the State Department advisory does not require insurance. Choose a policy that covers medical evacuation and check the cost against your existing US coverage. Keep the policy number and the insurer's emergency line on your phone.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "health",
+    "category": "health",
+    "title": "Health · check CDC vaccines before departure",
+    "detail": "Vaccines are not required for entry from the US, but check routine immunisations and the CDC's Vietnam recommendations at least a few weeks before you fly. Drink bottled or filtered water, and use insect repellent in the evening. Get any prescription medicines in their original packaging with a copy of the prescription.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "safety",
+    "category": "safety",
+    "title": "Safety · unmetered taxis and phone snatching",
+    "detail": "Avoid unmetered taxis at Da Nang airport: book through Grab, Be or Xanh SM, or use Mai Linh or Vinasun. Keep your phone away from the kerb, since bag and phone snatching from passing motorbikes happens mainly in the big cities. Agree the total fare before any cyclo or boat ride.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "getting-around-hoi-an",
+    "category": "transport",
+    "title": "Getting around Hoi An",
+    "detail": "Hoi An's Old Town is small and walkable, and bicycles are the usual way to reach the outskirts and beaches. Use Grab or Xanh SM for rides, and ask for a fixed fare before any tuk-tuk or cyclo ride. From Da Nang airport, pre-book a Grab or Xanh SM car to Hoi An, which takes about 45 minutes on the coastal road; avoid unmetered taxis at the terminal.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "getting-around-da-nang",
+    "category": "transport",
+    "title": "Getting around Da Nang",
+    "detail": "Da Nang is spread out, so use Grab, Be or Xanh SM rather than walking between districts. The airport is a short ride from the city centre and the beach, and a metered app car is the simplest option. Rent a bicycle or scooter only if you are comfortable in heavy traffic.",
+    "deadline": null,
+    "choice": null
+   },
+   {
+    "id": "packing",
+    "category": "packing",
+    "title": "Packing · warm, dry-ish, about 20 to 25 C",
+    "detail": "Hoi An in February averages about 20 to 25 C, with some rain on around 15 days of the month, so pack light cotton clothes, a light rain jacket and a compact umbrella. Bring a cover-up for temples and pagodas, and comfortable shoes that are easy to take off. Pack sun protection, since the afternoons are often sunny.",
+    "deadline": null,
+    "choice": null
+   }
+  ],
+  "findings": [
+   {
+    "id": "evisa-deadline-open",
+    "severity": "blocker",
+    "slotId": "logistics",
+    "title": "e-visa must be applied for by Feb 1",
+    "detail": "The e-visa deadline is 2027-02-01, before the 2027-02-22 arrival, and the checklist lists it as an item still to handle.",
+    "fix": null
+   },
+   {
+    "id": "arrival-day-heavy",
+    "severity": "warning",
+    "slotId": "days",
+    "title": "Day 1 packs a full schedule after a long flight",
+    "detail": "The flight lands at 09:50 after an overnight 22-hour trip, then day 1 runs transfer, lunch, a 14:30 walking tour, dinner and a 19:35 lantern boat.",
+    "fix": {
+     "label": "Make day 1 lighter",
+     "instruction": "Make day 1 lighter"
+    }
+   },
+   {
+    "id": "insurance-skipped",
+    "severity": "warning",
+    "slotId": "logistics",
+    "title": "Insurance skipped",
+    "detail": "You are travelling without medical or cancellation cover. It can still be added before departure.",
+    "fix": null
+   },
+   {
+    "id": "marble-mountains-timing",
+    "severity": "warning",
+    "slotId": "days",
+    "title": "Marble Mountains visit ends late for check-out",
+    "detail": "Day 4 has Marble Mountains until 10:30 but a check-out at 17:05 and departure at 18:00, leaving an unplanned gap of several hours that the traveler should know about.",
+    "fix": {
+     "label": "Move Marble Mountains to day 3",
+     "instruction": "Move Marble Mountains to day 3"
+    }
+   },
+   {
+    "id": "dragon-bridge-weekday",
+    "severity": "info",
+    "slotId": "days",
+    "title": "No Dragon Bridge show on your Da Nang night",
+    "detail": "The Dragon Bridge fire show runs on weekend nights; your Da Nang night is a Wednesday. A Han River night cruise is the best substitute.",
+    "fix": {
+     "label": "Add the river cruise",
+     "instruction": "Add the Han River night cruise on the evening of day 3."
+    }
+   }
+  ]
+ }
+}

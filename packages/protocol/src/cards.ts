@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Assumption, BudgetSummary, ChecklistItem, DayPlan, DiningPick, Finding, Source, Trait } from "./domain";
+import { Assumption, BudgetSummary, ChecklistItem, DayPlan, DiningPick, Finding, Source, Trait, UnmetChange } from "./domain";
 
 /**
  * Cards are everything the conversation lane shows. The Director creates them as `candidate`
@@ -77,6 +77,8 @@ export const DayPlanCard = z.object({
   accepted: z.boolean().default(false),
   /** Set when a plan the traveler had already agreed to is shown again because something upstream changed: the days (1-based) that differ and why. */
   reopened: z.object({ days: z.array(z.number()), reason: z.string() }).nullable().optional(),
+  /** Optional: changes the traveler asked for that this plan does not have, each with the reason. Shown above the days; the plan is not "done" while any is unacknowledged. */
+  unmet: z.array(UnmetChange).optional(),
 });
 
 export const DiningCard = z.object({

@@ -13,6 +13,7 @@ Per discovery:
 - id: "discovery-<slug>". title: 3-6 words, vivid and literal ("Lantern boats on the river").
 - detail: two sentences: what it is and why now, ending with the question that offers it ("Add a lantern boat to your first night?"). Write it for the traveler: nothing about your sources, the pack, your method or what you could not confirm.
 - baseId: one of the route's base ids. suggestedDayIndex: the 0-based day of the trip it fits best (day 0 is arrival; bases are visited in order for their nights); for a dated event, the day it happens.
+- date: for something that happens on one date only (a concert, a parade, a one-day festival, a market that runs on a single day of this trip), the ISO date copied from the calendar. It must be a day of the trip; an event dated outside the trip is not a discovery, so leave it out. Use "" for a nightly ritual, a daily market, or anything that runs all through the stay. When you give a date, say it in the detail too ("on Sunday 11 April"). suggestedDayIndex is then set in code from the date.
 - bestTime, durationMin (time it takes), priceUsd per person (0 free, -1 unknown).
 - startsAt / endsAt ("HH:MM"): the hours within which it happens, when it has them. A river dyeing that starts around 10:00 is startsAt "09:30", endsAt "12:00" (arrive early, stay for it); a nightly lantern ritual from dusk is "17:30" to "21:30". The visit is scheduled inside these hours, so get them right; use "" for both when any time of day works.
 - placeId: copied exactly from a Places result, or "" when it has no single venue.

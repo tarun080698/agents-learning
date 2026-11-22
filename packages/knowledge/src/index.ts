@@ -68,3 +68,5 @@ export { budgetSteps, costTier, currencyOf, fareAllowance, levelForCap, nightlyB
 export { coverSignatures, matchAllMeals, matchMeals, mealSlotsOf, cuisineOf, reasonAgrees, shutAt, suitsDiet, headCost, type Table, type MealSlot, type Match, type MatchOptions, type SignatureDish } from "./dining";
 export { LONG_STOP_MIN, MAX_WAYPOINTS, MIN_WAYPOINTS, cleanWaypoints, describeStop, descriptionOk, fallbackDescription, isFixedFormat, isGenericStop, isNamedThing, isOpenEnded, lacksWaypoints, needsWaypoints, type Waypoint } from "./quality";
 export { FAST_RAIL, MODE_BUFFER, MODE_WORD, TRAVEL_MODES, candidateModes, doorToDoorOverheadHours, groundFirst, localTransport, modeBand, modeOf, type LocalMode, type LocalTransport, type ModeBand, type ModeContext, type TravelMode } from "./modes";
+export { STATIONS, findStation, stationsNear, type Station } from "./stations";
+export { airWording, allowedModes, fitToWay, noCar, travelWish, travelWishOf, wayMismatches, type TravelWish, type WayFacts } from "./way";

@@ -1,5 +1,5 @@
 import { engine, type Db } from "@trip/engine";
-import type { Action, Card, Dossier, TripOption, TripView } from "@trip/protocol";
+import type { Action, Card, DayPlan, Dossier, Finding, TripOption, TripView } from "@trip/protocol";
 import type { ChoicePolicy, OptionKind, Persona } from "./personas";
 
 /**
@@ -10,6 +10,8 @@ import type { ChoicePolicy, OptionKind, Persona } from "./personas";
  */
 
 export interface Step { atMs: number; kind: string; detail: string }
+/** A day plan as it was put to the traveler (a later card replaces it in the feed, so it is kept here). */
+export interface SeenPlan { atMs: number; cardId: string; days: DayPlan[]; findings: Finding[] }
 export interface SeenCard { id: string; type: string; slotId: string | null; shownMs: number | null; firstSeenMs: number; summary: string }
 
 export interface Timeline {
@@ -45,6 +47,8 @@ export interface JourneyResult {
   dossier: Dossier | null;
   shared: Dossier | null;
   shareToken: string | null;
+  /** Every day plan the traveler was shown, in order. */
+  plans?: SeenPlan[];
   /** True when the trip was planned by someone else (through the UI) and read back afterwards: times include their thinking. */
   observed?: boolean;
 }
@@ -58,6 +62,8 @@ export interface TravelerOptions {
   maxMs?: number;
   pollMs?: number;
   log?: (line: string) => void;
+  /** Replaying a trip: exactly these finds (by title) are added, whenever they are offered, and every other one is declined. */
+  discoveries?: string[];
 }
 
 const THINK_MS: Record<string, number> = {
@@ -119,6 +125,7 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
     log(`[${persona.id} ${(at() / 1000).toFixed(1)}s] ${kind}: ${detail}`.slice(0, 400));
   };
   const seen = new Map<string, SeenCard>();
+  const plans: SeenPlan[] = [];
   const timeline: Timeline = {
     firstReplyMs: null, askMs: null, routeMs: null, flightsMs: null, stayMs: {}, daysMs: null, diningMs: null, checklistMs: null, reviewMs: null, lockMs: null,
     waitMs: 0, thinkMs: 0, longestWait: null,
@@ -171,6 +178,7 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         else if (k === "flights" && timeline.flightsMs == null) timeline.flightsMs = ms;
         else if (k === "stay" && timeline.stayMs[p.slotId] == null) timeline.stayMs[p.slotId] = ms;
       } else if (p.type === "day_plan" && timeline.daysMs == null) timeline.daysMs = ms;
+      if (p.type === "day_plan") plans.push({ atMs: at(), cardId: c.id, days: structuredClone(p.days), findings: structuredClone(p.findings) });
       else if (p.type === "dining" && timeline.diningMs == null) timeline.diningMs = ms;
       else if (p.type === "checklist" && timeline.checklistMs == null) timeline.checklistMs = ms;
       else if (p.type === "review" && timeline.reviewMs == null) timeline.reviewMs = ms;
@@ -208,7 +216,9 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
       const memory = open.find((c) => c.payload.type === "memory_prompt" && c.payload.choice == null);
       const filler = open.find((c) => (c.payload.type === "duel" && c.payload.picked == null) || (c.payload.type === "discovery" && c.payload.accepted == null));
       const primary = open.find((c) => ["ask", "options", "day_plan", "dining", "checklist", "review", "gate"].includes(c.payload.type));
-      const card = notice ?? memory ?? primary ?? filler;
+      // (In a replay a find the original traveler added is taken as soon as it is offered, ahead of the next primary card.)
+      const wanted = opts.discoveries ? open.find((c) => c.payload.type === "discovery" && c.payload.accepted == null && (opts.discoveries ?? []).includes(c.payload.title)) : undefined;
+      const card = notice ?? memory ?? wanted ?? primary ?? filler;
 
       if (!card) {
         if (waitStartedAt == null) waitStartedAt = Date.now();
@@ -244,7 +254,7 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         handled.add(card.id);
         await act({ type: "duel_pick", cardId: card.id, choice });
       } else if (p.type === "discovery") {
-        const accept = persona.policy.acceptDiscovery && !discoveryTaken;
+        const accept = opts.discoveries ? opts.discoveries.includes(p.title) : persona.policy.acceptDiscovery && !discoveryTaken;
         if (accept) discoveryTaken = true;
         step("discovery", `"${p.title}" -> ${accept ? "add" : "no thanks"}`);
         handled.add(card.id);
@@ -263,7 +273,8 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
       } else if (p.type === "gate") {
         // Over budget at the lock: "show me savings" once, then (the plan being what it is) lock anyway.
         const accept = p.gate !== "lock" || sawSavings;
-        if (p.gate === "lock" && !sawSavings) { sawSavings = true; for (const c of v.feed) if (c.payload.type === "review") handled.delete(c.id); }
+        // (The review card is pulled back while the gate is up, so it is not in the feed right now: forget it by what it was.)
+        if (p.gate === "lock" && !sawSavings) { sawSavings = true; for (const id of [...handled]) if (seen.get(id)?.type === "review") handled.delete(id); }
         step("gate", `"${p.title}" -> ${accept ? p.confirmLabel || "accept" : p.cancelLabel || "decline"}`);
         handled.add(card.id);
         await act({ type: "gate", cardId: card.id, accept });
@@ -288,9 +299,12 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         const fixes = p.findings.filter((f) => f.fix && f.severity !== "info");
         if (fixes.length > 0 && fixRounds < 1) {
           fixRounds += 1;
-          const text = fixes.slice(0, 3).map((f) => f.fix?.instruction ?? "").filter(Boolean).join("; ");
+          const taken = fixes.slice(0, 3).filter((f) => f.fix?.instruction);
+          const text = taken.map((f) => f.fix?.instruction ?? "").join("; ");
+          // A fix button sends the operations the finding carries, exactly as the web does; the words go along for the record.
+          const ops = taken.every((f) => (f.fix?.ops ?? []).length > 0) ? taken.flatMap((f) => f.fix?.ops ?? []) : undefined;
           step("refine", `days (Critic fix): "${text}"`);
-          if (!(await act({ type: "refine", slotId: "days", text }))) await act({ type: "accept", cardId: card.id });
+          if (!(await act({ type: "refine", slotId: "days", text, ...(ops ? { ops } : {}) }))) await act({ type: "accept", cardId: card.id });
         } else {
           step("accept", "day plan");
           await act({ type: "accept", cardId: card.id });
@@ -309,7 +323,10 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
         handled.add(card.id);
         for (const item of p.items) {
           if (item.choices.length === 0 || item.choice != null) continue;
-          const choice = item.category === "entry" && item.choices.includes("remind") ? "remind" : item.category === "insurance" && item.choices.includes("skip") ? "skip" : item.choices.includes("add") ? "add" : item.choices[0];
+          // Insurance is the traveler's call: this one adds it when the checklist says it matters (essential, required,
+          // strongly advised, medical evacuation), and otherwise leaves it out.
+          const matters = /\b(essential|required|mandatory|must|strongly (advised|recommended)|medical evacuation|do not travel without)\b/i.test(`${item.title} ${item.detail}`);
+          const choice = item.category === "entry" && item.choices.includes("remind") ? "remind" : item.category === "insurance" ? (matters && item.choices.includes("add") ? "add" : item.choices.includes("skip") ? "skip" : item.choices[0]) : item.choices.includes("add") ? "add" : item.choices[0];
           if (choice) await act({ type: "checklist_set", cardId: card.id, itemId: item.id, choice });
         }
         step("accept", "checklist");
@@ -358,7 +375,7 @@ export async function runJourney(db: Db, persona: Persona, ownerId: string, opts
     step("error", `dossier: ${e instanceof Error ? e.message : String(e)}`);
   }
   return {
-    persona: persona.id, prompt: persona.prompt, tripId, ownerId, startedAt, locked, error, timeline, steps, cards: [...seen.values()], view, dossier, shared,
+    persona: persona.id, prompt: persona.prompt, tripId, ownerId, startedAt, locked, error, timeline, steps, cards: [...seen.values()], plans, view, dossier, shared,
     shareToken: view?.trip.shareToken ?? null,
   };
 }

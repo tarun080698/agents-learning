@@ -32,6 +32,18 @@ const LONG_FLIGHT_HOURS = 7;
 /** However energetic the traveler, the day they land off a long flight is two stops and four hours of them at most. */
 export const LONG_HAUL_ARRIVAL_CAP = { stops: 2, minutes: 240 } as const;
 export const LIGHTER_ARRIVAL_CAP = { stops: 1, minutes: 180 } as const;
+/** With children along, or at a relaxed pace, the day of arriving holds check-in, a meal nearby and one short, easy stop at most. */
+export const GENTLE_ARRIVAL_CAP = { stops: 1, minutes: 60 } as const;
+/** What counts as short and easy on that day: little effort, an hour at most, close to the stay. */
+export const GENTLE_STOP = { energy: 0.35, minutes: 60, fromStayMin: 20 } as const;
+/** The journey from which that rule applies (hours in the air or on the train); a short hop is an ordinary arrival. */
+const GENTLE_FROM_HOURS = 4;
+/** The most stops the planner itself puts on one day, by pace (what the traveler adds by name is never refused). */
+export const PACE_MAX_STOPS: Record<Pace, number> = { relaxed: 4, moderate: 5, packed: 7 };
+/** A traveler who keeps slow mornings does nothing optional within this long of landing. */
+const SLOW_ARRIVAL_REST_MIN = 150;
+/** A ride this long that runs through a meal hour has the meal on the way. */
+const LONG_RIDE_MIN = 120;
 /** A day the traveler asked to make lighter: three stops and five hours of them at most. */
 export const LIGHT_DAY_CAP = { stops: 3, minutes: 300 } as const;
 
@@ -121,6 +133,10 @@ interface DayCtx {
   quietBy: number | null;
   /** The day of landing after a long flight: the most stops and minutes of sightseeing it may hold (asked-for stops count, and are never refused). */
   cap: { stops: number; minutes: number } | null;
+  /** The most stops the planner chooses for this day at this pace. */
+  maxStops: number;
+  /** The day of arriving for a family or a relaxed traveler: only a short, easy stop near the stay. */
+  easyOnly: boolean;
 }
 
 function item(partial: Pick<DayItem, "id" | "type" | "title" | "start" | "end"> & Partial<DayItem>): DayItem {
@@ -148,7 +164,18 @@ type SolveArgs = Parameters<Algos["solveDays"]>[0] & {
   quietByMin?: number;
   /** How a leg too long to walk is made in each base (transit where there is a network, a car otherwise), for the label between stops. */
   rideModeByBase?: Record<string, "transit" | "ride" | "bike">;
+  /** The station, coach stop or pier the journey arrives at and leaves from: its name, the real minutes to the stay, and how far it is. */
+  terminals?: { in?: Terminal | null; out?: Terminal | null };
+  /** Nothing is chosen for getting there and a flight may not be assumed: the first and last day name no airport. */
+  wayOpen?: boolean;
+  /** Children along, or a relaxed pace: the day of arriving after a real journey is kept to one short, easy stop. */
+  gentleArrival?: boolean;
+  /** Stops that exist on one date only (a concert, a parade): placed on their day or left out, never moved. */
+  fixedDays?: string[];
+  /** Minutes the route's own notes give for the ride between two bases, keyed "fromBaseId>toBaseId". */
+  hopMinutes?: Record<string, number>;
 };
+export interface Terminal { name: string; transferMin: number; confirmed: boolean; km: number | null }
 
 /** Where a leg by train, coach or ferry arrives or leaves from, in words: the station it names, else the town's own. */
 function terminalName(station: string | null | undefined, mode: TravelMode, town: string): string {
@@ -237,6 +264,8 @@ export function whatYouDo(a: { name: string; blurb: string; durationMin: number;
   return describeStop({ name: a.name, description: a.description ?? null, blurb: a.blurb, durationMin: a.durationMin, needsBooking: a.needsBooking });
 }
 
+/** Both ends of a ride between two bases: stay to station, the wait, station to stay. */
+const DOOR_TO_DOOR_MIN = 30;
 /** Checking out and collecting bags, and the slack kept before it. */
 const CHECK_OUT_MIN = 15;
 /** After a long flight, the time kept free once the traveler reaches the stay. */
@@ -294,6 +323,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
   const paceBudget = PACE_ENERGY[args.pace];
   const out: DayCtx[] = [];
   let lateArrival = false;
+  let landingAt: number | null = null;
   const flown = args.flights?.outbound.durationHours ?? null;
   const landed = parseLocal(args.flights?.outbound.arriveLocal ?? null);
   // An overnight flight that lands at dawn is a tired day however short the flight was.
@@ -314,6 +344,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     const home = homeOf(base, args.stays);
     const before: DayItem[] = [];
     const after: DayItem[] = [];
+    let mealOnTheWay = false;
     let leave: number = Math.max(SOLVER.earliestLeave, dayStart - (dayStart >= hm(10) ? 30 : 60));
     let flexibleMorning = true;
     let end: number = dayEnd;
@@ -332,24 +363,29 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
         const at = overnight ? MIN_PER_DAY + (arr.min ?? 0) : arr?.min ?? SOLVER.assumedArrival;
         // How the traveler gets here decides the first hour: a flight has immigration, bags and the ride from the airport;
         // a train or coach arrives at a station in town; a car arrives at the door.
-        const inMode = modeOf(args.flights?.outbound);
+        const open = !args.flights && !!args.wayOpen;
+        const inMode = open ? "drive" : modeOf(args.flights?.outbound);
         const byAir = inMode === "flight";
+        const term = byAir || inMode === "drive" ? null : args.terminals?.in ?? null;
+        landingAt = at;
         const cleared = Math.min(MIN_PER_DAY - 1, at + (byAir ? SOLVER.arrivalBufferMin : MODE_BUFFER[inMode].after));
         const airport = args.flights?.outbound.to ?? args.route.entryAirport;
-        const station = terminalName(args.flights?.outbound.toStation, inMode, base.name);
-        const transfer = byAir ? transferMinutes(args.airportTransferMin?.arrival, airport, home) : inMode === "drive" ? 15 : stationTransfer(base, home, tm);
+        const station = term?.name ?? terminalName(args.flights?.outbound.toStation, inMode, base.name);
+        const transfer = byAir ? transferMinutes(args.airportTransferMin?.arrival, airport, home) : open ? 30 : inMode === "drive" ? 15 : term ? term.transferMin : stationTransfer(base, home, tm);
+        const fromStation = term && !term.confirmed ? `Transfer time from ${station} not confirmed: ${transfer} min is allowed here, so check how far it is from your stay before you book.`
+          : transfer <= 20 ? `About ${transfer} min from ${station}, on foot or a short ride.` : `About ${transfer} min from ${station} by taxi or a pre-booked car.`;
         const atStay = Math.min(MIN_PER_DAY - 1, cleared + transfer);
         const early = atStay < USUAL_CHECK_IN ? " Rooms are usually ready from mid-afternoon: leave your bags at the stay and head out." : "";
         before.push(item({
-          id: "d0-arrival", type: "arrival", title: byAir ? `Arrive at ${airport}` : inMode === "drive" ? `Arrive in ${base.name} by car` : `Arrive at ${station}`, start: fmtMin(at), end: fmtMin(cleared),
-          note: arr?.min == null ? (byAir ? "Arrival time not confirmed: planned around a late-morning landing. Set your flight and this day adjusts." : `Arrival time not confirmed: planned around a late-morning arrival. Set your ${MODE_WORD[inMode]} and this day adjusts.`) : null,
+          id: "d0-arrival", type: "arrival", title: byAir ? `Arrive at ${airport}` : open ? `Arrive in ${base.name}` : inMode === "drive" ? `Arrive in ${base.name} by car` : `Arrive at ${station}`, start: fmtMin(at), end: fmtMin(cleared),
+          note: open ? "How you get here is not chosen yet: planned around a late-morning arrival. Choose it and this day adjusts." : arr?.min == null ? (byAir ? "Arrival time not confirmed: planned around a late-morning landing. Set your flight and this day adjusts." : `Arrival time not confirmed: planned around a late-morning arrival. Set your ${MODE_WORD[inMode]} and this day adjusts.`) : null,
         }));
         before.push(item({
-          id: "d0-transfer", type: "transfer", title: inMode === "drive" ? `Park and check in at ${home.name}` : `Transfer to ${home.name}`, start: fmtMin(cleared), end: fmtMin(atStay),
+          id: "d0-transfer", type: "transfer", title: open ? `Transfer to ${home.name}` : inMode === "drive" ? `Park and check in at ${home.name}` : `Transfer to ${home.name}`, start: fmtMin(cleared), end: fmtMin(atStay),
           lat: home.lat, lng: home.lng, placeId: home.placeId,
           note: byAir ? `About ${transfer} min from the airport, door to door${airportRide(airport, home, args) ? ` (${airportRide(airport, home, args)?.how})` : ""}.${early}`
-            : inMode === "drive" ? `Ask the stay where to leave the car before you arrive.${early}` : `About ${transfer} min from ${station}, on foot or a short ride.${early}`,
-          cost: byAir ? rideCost(airport, home, args) : inMode === "drive" ? null : legCost(Math.max(1, haversineKm(base, home)), args),
+            : open ? `The ride depends on how you arrive: ${transfer} min is allowed here.${early}` : inMode === "drive" ? `Ask the stay where to leave the car before you arrive.${early}` : `${fromStation}${early}`,
+          cost: byAir ? rideCost(airport, home, args) : inMode === "drive" ? null : legCost(term?.km ?? Math.max(1, haversineKm(base, home)), args),
         }));
         // Off a dawn landing nobody sightsees at seven: breakfast and the bags come first.
         leave = redEye ? Math.max(atStay, hm(9, 30)) : atStay;
@@ -363,14 +399,24 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       // train or coach elsewhere, and a flight when it is far.
       const km = haversineKm(from, home);
       const hop = km <= 60 ? null : intercity(km, AIRPORTS[args.route.entryAirport.trim().toUpperCase()]?.country ?? null, Math.max(1, args.partySize ?? 1));
-      const minutes = hop ? hop.minutes : tm(from, home);
-      const how = !hop ? "" : hop.mode === "flight" ? ` This is a flight (book it separately): about ${(minutes / 60).toFixed(1)} h door to door.` : ` By ${hop.mode === "fast train" ? "fast train" : "train or coach"}: about ${(minutes / 60).toFixed(1)} h door to door.`;
+      // When the route's own notes say how long this ride is, the plan agrees with them: that ride plus both ends.
+      const stated = args.hopMinutes?.[`${prevBase.id}>${base.id}`];
+      const said = typeof stated === "number" && Number.isFinite(stated) && stated > 0 ? Math.round(stated) : null;
+      const minutes = said !== null ? Math.max(hop ? hop.minutes : tm(from, home), Math.ceil((said + DOOR_TO_DOOR_MIN) / 5) * 5) : hop ? hop.minutes : tm(from, home);
+      const ride = said !== null ? ` (the ride itself is about ${aheadText(said)})` : "";
+      const how = !hop && said === null ? "" : hop?.mode === "flight" ? ` This is a flight (book it separately): about ${aheadText(minutes)} door to door.` : ` By ${hop?.mode === "fast train" ? "fast train" : "train or coach"}: about ${aheadText(minutes)} door to door${ride}.`;
       const arrive = Math.min(MIN_PER_DAY - 1, start + minutes);
       before.push(item({
         id: `d${i}-transfer`, type: "transfer", title: `Transfer to ${base.name}`, start: fmtMin(start), end: fmtMin(arrive),
         lat: home.lat, lng: home.lng, placeId: home.placeId, note: `${from.name} to ${home.name}.${how} Check out after breakfast and drop your bags at the next stay.`,
         cost: hop ? hop.cost : legCost(haversineKm(from, home), args),
       }));
+      // A ride that runs right through lunch has lunch on the way: it is on the plan, not left to chance.
+      if (minutes >= LONG_RIDE_MIN && start <= hm(12) && arrive > hm(14, 30)) {
+        const at = Math.max(start + 20, lunchStart);
+        before.push(item({ id: `d${i}-lunch-on-the-way`, type: "meal", title: "Lunch on the way", start: fmtMin(at), end: fmtMin(Math.min(arrive, at + 40)), note: "Eaten on the journey: buy something at the station before you board, or eat on board." }));
+        mealOnTheWay = true;
+      }
       leave = arrive;
       flexibleMorning = false;
     }
@@ -385,11 +431,13 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       const airport = args.flights?.inbound.from ?? args.route.exitAirport;
       // The way home sets how early the day ends: two to three hours at an airport, twenty to thirty minutes at a
       // station, none at all for a car at the door.
-      const outMode = modeOf(args.flights?.inbound);
+      const outOpen = !args.flights && !!args.wayOpen;
+      const outMode = outOpen ? "drive" : modeOf(args.flights?.inbound);
       const outAir = outMode === "flight";
-      const outStation = terminalName(args.flights?.inbound.fromStation, outMode, base.name);
+      const outTerm = outAir || outMode === "drive" ? null : args.terminals?.out ?? null;
+      const outStation = outTerm?.name ?? terminalName(args.flights?.inbound.fromStation, outMode, base.name);
       const outWord = MODE_WORD[outMode];
-      const transfer = outAir ? transferMinutes(args.airportTransferMin?.departure, airport, home) : outMode === "drive" ? 0 : stationTransfer(base, home, tm);
+      const transfer = outAir ? transferMinutes(args.airportTransferMin?.departure, airport, home) : outMode === "drive" ? 0 : outTerm ? outTerm.transferMin : stationTransfer(base, home, tm);
       // Leave the stay early enough to get there and still be well ahead of the departure.
       const flownHome = args.flights?.inbound.durationHours ?? null;
       const checkIn = !outAir ? MODE_BUFFER[outMode].before : flownHome !== null && flownHome >= LONG_FLIGHT_HOURS ? SOLVER.longHaulCheckInMin : SOLVER.airportCheckInMin;
@@ -408,7 +456,7 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       const atAirport = clamp(start + transfer);
       const Word = outAir ? "Flight" : outMode === "drive" ? "You set off" : `${outWord[0]?.toUpperCase()}${outWord.slice(1)}`;
       const leaves = outMode === "drive" ? "at" : "leaves at";
-      const flies = dep?.min == null ? `Departure time not confirmed: planned around an early-evening ${outAir ? "flight" : "departure"}.` : `${depAbs >= MIN_PER_DAY ? `${Word} ${leaves} ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `${Word} ${leaves} ${fmtMin(depAbs)}`}.`;
+      const flies = outOpen ? "How you travel home is not chosen yet: planned around an early-evening departure." : dep?.min == null ? `Departure time not confirmed: planned around an early-evening ${outAir ? "flight" : "departure"}.` : `${depAbs >= MIN_PER_DAY ? `${Word} ${leaves} ${fmtMin(depAbs - MIN_PER_DAY)} the next day` : `${Word} ${leaves} ${fmtMin(depAbs)}`}.`;
       // The morning of a flight still has a meal with a name: breakfast before checking out when the day allows no
       // lunch, or at the airport when the ride leaves before anywhere is open.
       const outFrom = Math.max(start - CHECK_OUT_MIN, fixedEnd, 0);
@@ -437,19 +485,37 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       // (The id stays "to-airport" whatever the terminal is: it is the ride to where the journey home starts.)
       else if (outMode !== "drive") after.push(item({
         id: `d${i}-to-airport`, type: "transfer", title: `Go to ${outStation}`, start: fmtMin(start), end: fmtMin(atAirport), travelMinFromPrev: null,
-        note: `About ${transfer} min door to door. You are there ${aheadText(depAbs - (start + transfer))} before the ${outWord} leaves.`,
-        cost: legCost(Math.max(1, haversineKm(base, home)), args),
+        note: outTerm && !outTerm.confirmed ? `Transfer time to ${outStation} not confirmed: ${transfer} min is allowed here, so check how far it is from your stay. You are there ${aheadText(depAbs - (start + transfer))} before the ${outWord} leaves.` : `About ${transfer} min door to door${transfer > 20 ? " by taxi or a pre-booked car" : ""}. You are there ${aheadText(depAbs - (start + transfer))} before the ${outWord} leaves.`,
+        cost: legCost(outTerm?.km ?? Math.max(1, haversineKm(base, home)), args),
       }));
+      // A long ride to the airport or station that runs through lunch (or dinner) has that meal on the way; a wait of
+      // an hour and a half or more at the terminal over a meal hour has it there. Neither is left to chance.
+      if (!airportMeal && !lunchFits) {
+        const rideMin = atAirport - start;
+        for (const [word, from, to] of [["Lunch", lunchStart, lunchStart + 150], ["Dinner", dinnerStart, dinnerStart + 150]] as const) {
+          if (after.some((x) => x.type === "meal")) break;
+          if (word === "Dinner" && end >= hm(17)) continue; // an early dinner before leaving is planned below
+          if (rideMin >= LONG_RIDE_MIN && start <= from + 30 && atAirport >= from + 90) {
+            const at = Math.max(start + 20, from);
+            after.push(item({ id: `d${i}-${word.toLowerCase()}-on-the-way`, type: "meal", title: `${word} on the way`, start: fmtMin(at), end: fmtMin(Math.min(atAirport, at + 40)), note: `Eaten on the journey: buy something before you set off, or stop on the way. The ride takes about ${aheadText(rideMin)}.` }));
+          } else if (outMode !== "drive" && atAirport >= from - 45 && atAirport <= to - 30 && depAbs - atAirport >= 100) {
+            const at = clamp(Math.max(atAirport + (outAir ? 30 : 5), from - 30));
+            airportMealEnd = clamp(at + 40);
+            after.push(item({ id: `d${i}-airport-meal`, type: "meal", title: `${word} at the ${outAir ? "airport" : "station"}`, start: fmtMin(at), end: fmtMin(airportMealEnd), note: outAir ? "After bag drop and security: the ride left before lunch could be had in town." : "Before you board: the ride left before lunch could be had in town." }));
+          }
+        }
+      }
       if (airportMeal) after.push(airportMeal);
       after.push(item({
-        id: `d${i}-departure`, type: "departure", title: outAir ? `Depart from ${airport}` : outMode === "drive" ? `Leave ${base.name} by car` : `Depart from ${outStation}`, start: fmtMin(airportMealEnd), end: fmtMin(Math.max(airportMealEnd, Math.min(depAbs, MIN_PER_DAY - 1))),
+        id: `d${i}-departure`, type: "departure", title: outAir ? `Depart from ${airport}` : outOpen ? `Leave ${base.name}` : outMode === "drive" ? `Leave ${base.name} by car` : `Depart from ${outStation}`, start: fmtMin(airportMealEnd), end: fmtMin(Math.max(airportMealEnd, Math.min(depAbs, MIN_PER_DAY - 1))),
         note: outAir ? `Bag drop and security, then the gate. ${flies}` : outMode === "drive" ? `Load the car and go. ${flies}` : `Find your ${outMode === "train" ? "platform" : outMode === "ferry" ? "gate" : "bay"} and board. ${flies}`,
       }));
     }
 
     // Landing around midday still deserves a lunch once the bags are down.
-    let specs = i === 0 && before.length > 0 ? mealSpecs.map((m) => (m.key === "lunch" ? { ...m, windowEnd: Math.max(m.windowEnd, Math.min(ARRIVAL_LUNCH_END, ceilTo(leave + MEAL_BUFFER_MIN, SOLVER.stepMin) + m.durationMin)) } : m)) : mealSpecs;
-    if (i === 0 && before.length > 0) {
+    let specs = before.length > 0 ? mealSpecs.map((m) => (m.key === "lunch" ? { ...m, windowEnd: Math.max(m.windowEnd, Math.min(ARRIVAL_LUNCH_END, ceilTo(leave + MEAL_BUFFER_MIN, SOLVER.stepMin) + m.durationMin)) } : m)) : mealSpecs;
+    if (mealOnTheWay) specs = specs.filter((m) => m.key !== "lunch");
+    if (before.length > 0) {
       const lunch = specs.find((m) => m.key === "lunch");
       const lunchAt = lunch ? ceilTo(Math.max(leave + MEAL_BUFFER_MIN, lunch.windowStart), SOLVER.stepMin) : 0;
       if (lunch && lunchAt >= LATE_LUNCH_FROM && lunchAt + lunch.durationMin <= lunch.windowEnd) {
@@ -481,7 +547,9 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
       : landedLong && !(asked !== null && asked >= 0.75) ? LONG_HAUL_ARRIVAL_CAP
       : asked !== null && asked <= 0.5 ? LIGHT_DAY_CAP : null;
     // Off an overnight flight the morning is for the bags, a shower and some sleep: the first sight comes after lunch.
-    const firstStop = i === 0 && redEye && before.length > 0 ? Math.max(dayStart, lunchStart + 60) : dayStart;
+    // A traveler who keeps slow mornings does nothing optional within two and a half hours of landing either.
+    const slowStart = i === 0 && before.length > 0 && dayStart >= hm(10) && landingAt !== null ? landingAt + SLOW_ARRIVAL_REST_MIN : 0;
+    const firstStop = Math.max(i === 0 && redEye && before.length > 0 ? Math.max(dayStart, lunchStart + 60) : dayStart, slowStart);
     // A refine that lightened this day set how many stops it may hold (one fewer than it had).
     const most = args.maxStopsByDay?.[i];
     const limit = typeof most === "number" && Number.isFinite(most) ? { stops: Math.max(0, Math.min(most, cap?.stops ?? most)), minutes: cap?.minutes ?? LIGHT_DAY_CAP.minutes } : cap;
@@ -494,8 +562,15 @@ function buildDays(args: SolveArgs, tm: TravelFn): DayCtx[] {
     const longFlight = landed && flown !== null && flown >= 8;
     const settleBy = longFlight ? leave + ARRIVAL_REST_MIN : 0;
     const eveningArrival = landed && leave >= hm(16);
-    const arrivalLimit = eveningArrival ? { stops: Math.min(1, limit?.stops ?? 1), minutes: Math.min(45, limit?.minutes ?? 45) } : limit;
-    out.push({ index: i, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: Math.max(firstStop, bfEnd, settleBy), end, last, meals, energyBudget, cap: arrivalLimit, breakfast, quietBy: typeof args.quietByMin === "number" ? Math.min(args.quietByMin, lightened || longFlight ? QUIET_BY : args.quietByMin) : lightened || longFlight ? QUIET_BY : null, setByTraveler: asked !== null || typeof most === "number" });
+    // With children along or at a relaxed pace, the day of arriving after a real journey is check-in, a meal nearby
+    // and one short, easy stop at most (what the traveler added by name is still never refused).
+    const journey = flown ?? (args.flights ? null : 0);
+    const gentle = i === 0 && before.length > 0 && !!args.gentleArrival && (journey === null || journey >= GENTLE_FROM_HOURS) && !(asked !== null && asked >= 0.75);
+    const gentleLimit = gentle ? { stops: Math.min(GENTLE_ARRIVAL_CAP.stops, limit?.stops ?? GENTLE_ARRIVAL_CAP.stops), minutes: Math.min(GENTLE_ARRIVAL_CAP.minutes, limit?.minutes ?? GENTLE_ARRIVAL_CAP.minutes) } : limit;
+    const arrivalLimit = eveningArrival ? { stops: Math.min(1, gentleLimit?.stops ?? 1), minutes: Math.min(45, gentleLimit?.minutes ?? 45) } : gentleLimit;
+    const kids = !!args.gentleArrival && args.pace !== "packed";
+    const maxStops = asked !== null && asked >= 0.75 ? PACE_MAX_STOPS.packed : Math.max(3, PACE_MAX_STOPS[args.pace] - (kids && args.pace === "moderate" ? 1 : 0));
+    out.push({ index: i, maxStops, easyOnly: gentle, date, weekday: weekdayOf(date), base, home, before, after, leave, flexibleMorning, earliestStart: Math.max(firstStop, bfEnd, settleBy), end, last, meals, energyBudget, cap: arrivalLimit, breakfast, quietBy: typeof args.quietByMin === "number" ? Math.min(args.quietByMin, lightened || longFlight ? QUIET_BY : args.quietByMin) : lightened || longFlight ? QUIET_BY : null, setByTraveler: asked !== null || typeof most === "number" });
   }
   return out;
 }
@@ -626,11 +701,20 @@ function sequenceDay(day: DayCtx, acts: Activity[], relaxed: ReadonlySet<string>
 /** Times of day that are the point of the activity (not a preference). */
 const INTRINSIC_TIMES: ReadonlySet<Activity["bestTime"]> = new Set<Activity["bestTime"]>(["sunrise", "sunset", "evening"]);
 
-const MEAL_INCLUDED = /\b(cooking class|cookery class|cooking school|food tour|street[- ]food tour|tasting tour|dinner cruise|lunch cruise|dinner show|tasting menu|afternoon tea|supper club|breakfast|brunch|lunch|dinner)\b/i;
+/** Names that are themselves a meal: a food tour, a dinner cruise, a tasting menu. */
+const MEAL_INCLUDED = /\b(food tour|street[- ]food tour|tasting tour|dinner cruise|lunch cruise|dinner show|tasting menu|afternoon tea|supper club|breakfast|brunch|lunch|dinner)\b/i;
 const IS_A_MEAL = /\b(breakfast|brunch|lunch|dinner)\b/i;
-/** Activities that feed the traveler: the solver does not add a separate meal on top of them. */
-const MEAL_IN_BLURB = /\b(cooking class|cookery class|food tour|tasting menu)\b|\b(includes?|including|with|ends with)\s+(a |the |your )?(breakfast|lunch|dinner|meal)\b|\b(breakfast|lunch|dinner|meal)\s+(is |are )?included\b/i;
-export const includesMeal = (a: Pick<Activity, "name" | "blurb">): boolean => MEAL_INCLUDED.test(a.name) || MEAL_IN_BLURB.test(a.blurb);
+/**
+ * A stop feeds the traveler only when its own words say so: "cook a lunch of local dishes", "lunch is included",
+ * "ends with dinner". A cooking class or a market tour whose description does not mention eating is not a meal, and
+ * neither is a beach or a square whose description happens to mention the cafes beside it.
+ */
+const MEAL_SAID = /\b(cook(ing|s)?|prepar(e|es|ing)|mak(e|es|ing))\b[^.;]{0,40}\b(breakfast|brunch|lunch|dinner|meal|feast)\b|\b(eat(ing|s)?|sit(ting)? down to|shar(e|es|ing))\s+(what|the (dishes|meal|food)|a meal|lunch|dinner)\b[^.;]{0,30}\b(you|together)\b|\b(includes?|including|ends? with|finish(es)? with|followed by)\s+(a |an |the |your )?([a-z-]+ ){0,3}(breakfast|brunch|lunch|dinner|meal|feast)\b|\b(breakfast|brunch|lunch|dinner|meal)\s+(is |are )?(included|provided|served)\b/i;
+/** The kinds of stop that can be a meal at all: something run for you, not a beach or a square that happens to have cafes. */
+const RUN_FOR_YOU = /\b(class|school|workshop|lesson|tour|cruise|show|tasting|experience|excursion|safari|trek|farm visit|homestay)\b/i;
+export const includesMeal = (a: Pick<Activity, "name" | "blurb"> & { description?: string | null }): boolean => MEAL_INCLUDED.test(a.name) || (RUN_FOR_YOU.test(a.name) && MEAL_SAID.test(`${a.blurb}. ${a.description ?? ""}`));
+/** What kind of thing the meal is part of, for "Lunch is part of the class". */
+const partOf = (name: string): string => (/\bclass|school|workshop|lesson\b/i.test(name) ? "the class" : /\bcruise\b/i.test(name) ? "the cruise" : /\bshow\b/i.test(name) ? "the show" : /\btour\b/i.test(name) ? "the tour" : "this stop");
 
 /* ------------------------------------------------------------------ */
 /* Solve                                                                */
@@ -697,6 +781,9 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
   for (const p of args.pin ?? []) if (byId.has(p.activityId) && !dropped.has(p.activityId) && validDay(p.dayIndex)) fixed.set(p.activityId, { dayIndex: p.dayIndex, type: "activity" });
   for (const p of args.anchors) if (byId.has(p.activityId) && !dropped.has(p.activityId) && validDay(p.dayIndex)) fixed.set(p.activityId, { dayIndex: p.dayIndex, type: "anchor" });
 
+  const onlyThatDay = new Set(args.fixedDays ?? []);
+  /** Dated things whose date has no room for them: left off every day (and said so by the caller). */
+  const unplaceable = new Set<string>();
   /** What the traveler asked for by name (accepted finds and pins): these may run late in the evening. */
   const askedFor: ReadonlySet<string> = new Set(fixed.keys());
   const assigned: Activity[][] = days.map(() => []);
@@ -716,6 +803,11 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
       const early = { ...d, meals: d.meals.map((m) => (m.key === "dinner" ? { ...m, windowStart: Math.max(hm(17, 30), m.windowStart - EARLY_DINNER_MIN) } : m)) };
       r = sequenceDay(early, acts, relaxed, tm, askedFor);
     }
+    // On the day of leaving, something that happens on that date only comes before the early dinner that was only
+    // there to be eaten before the ride: the dinner gives way (it is eaten at the terminal or on the way), not the event.
+    if (r === null && d.last && acts.some((a) => onlyThatDay.has(a.id)) && d.meals.some((m) => m.key === "dinner")) {
+      r = sequenceDay({ ...d, meals: d.meals.filter((m) => m.key !== "dinner") }, acts, relaxed, tm, askedFor);
+    }
     // A day with nothing on it that still cannot be sequenced has a meal that does not fit: the meal goes, not the day.
     for (let drop = d.meals.length - 1; r === null && acts.length === 0 && drop >= 0; drop--) {
       d.meals = d.meals.filter((_, i) => i !== drop);
@@ -732,7 +824,13 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
     placedIds.add(a.id);
   };
 
-  const overCap = (d: DayCtx, acts: Activity[]): boolean => d.cap !== null && (acts.length > d.cap.stops || acts.reduce((sum, x) => sum + x.durationMin, 0) > d.cap.minutes);
+  // What the planner chooses for a day is held to the day's limits: the most stops for the pace, the cap of a landing
+  // or lightened day, and on a gentle arrival day only a short, easy stop near the stay. Asked-for stops do not count against a stop.
+  const easy = (a: Activity, d: DayCtx): boolean => a.energy <= GENTLE_STOP.energy + EPS && a.durationMin <= GENTLE_STOP.minutes && tm(d.home, a) <= GENTLE_STOP.fromStayMin;
+  const overCap = (d: DayCtx, acts: Activity[]): boolean =>
+    acts.filter((x) => !fixed.has(x.id)).length > 0 && acts.length > d.maxStops
+    || (d.cap !== null && (acts.length > d.cap.stops || acts.reduce((sum, x) => sum + x.durationMin, 0) > d.cap.minutes))
+    || (d.easyOnly && acts.some((x) => !fixed.has(x.id) && !easy(x, d)));
   // 1a. Anchors and pins: the day is fixed and they are never refused for energy. Opening days and hours still hold;
   //     if the preferred time-of-day window cannot be met on that day, it is relaxed for this stop only.
   const fixedOrder = [...fixed.entries()].sort((x, y) => x[1].dayIndex - y[1].dayIndex || (x[1].type === y[1].type ? 0 : x[1].type === "anchor" ? -1 : 1) || cmp(x[0], y[0]));
@@ -748,6 +846,8 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
       if (seq(wanted, [...(assigned[wanted.index] ?? []), a])) { put(a, wanted); continue; }
       relaxed.delete(a.id);
     }
+    // Something that happens on one date only is on that date or not on the plan: it is never moved to another day.
+    if (onlyThatDay.has(id)) { fixed.delete(id); unplaceable.add(id); continue; }
     // Not possible on that day (closed, or its hour is taken by a flight): the nearest other day in the same base.
     // A show, a sunset or a sunrise only exists at its hour, so it is never moved to another time of day.
     const home = baseOf(a);
@@ -758,7 +858,7 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
   // 1b / 3. Everything else by priority.
   const greedy = (): void => {
     const pool = [...byId.values()]
-      .filter((a) => !dropped.has(a.id) && !placedIds.has(a.id) && !fixed.has(a.id))
+      .filter((a) => !dropped.has(a.id) && !placedIds.has(a.id) && !fixed.has(a.id) && !unplaceable.has(a.id))
       .sort((a, b) => b.priority - a.priority || cmp(a.id, b.id));
     for (const a of pool) {
       const home = baseOf(a);
@@ -828,7 +928,7 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
   //    keep their hour, and opening days and hours always hold.
   const leftover = [...byId.values()]
     // (A market breakfast or a dawn walk is tied to its hour as much as a sunset is.)
-    .filter((a) => !dropped.has(a.id) && !placedIds.has(a.id) && !fixed.has(a.id) && !INTRINSIC_TIMES.has(a.bestTime) && a.bestTime !== "any" && a.priority >= 0.5 && !/\b(breakfast|brunch|dawn|sunrise|early[- ]morning)\b/i.test(a.name))
+    .filter((a) => !dropped.has(a.id) && !placedIds.has(a.id) && !fixed.has(a.id) && !unplaceable.has(a.id) && !INTRINSIC_TIMES.has(a.bestTime) && a.bestTime !== "any" && a.priority >= 0.5 && !/\b(breakfast|brunch|dawn|sunrise|early[- ]morning)\b/i.test(a.name))
     .sort((a, b) => b.priority - a.priority || cmp(a.id, b.id));
   for (const a of leftover) {
     const home = baseOf(a);
@@ -920,7 +1020,7 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
         travelMinFromPrev: p.travel,
         description: whatYouDo(a),
         ...(cleanWaypoints(a.waypoints, a.name).length >= MIN_WAYPOINTS ? { waypoints: cleanWaypoints(a.waypoints, a.name) } : {}),
-        note: [a.needsBooking ? "Book ahead." : null, a.price ? null : fixed.get(a.id)?.type === "anchor" && (a.bestTime === "evening" || a.openHours !== null) ? "Ticket not included: price not confirmed." : a.indoor || a.needsBooking || HAS_HOURS.test(a.name) ? "Ticket price not confirmed." : null, a.openDays === null && a.openHours === null && (a.indoor || HAS_HOURS.test(a.name)) ? "Opening days not confirmed: check before you go." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? "Includes the meal, so nothing else is planned around it." : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
+        note: [a.needsBooking ? "Book ahead." : null, a.price ? null : fixed.get(a.id)?.type === "anchor" && (a.bestTime === "evening" || a.openHours !== null) ? "Ticket not included: price not confirmed." : a.indoor || a.needsBooking || HAS_HOURS.test(a.name) ? "Ticket price not confirmed." : null, a.openDays === null && a.openHours === null && (a.indoor || HAS_HOURS.test(a.name)) ? "Opening days not confirmed: check before you go." : null, fed.some((f) => f.node.id === a.id) && r.placed.some((m) => covered(m)) ? r.placed.filter((m) => covered(m)).map((m) => (m.node.kind === "meal" ? `${m.node.meal.title} is part of ${partOf(a.name)}.` : "")).filter(Boolean).join(" ") : null, relaxed.has(a.id) ? (fixed.has(a.id) ? `Outside its usual ${a.bestTime} window to fit this day.` : `Usually best in the ${a.bestTime}; it fits here.`) : null].filter((x) => x !== null).join(" ") || null,
         cost: a.price ? a.price.amount : null,
       });
     });
@@ -941,7 +1041,8 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
         const next = flexible[at + 1] as DayItem | undefined;
         const endAt = Math.min(next ? toMin(next.start) : MIN_PER_DAY - 1, toMin(stop.end) + ride.minutes);
         if (endAt - toMin(stop.end) < 5) continue;
-        flexible.splice(at + 1, 0, item({ id: `d${d.index}-ride-back`, type: "transfer", title: ride.title, start: stop.end, end: fmtMin(endAt), note: `About ${ride.minutes} min ${how}.`, cost: ride.cost }));
+        // The ride back ends at the stay: whatever follows (dinner, most often) is reached from there, not from the far stop.
+        flexible.splice(at + 1, 0, item({ id: `d${d.index}-ride-back`, type: "transfer", title: ride.title, start: stop.end, end: fmtMin(endAt), lat: d.home.lat, lng: d.home.lng, note: `About ${ride.minutes} min ${how}.`, cost: ride.cost }));
       }
     }
     // A full day with nothing fixed is a day off, and reads as one.
@@ -956,6 +1057,15 @@ export function solveDaysWith(given: SolveArgs, options: SolveOptions): { days: 
       if (afternoonEnd - afternoonStart >= 60) free.push(item({ id: `d${d.index}-free-pm`, type: "free", title: "Free afternoon", start: fmtMin(afternoonStart), end: fmtMin(afternoonEnd), note: "Nothing fixed: the beach, the pool or a walk." }));
       flexible.push(...free);
       flexible.sort((x, y) => toMin(x.start) - toMin(y.start));
+    }
+    // Landing at dawn leaves hours before anything is planned: the plan says what they are for instead of leaving a hole.
+    if (d.index === 0 && d.before.length > 0) {
+      const reached = toMin((d.before[d.before.length - 1] as DayItem).end);
+      const next = flexible[0];
+      const until = next ? toMin(next.start) - 15 : 0;
+      if (reached < hm(9) && until - reached >= 150 && !flexible.some((f) => f.type === "free")) {
+        flexible.unshift(item({ id: "d0-settle", type: "free", title: "Bags down, breakfast and a slow start", start: fmtMin(reached), end: fmtMin(until), lat: d.home.lat, lng: d.home.lng, note: "Nothing is planned for the morning you land: leave your bags at the stay, have breakfast nearby and rest. Your room is usually ready from mid-afternoon." }));
+      }
     }
     // How each stop is reached from the one before it: on foot when it is close, otherwise the way people get around
     // this base (transit where there is a network, a car elsewhere).

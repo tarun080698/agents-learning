@@ -6,6 +6,9 @@ import { currentBudget } from "./cards";
 import { conciergeIn } from "./context";
 import { fmtRange } from "./dates";
 import { EngineError } from "./errors";
+import { airWording } from "@trip/knowledge";
+import { planFaults, planTables } from "./faults";
+import { wayOf } from "./journey";
 import { lifecycleStatus } from "./lifecycle";
 import { isMock } from "./mode";
 import { afterPlan } from "./view";
@@ -18,10 +21,19 @@ import { money, plural } from "./text";
 /** Everything the locked-trip page renders, built in code from the current decisions. */
 export function buildDossierFor(s: TripState, lockedAt: string | null = s.meta.lockedAt): Dossier {
   const budget = currentBudget(s);
-  return algos.buildDossier({
+  const way = wayOf(s);
+  const diningOpt = chosenOption(s, "dining");
+  const daysOpt = chosenOption(s, "days");
+  const tables = diningOpt && daysOpt && daysOpt.data.kind === "days" ? planTables(s, daysOpt.data.days) : null;
+  return { ...(way ? { way } : {}), ...algos.buildDossier({
     tripId: s.trip.id, title: s.trip.title, version: s.trip.version, lockedAt, brief: s.trip.brief, slots: orderedSlots(s),
-    options: s.options.filter((o) => o.status === "chosen" || o.status === "proposed").map(optionToProtocol), budget,
-  });
+    // The tables are the ones the plan shows today (a meal re-matched from the pool after the days changed included):
+    // the dossier, the calendar and the screen never name different places for the same meal.
+    options: s.options.filter((o) => o.status === "chosen" || o.status === "proposed").map((o) => (tables && o.id === diningOpt?.id && o.data.kind === "dining" ? { ...o, data: { ...o.data, picks: tables } } : o))
+      // The route's notes are read with the way that was chosen: on a journey with no flight, what they say about flying is left out.
+      .map((o) => (o.data.kind === "route" && way && way.source === "chosen" && way.in.mode !== "flight" && way.out.mode !== "flight" ? { ...o, data: { ...o.data, tradeoffs: { pros: o.data.tradeoffs.pros.filter((x) => airWording(x).length === 0), cons: o.data.tradeoffs.cons.filter((x) => airWording(x).length === 0) } } } : o))
+      .map(optionToProtocol), budget,
+  }) };
 }
 
 /** The owner's dossier: the plan plus what has happened since the lock (status, bookings, monitor updates). */
@@ -38,7 +50,8 @@ function lockableReview(s: TripState): { review: NonNullable<ReturnType<TripStat
   const review = s.slot("review");
   const card = s.cards.find((c) => c.payload.type === "review" && c.state === "shown");
   if (!review || review.status !== "options_ready" || !card || card.payload.type !== "review") throw new EngineError("not_ready", "The plan is not ready to lock yet.");
-  if (!card.payload.canLock) throw new EngineError("blocked", "Resolve the blockers in the review before locking.");
+  // Whatever the card said when it was drawn, the plan is checked again at the moment of locking.
+  if (!card.payload.canLock || planFaults(s).some((f) => f.severity === "blocker")) throw new EngineError("blocked", "Resolve the blockers in the review before locking.");
   return { review, card: card as TripState["cards"][number] & { payload: { type: "review" } } };
 }
 

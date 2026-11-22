@@ -175,6 +175,9 @@ export const FlightLeg = z.object({
   frequencyNote: z.string().nullable().optional(),
   /** Optional: true when the leg runs through the night. */
   overnight: z.boolean().optional(),
+  /** Optional: where the station, terminal or pier named in `fromStation` / `toStation` is, so the ride to the stay is timed from the real place. */
+  fromPoint: LatLng.nullable().optional(),
+  toPoint: LatLng.nullable().optional(),
 });
 export const FlightData = z.object({
   kind: z.literal("flights"),
@@ -206,6 +209,10 @@ export const StayData = z.object({
   photos: z.array(z.string()).default([]), // URLs servable by the web app (see tools.photoUrl)
   traitTags: TraitTags,
   bookingUrl: z.string().nullable().default(null),
+  /** Optional: must-haves the traveler stated for this stay ("family room", "pool") that the sources confirm. */
+  confirmed: z.array(z.string()).optional(),
+  /** Optional: stated must-haves the sources do NOT confirm for this place. Shown as a warning and never counted as met. */
+  unconfirmed: z.array(z.string()).optional(),
 });
 export type StayData = z.infer<typeof StayData>;
 
@@ -340,16 +347,84 @@ export type TripOption = z.infer<typeof TripOption>;
 /* Critic                                                               */
 /* ------------------------------------------------------------------ */
 
+/** One thing a refine of the day plan asks for. `target` and `with` are activity ids or names; `dayIndex` is 0-based. */
+const RefineOpBase = z.object({
+  op: z.enum(["swap", "add", "start_later", "earlier_nights", "less_walking", "more_walking", "more_food", "more_time", "remove", "move", "lighten", "fuller", "keep"]),
+  target: z.string().nullable().default(null),
+  with: z.string().nullable().default(null),
+  dayIndex: z.number().int().nullable().default(null),
+  /** Optional: the day a "move" goes to, 0-based. */
+  toDayIndex: z.number().int().nullable().optional(),
+  /** Optional: the same days as ISO dates ("2027-03-13"). A date is never ambiguous, so when given it wins over the index. */
+  date: z.string().nullable().optional(),
+  toDate: z.string().nullable().optional(),
+});
+export const RefineOp = RefineOpBase.extend({
+  /** Optional: what to do instead when this cannot be done ("remove X, or move it to day 1"): tried in order, the first that works is taken. */
+  or: z.array(RefineOpBase).optional(),
+});
+export type RefineOp = z.infer<typeof RefineOp>;
+
+/** A change the traveler asked for that the plan could not take, kept until they have seen it. */
+export const UnmetChange = z.object({ id: z.string(), asked: z.string(), reason: z.string(), acknowledged: z.boolean().default(false) });
+export type UnmetChange = z.infer<typeof UnmetChange>;
+
 export const Finding = z.object({
   id: z.string(),
   severity: z.enum(["blocker", "warning", "info"]),
   slotId: z.string(),
   title: z.string(),
   detail: z.string(),
-  fix: z.object({ label: z.string(), instruction: z.string() }).nullable().default(null), // instruction is fed to a refine action
+  fix: z.object({
+    label: z.string(), instruction: z.string(),
+    /** Optional: the same fix as operations the engine carries out exactly (the instruction is then written from them in code). */
+    ops: z.array(RefineOp).optional(),
+  }).nullable().default(null), // instruction is fed to a refine action
   sources: z.array(Source).default([]),
 });
 export type Finding = z.infer<typeof Finding>;
+
+/* ------------------------------------------------------------------ */
+/* The way in and out (computed in code)                                */
+/* ------------------------------------------------------------------ */
+
+export const TravelModeZ = z.enum(["flight", "train", "coach", "drive", "ferry"]);
+/** One end of the journey: where the traveler arrives (or leaves from), how, when, and the ride between it and the stay. */
+export const WayEnd = z.object({
+  mode: TravelModeZ,
+  /** IATA code for a flight; null for a station, a pier or a car. */
+  code: z.string().nullable(),
+  /** What it is called on the plan: "DAD", "Thivim railway station", "Boston South Station". */
+  name: z.string(),
+  lat: z.number().nullable(), lng: z.number().nullable(),
+  /** Local time of arriving (in) or leaving (out), "2027-04-11T17:00"; null when not known yet. */
+  timeLocal: z.string().nullable(),
+  /** Door-to-door minutes between this terminal and the stay; null when the terminal could not be located. */
+  transferMin: z.number().nullable(),
+  /** False when the terminal's position is not known and the minutes are a placeholder to confirm. */
+  transferConfirmed: z.boolean(),
+});
+export type WayEnd = z.infer<typeof WayEnd>;
+/**
+ * How the traveler gets there and back: the one description every part of the plan reads (day-plan arrival and
+ * departure, route notes, checklist, getting around, booking labels, the budget line and the review).
+ */
+export const Way = z.object({
+  /** True once the traveler (or "you pick") chose it; false while it is only the likely one, or nothing is chosen. */
+  decided: z.boolean(),
+  /** "flights" | "none": where it comes from. With "none" the plan does not yet say how the traveler gets there. */
+  source: z.enum(["chosen", "likely", "none"]),
+  /** The traveler said no flying (in the request, the brief or a refine): flights are never offered. */
+  noFly: z.boolean(),
+  /** A way of travelling the traveler asked for by name ("by train", "we will drive"); null when none. */
+  wanted: TravelModeZ.nullable(),
+  in: WayEnd, out: WayEnd,
+  /** "Train · Amtrak Northeast Regional", "Flights · Delta": the label for the booking and the budget line. */
+  label: z.string(),
+  /** Total fare for the party in the trip's currency; null when nothing is chosen. */
+  fare: z.number().nullable(),
+});
+export type Way = z.infer<typeof Way>;
 
 /* ------------------------------------------------------------------ */
 /* Budget (computed in code)                                            */

@@ -1,7 +1,9 @@
-import type { AgentInput, Finding } from "@trip/protocol";
+import type { AgentInput, DayPlan, Finding } from "@trip/protocol";
 import { isIsoDate, weekday, weekdayName, shortDate } from "../shared/dates";
 import { resolvePack } from "../shared/pack";
 import { money } from "../shared/text";
+import { modeOf, travelWish, wayMismatches } from "@trip/knowledge";
+import { fixFromOps } from "./fixes";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const toMin = (hhmm: string) => {
@@ -33,7 +35,7 @@ export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
           id: `closed-${act.id}-day-${day.index + 1}`, severity: "warning", slotId: "days",
           title: `${act.name} does not run on ${weekdayName(day.date)}s`,
           detail: `${act.name} runs on ${runs} only; day ${day.index + 1} is a ${weekdayName(day.date)}.`,
-          fix: { label: `Swap for ${swap}`, instruction: `Replace ${act.name} on day ${day.index + 1} with ${swap}.` }, sources: act.sources.slice(0, 1),
+          fix: closedFix(act.name, act.id, day, swap, days), sources: act.sources.slice(0, 1),
         });
       } else if (act.openHours && (toMin(item.start) < toMin(act.openHours.open) - 5 || toMin(item.start) >= toMin(act.openHours.close))) {
         findings.push({
@@ -60,7 +62,7 @@ export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
         id: "dragon-bridge-weekday", severity: "info", slotId: "days",
         title: "No Dragon Bridge show on your Da Nang night",
         detail: `The Dragon Bridge fire show runs on weekend nights; your Da Nang night is a ${weekdayName(first.date)}. ${cruise ? "Swapped for a Han River night cruise, which passes under the lit bridge." : "A Han River night cruise is the best substitute."}`,
-        fix: cruise ? null : { label: "Add the river cruise", instruction: `Add the Han River night cruise on the evening of day ${first.index + 1}.` }, sources: show.sources.slice(0, 1),
+        fix: cruise ? null : { label: "Add the river cruise", instruction: `Add the Han River night cruise on the evening of day ${first.index + 1}.`, ops: [{ op: "add", target: null, with: "han-river-night-cruise", dayIndex: first.index, date: first.date.slice(0, 10) }] }, sources: show.sources.slice(0, 1),
       });
     }
   }
@@ -70,7 +72,7 @@ export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
   if (firstDay && input.flights && (input.flights.outbound.durationHours ?? 0) >= 12) {
     const active = firstDay.items.filter((i) => i.type === "activity" || i.type === "anchor").length;
     if (active > 3) {
-      findings.push({ id: "arrival-day-heavy", severity: "warning", slotId: "days", title: "Day 1 is heavy after a long-haul flight", detail: `You land after about ${Math.round(input.flights.outbound.durationHours ?? 0)} hours of travel and day 1 has ${active} stops.`, fix: { label: "Make day 1 lighter", instruction: "Make day 1 slower: keep one easy evening activity." }, sources: [] });
+      findings.push({ id: "arrival-day-heavy", severity: "warning", slotId: "days", title: `Day 1 is heavy after a long ${modeOf(input.flights.outbound) === "flight" ? "flight" : "journey"}`, detail: `You ${modeOf(input.flights.outbound) === "flight" ? "land" : "arrive"} after about ${Math.round(input.flights.outbound.durationHours ?? 0)} hours of travel and day 1 has ${active} stops.`, fix: fixFromOps([{ op: "lighten", target: "", with: "", day: firstDay.index, toDay: null }], days), sources: [] });
     }
   }
 
@@ -92,15 +94,59 @@ export function deterministicFindings(input: AgentInput<"critic">): Finding[] {
     }
     const insurance = logistics.find((i) => i.category === "insurance");
     if (insurance && (insurance.choice === "skip" || insurance.choice === null)) {
-      findings.push({ id: "insurance-skipped", severity: "warning", slotId: "logistics", title: "Insurance skipped", detail: "You are travelling without medical or cancellation cover. It can still be added before departure.", fix: null, sources: insurance.sources.slice(0, 1) });
+      findings.push({ id: "insurance-skipped", severity: "warning", slotId: "logistics", title: insurance.choice === "skip" ? "Insurance skipped" : "Insurance not decided yet", detail: insurance.choice === "skip" ? "You are travelling without medical or cancellation cover. It can still be added before departure." : "The plan has no medical or cancellation cover yet. Decide on the checklist; it can be added any time before departure.", fix: null, sources: insurance.sources.slice(0, 1) });
     }
     if (budget.cap !== null && budget.total > budget.cap) {
       findings.push({ id: "over-budget", severity: "warning", slotId: "review", title: `${money(budget.total - budget.cap)} over budget`, detail: `The plan totals ${money(budget.total)} against a cap of ${money(budget.cap)}. Stays are the easiest place to save.`, fix: { label: "Find cheaper stays", instruction: "cheaper" }, sources: [] });
     }
+    const noFly = !!input.way?.noFly || travelWish(brief).noFly;
     if (!input.flights) {
-      findings.push({ id: "flights-open", severity: "info", slotId: "flights", title: "Flights not chosen yet", detail: "Arrival and departure times are assumed until flights are picked.", fix: null, sources: [] });
+      findings.push({ id: "flights-open", severity: "info", slotId: "flights", title: noFly ? "How you get there is not chosen yet" : "Flights not chosen yet", detail: noFly ? "Arrival and departure times are assumed until the train, coach or drive is picked." : "Arrival and departure times are assumed until flights are picked.", fix: null, sources: [] });
     }
   }
 
+  findings.push(...wayFindings(input));
   return findings;
 }
+
+/** The facts of the chosen way that words can be checked against. */
+export function wayFacts(input: Pick<AgentInput<"critic">, "way" | "route">): { modes: ("flight" | "train" | "coach" | "drive" | "ferry")[]; terminals: string[]; airports: string[] } | null {
+  const way = input.way;
+  if (!way || way.source === "none") return null;
+  const modes = [...new Set([way.in.mode, way.out.mode])];
+  return { modes, terminals: [way.in.name, way.out.name], airports: modes.includes("flight") ? [] : [input.route.entryAirport, input.route.exitAirport].filter((a) => /^[A-Z]{3}$/.test(a)) };
+}
+
+/** The plan against the way that was chosen: a day plan or a checklist that still speaks of flying on a ground journey. */
+function wayFindings(input: AgentInput<"critic">): Finding[] {
+  const facts = wayFacts(input);
+  const way = input.way;
+  if (!facts || !way || facts.modes.includes("flight")) return [];
+  const out: Finding[] = [];
+  const word = way.in.mode === "drive" ? "by car" : `by ${way.in.mode}`;
+  const ends = input.days.flatMap((d) => d.items.filter((i) => i.type === "arrival" || i.type === "departure").map((i) => ({ d, i })));
+  const wrong = ends.find(({ i }) => wayMismatches({ title: i.title, detail: i.note ?? "" }, facts).length > 0);
+  if (wrong) {
+    out.push({
+      id: "way-days-mismatch", severity: "warning", slotId: "days", title: `Day ${wrong.d.index + 1} does not match how you travel`,
+      detail: `The plan reads "${wrong.i.title}" on day ${wrong.d.index + 1}, but you travel ${word}, ${wrong.i.type === "arrival" ? `arriving at ${way.in.name}` : `leaving from ${way.out.name}`}.`, fix: null, sources: [],
+    });
+  }
+  if (input.scope === "final") {
+    const item = input.logistics.find((l) => wayMismatches(l, facts).length > 0);
+    if (item) {
+      out.push({
+        id: "way-checklist-mismatch", severity: "warning", slotId: "logistics", title: "Checklist does not match how you travel",
+        detail: `"${item.title}" is written for a flight, but you travel ${word} (${way.in.name}${way.out.name !== way.in.name ? `, back from ${way.out.name}` : ""}).`, fix: null, sources: [],
+      });
+    }
+  }
+  return out;
+}
+
+function closedFix(name: string, id: string, day: DayPlan, swap: string, days: DayPlan[]): NonNullable<Finding["fix"]> {
+  // The cruise is a known activity, so the swap is exact; otherwise the closed stop comes off that day.
+  const fix = fixFromOps([act(id, day.index, swap)], days);
+  return fix ?? { label: `Swap for ${swap}`, instruction: `Replace ${name} on day ${day.index + 1} with ${swap}.` };
+}
+const act = (id: string, day: number, swap: string) => (id === "dragon-bridge-fire-show" ? { op: "swap" as const, target: id, with: "Han River night cruise", day, toDay: null } : { op: "remove" as const, target: id, with: "", day, toDay: null });

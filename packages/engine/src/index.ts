@@ -15,4 +15,8 @@ export { BOOKING_FILE_MAX_BYTES, bookingFileType, emailText, hydrateBookingInput
 export { nameSimilarity, verifyBooking } from "./booking";
 export { DEBRIEF_ISSUES, debriefProposals, isLockedStatus, statusFor, tripEnd } from "./lifecycle";
 export { listenWorkerSignals, requestWarm, workerChannel } from "./signals";
-export { parseOps, requestedHints, unmet, walkingMinutes } from "./days";
+export { carryOut, exactFindings, findDate, findDayIndex, opFails, parseOps, requestedHints, requestedOps, statedHops, unmet, walkingMinutes } from "./days";
+export { dayNumbering, describeOps, readOps, resolveOps } from "./refine";
+export { ON_THE_WAY, anchorRides, unreachableMeals } from "./algos/meals";
+export { FAR_STOP_KM, OPEN_MEAL_SHARE, tripFaults } from "./faults";
+export { locateTerminal, terminalTransferMin } from "./journey";

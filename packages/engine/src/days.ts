@@ -1,11 +1,13 @@
-import type { Activity, AgentOutput, DayPlan, Finding, FlightData, Price, RefineOp, RouteData, Source, StayData } from "@trip/protocol";
-import { MIN_WAYPOINTS, cleanWaypoints, isGenericStop, localTransport, needsWaypoints } from "@trip/knowledge";
+import type { Activity, AgentOutput, DayPlan, Discovery, Finding, FlightData, Price, RefineOp, RouteData, Source, StayData, UnmetChange } from "@trip/protocol";
+import { MIN_WAYPOINTS, MODE_BUFFER, MODE_WORD, cleanWaypoints, isGenericStop, localTransport, needsWaypoints } from "@trip/knowledge";
 import { AIRPORTS } from "./airports";
 import { algos, inputsHash } from "./algos";
 import { haversineKm, travelMinutes, WALK_MAX_KM } from "./algos/geo";
 import { buildDayPlanCard, fallbackSource } from "./cards";
 import { allActivities, composerIn, criticIn, declinedActivityIds, likelyStays, poolTwin } from "./context";
+import { wayOf } from "./journey";
 import { clearOptions, decide, emitCard, say } from "./ops";
+import { dayNumbering, describeOps, isPlanOp, readOps, resolveOps, type Alt } from "./refine";
 import { asFlights, daysSignature, likelyOption, workingRoute } from "./slots";
 import type { OptionRec, SolverHints, TripState } from "./state";
 import { ensureTask, taskKey } from "./tasks";
@@ -30,7 +32,8 @@ export function groupCost(price: Price | null | undefined, travelers: number): n
 const KEPT = ["Ticket price not confirmed.", "Ticket not included: price not confirmed.", "Opening days not confirmed: check before you go.", "Book ahead."];
 export function keepFacts(written: string | null | undefined, solved: string | null): string | null {
   if (written == null) return solved;
-  const missing = KEPT.filter((f) => (solved ?? "").includes(f) && !written.includes(f));
+  // (That a meal is part of the stop is a fact of the plan too: without it the day would read as having no lunch.)
+  const missing = [...KEPT.filter((f) => (solved ?? "").includes(f)), ...((solved ?? "").match(/\b(?:Breakfast|Lunch|Dinner) is part of [^.]+\./g) ?? [])].filter((f) => !written.includes(f));
   return missing.length ? `${written.trim()} ${missing.join(" ")}`.trim() : written;
 }
 
@@ -111,10 +114,84 @@ export function withWaypoints(pool: Activity[], keep: ReadonlySet<string> = new 
   return out.filter((a) => !taken.has(a.id)).sort((x, y) => (order.get(x.id) ?? 0) - (order.get(y.id) ?? 0));
 }
 
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/**
+ * The one date a find happens on, when it is a dated event: the date the scout gave, else the single date its own
+ * words name ("Sunday afternoon, April 11, 2027"), else the weekday it names when that falls once in the trip. Null
+ * for something that runs nightly, weekly or all season ("Saturdays through April 17" is a season, not a date). Pure.
+ */
+export function findDate(d: { title: string; detail: string; date?: string | null }, start: string | null, end: string | null): string | null {
+  if (!start || !end) return null;
+  const inTrip = (iso: string): boolean => iso >= start && iso <= end;
+  if (d.date && /^\d{4}-\d{2}-\d{2}/.test(d.date)) return inTrip(d.date.slice(0, 10)) ? d.date.slice(0, 10) : null;
+  const text = `${d.title}. ${d.detail}`;
+  // (A weekly market that names the one date it falls on during the trip is dated; something on every night is not.)
+  if (/\b(every (night|evening|day|morning|afternoon)|each (night|evening|day)|nightly|daily|all (week|month|season|year)|most (nights|days|evenings))\b/i.test(text)) return null;
+  const year = Number(start.slice(0, 4));
+  const found = new Set<string>();
+  const add = (month: number, day: number, y: number | null, at: number): void => {
+    // "through April 17", "until 23 December": the end of a run, not the day it happens.
+    if (/\b(through|thru|until|till|to|by|before|from|since|starting|ends?|ending)\s*(?:the\s*)?$/i.test(text.slice(Math.max(0, at - 14), at))) return;
+    if (/^\s*(?:and|&|to|-|–)\s*\d/.test(text.slice(at)) ) return;
+    const iso = `${y ?? year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    found.add(inTrip(iso) ? iso : `${y ?? year + 1}-${iso.slice(5)}`);
+  };
+  const names = MONTHS.map((m) => `${m}|${m.slice(0, 3)}`).join("|");
+  for (const m of text.matchAll(new RegExp(`\\b(${names})\\.?\\s+(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, "gi"))) add(MONTHS.findIndex((x) => x.startsWith((m[1] ?? "").toLowerCase().slice(0, 3))), Number(m[2]), m[3] ? Number(m[3]) : null, m.index ?? 0);
+  for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${names})\\b\\.?(?:,?\\s+(\\d{4}))?`, "gi"))) {
+    // "16 and 17 May": two dates, so not one.
+    if (/\b\d{1,2}(?:st|nd|rd|th)?\s+(?:and|&|to|-|–)\s*$/i.test(text.slice(Math.max(0, (m.index ?? 0) - 12), m.index ?? 0))) { found.add("several-a"); found.add("several-b"); continue; }
+    add(MONTHS.findIndex((x) => x.startsWith((m[2] ?? "").toLowerCase().slice(0, 3))), Number(m[1]), m[3] ? Number(m[3]) : null, m.index ?? 0);
+  }
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) found.add(`${m[1]}-${m[2]}-${m[3]}`);
+  const real = [...found].filter((x) => /^\d{4}-/.test(x));
+  if (found.size === 1 && real[0] && inTrip(real[0])) return real[0];
+  if (found.size > 0) return null;
+  // "on Saturday": a date only when that weekday falls exactly once in the trip and the words do not make it a habit ("Saturdays").
+  const days = WEEKDAYS.filter((w) => new RegExp(`\\bon (?:the )?(?:\\w+ )?${w}\\b(?!s)`, "i").test(text));
+  if (days.length !== 1) return null;
+  const hits: string[] = [];
+  for (let t = Date.parse(`${start}T12:00:00Z`); t <= Date.parse(`${end}T12:00:00Z`); t += 86_400_000) if (WEEKDAYS[new Date(t).getUTCDay()] === days[0]) hits.push(new Date(t).toISOString().slice(0, 10));
+  return hits.length === 1 ? hits[0] ?? null : null;
+}
+
+/** The day of the trip (0-based) a dated find belongs to; null when it has no single date. */
+export function findDayIndex(d: { title: string; detail: string; date?: string | null }, start: string | null, end: string | null): number | null {
+  const date = findDate(d, start, end);
+  if (!date || !start) return null;
+  return Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86_400_000);
+}
+
+const DURATION = /(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b(?:\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|min)\b)?|(\d+)\s*(?:minutes?|mins?|min)\b/gi;
+/**
+ * How long the route's own notes say the ride between two consecutive bases takes ("Kyoto to Kinosaki is about 2 hours
+ * 20 minutes to 2 hours 30 minutes by limited express"): the longer figure, in minutes, keyed "fromBaseId>toBaseId".
+ * The day plan uses it, so the transfer on the plan never contradicts the route it belongs to. Pure.
+ */
+export function statedHops(route: RouteData): Record<string, number> {
+  const out: Record<string, number> = {};
+  const head = (name: string): string => (name.toLowerCase().replace(/\(.*\)/, "").trim().split(/[\s,]+/)[0] ?? "");
+  const lines = [...route.tradeoffs.cons, ...route.tradeoffs.pros, ...route.highlights, route.seasonNote].flatMap((t) => t.split(/[.;]\s+|,\s+and\s+|,\s+while\s+|,\s+then\s+/));
+  for (let k = 0; k + 1 < route.bases.length; k++) {
+    const a = route.bases[k], b = route.bases[k + 1];
+    if (!a || !b || head(a.name).length < 3 || head(b.name).length < 3) continue;
+    for (const line of lines) {
+      const low = line.toLowerCase();
+      const ia = low.indexOf(head(a.name)), ib = low.indexOf(head(b.name));
+      if (ia < 0 || ib < 0 || !/\b(to|from|between|and)\b/.test(low.slice(Math.min(ia, ib), Math.max(ia, ib) + 1))) continue;
+      const mins = [...line.matchAll(DURATION)].map((m) => (m[3] ? Number(m[3]) : Math.round(Number(m[1]) * 60 + Number(m[2] ?? 0)))).filter((n) => n >= 20 && n <= 24 * 60);
+      if (mins.length > 0) { out[`${a.id}>${b.id}`] = Math.max(...mins.slice(0, 2)); break; }
+    }
+  }
+  return out;
+}
+
 /** Runs the solver with the trip's accumulated hints plus any extra ones. */
-export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints> = {}): { days: DayPlan[]; unusedActivityIds: string[] } {
+export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints> = {}, o: { sticky?: SolverHints } = {}): { days: DayPlan[]; unusedActivityIds: string[] } {
   const brief = s.trip.brief;
-  const sticky = s.meta.daysHints;
+  const sticky = o.sticky ?? s.meta.daysHints;
   // An accepted find that names its hour ("the 2:30 pm show") happens at that hour, not somewhere in its opening window.
   const fixedAt = new Map<string, string>();
   for (const d of s.meta.discovery.accepted) {
@@ -138,7 +215,12 @@ export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints
   });
   const known = new Set(activities.map((a) => a.id));
   // An accepted find is an anchor on its suggested day; when the pool already holds the same thing, that entry is the anchor.
-  const anchors = s.meta.discovery.accepted.map((d) => ({ activityId: poolTwin(s, d)?.id ?? d.id, dayIndex: d.suggestedDayIndex })).filter((x) => known.has(x.activityId));
+  // A find that happens on one date is planned on that date (or not at all); one that names no date goes on the day it was offered for.
+  const dated = s.meta.discovery.accepted.map((d) => ({ d, on: findDayIndex(d, brief.dates.start, brief.dates.end) })).filter((x): x is { d: Discovery; on: number } => x.on !== null);
+  const anchors = s.meta.discovery.accepted.map((d) => ({ activityId: poolTwin(s, d)?.id ?? d.id, dayIndex: dated.find((x) => x.d.id === d.id)?.on ?? d.suggestedDayIndex })).filter((x) => known.has(x.activityId));
+  const way = wayOf(s);
+  const terminal = (e: NonNullable<typeof way>["in"], stay: StayData | undefined): { name: string; transferMin: number; confirmed: boolean; km: number | null } | null =>
+    e.mode === "flight" || e.mode === "drive" || e.transferMin == null ? null : { name: e.name, transferMin: e.transferMin, confirmed: e.transferConfirmed, km: e.lat != null && e.lng != null && stay ? haversineKm({ lat: e.lat, lng: e.lng }, stay) : null };
   const declined = declinedActivityIds(s).filter((id) => !anchors.some((x) => x.activityId === id));
   const pin = [...sticky.pin, ...(extra.pin ?? [])].filter((p) => known.has(p.activityId));
   const flights = asFlights(likelyOption(s, "flights"));
@@ -161,6 +243,14 @@ export function solve(s: TripState, route: RouteData, extra: Partial<SolverHints
     ...({ partySize: brief.travelers.adults + brief.travelers.children, ...rhythm, ...(quietBy != null ? { quietByMin: quietBy } : {}) } as object),
     ...(walkMax != null ? { travelMinutes: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => travelMinutes(a, b, walkMax) } : {}),
     ...({ rideModeByBase: Object.fromEntries(route.bases.map((b) => [b.id, localTransport(b, AIRPORTS[route.entryAirport.trim().toUpperCase()]?.country ?? null, brief.travelers).rideMode])) } as object),
+    // The way in and out as the whole plan reads it: the real terminals and their minutes, never a second guess made here.
+    ...({
+      terminals: way && flights ? { in: terminal(way.in, stays.find((x) => x.baseId === route.bases[0]?.id)), out: terminal(way.out, stays.find((x) => x.baseId === route.bases[route.bases.length - 1]?.id)) } : {},
+      wayOpen: !flights && !!way && way.in.mode !== "flight",
+      gentleArrival: brief.travelers.children > 0 || brief.pace === "relaxed",
+      fixedDays: dated.map((x) => poolTwin(s, x.d)?.id ?? x.d.id),
+      hopMinutes: statedHops(route),
+    } as object),
   });
   return { days: withGroupCosts(solved.days, activities, brief.travelers.adults + brief.travelers.children), unusedActivityIds: solved.unusedActivityIds };
 }
@@ -279,6 +369,8 @@ export function parseOps(text: string, dayIndex: number | null = null): RefineOp
   return out;
 }
 
+/** The share of a fully packed day a day keeps when the traveler asks for it to be lighter. */
+export const LIGHTER_SHARE = 0.5;
 const emptyHints = (): SolverHints => ({ energyBudgetByDay: {}, drop: [], pin: [] });
 const isEmptyHints = (h: SolverHints): boolean =>
   Object.keys(h.energyBudgetByDay).length === 0 && h.drop.length === 0 && h.pin.length === 0 && Object.keys(h.maxStops ?? {}).length === 0 && h.dayStartMin == null && h.dayEndMin == null
@@ -345,7 +437,24 @@ export function opsToHints(ops: RefineOp[], days: DayPlan[], activities: Activit
     find.push({ name, dayIndex: validDay(day) ? day : null });
   };
   for (const op of ops) {
-    if (op.op === "swap") {
+    if (op.op === "keep") continue;
+    if (op.op === "remove") {
+      const x = op.target ? activities.find((a) => a.id === op.target) ?? findByWords(op.target, activities) : null;
+      if (!x) { said.push(`${op.target ?? "that"} is not something I researched for this trip, so there was nothing to remove`); continue; }
+      if (!h.drop.includes(x.id)) h.drop.push(x.id);
+    } else if (op.op === "move") {
+      const x = op.target ? activities.find((a) => a.id === op.target) ?? findByWords(op.target, activities) : null;
+      if (!x || !validDay(op.toDayIndex ?? null)) { said.push(`${op.target ?? "that"} could not be moved: ${!x ? "it is not among what I researched" : "there is no such day"}`); continue; }
+      pin(x.id, op.toDayIndex as number);
+    } else if (op.op === "lighten" || op.op === "fuller") {
+      if (!validDay(op.dayIndex)) continue;
+      if (op.op === "lighten") {
+        // A lighter day is a relaxed day's worth (half of a full one, three stops and five hours at most), not an empty one.
+        h.energyBudgetByDay[String(op.dayIndex)] = LIGHTER_SHARE;
+        // Measurably lighter: at least one stop fewer than the day has now.
+        (h.maxStops ??= {})[String(op.dayIndex)] = Math.max(1, stopCount(days.find((d) => d.index === op.dayIndex)) - 1);
+      } else h.energyBudgetByDay[String(op.dayIndex)] = 0.9;
+    } else if (op.op === "swap") {
       const x = op.target ? findByWords(op.target, scheduled) : null;
       if (!x) { said.push(`${op.target ?? "that"} is not on the plan, so there was nothing to swap out`); if (op.with) bring(op.with, op.dayIndex); continue; }
       h.drop.push(x.id);
@@ -387,46 +496,112 @@ export function opsToHints(ops: RefineOp[], days: DayPlan[], activities: Activit
  * asked for the same hints, but a request that names a stop is never left to whether a model returned them.
  */
 export function requestedHints(text: string, days: DayPlan[], activities: { id: string; name: string }[], dayIndex: number | null = null): SolverHints {
-  const ops = parseOps(text, dayIndex);
-  const hints: SolverHints = opsToHints(ops, days, activities as Activity[]);
-  const flat = (t: string): string => ` ${words(t).join(" ")} `;
-  const byLength = [...activities].sort((a, b) => b.name.length - a.name.length || a.id.localeCompare(b.id));
-  const named = (clause: string): string[] => {
-    let rest = flat(clause);
-    const ids: string[] = [];
-    for (const a of byLength) {
-      const name = flat(a.name).replace(/^ the /, " ");
-      if (name.trim().length < 4 || !rest.includes(name)) continue;
-      ids.push(a.id);
-      rest = rest.replace(name, " ");
-    }
-    return ids;
-  };
-  for (const clause of text.split(/[;\n]+|(?<=[.!?])\s+/)) {
-    // A clause that is one of the operations above is not also read as "lighter", "fuller" or a move.
-    if (parseOps(clause).length > 0) continue;
-    const move = MOVES.exec(clause);
-    if (move) {
-      const day = Number(move[1]) - 1;
-      if (days.some((d) => d.index === day)) for (const id of named(clause)) if (!hints.pin.some((p) => p.activityId === id)) hints.pin.push({ activityId: id, dayIndex: day });
-    } else if (REMOVES.test(clause)) {
-      for (const id of named(clause)) if (!hints.drop.includes(id)) hints.drop.push(id);
-    }
-    // "Make day 1 lighter", "day 3 is too packed": that day's share of a full day goes down (or up, when asked).
-    const day = /\bday\s+(\d+)\b/i.exec(clause);
-    const index = day ? Number(day[1]) - 1 : -1;
-    if (!move && days.some((d) => d.index === index)) {
-      if (LIGHTER.test(clause)) {
-        hints.energyBudgetByDay[String(index)] = 0.35;
-        // Measurably lighter: at least one stop fewer than the day has now.
-        const now = days.find((d) => d.index === index)?.items.filter((i) => i.type === "activity" || i.type === "anchor").length ?? 0;
-        (hints.maxStops ??= {})[String(index)] = Math.max(1, now - 1);
-      }
-      else if (FULLER.test(clause)) hints.energyBudgetByDay[String(index)] = 0.9;
-    }
-  }
+  // Each thing asked is taken at its first choice here; alternatives are tried in turn where the plan is rebuilt (see carryOut).
+  const ops = requestedOps(text, days, activities, dayIndex).map(({ or: _or, ...first }) => first);
+  const hints = opsToHints(ops, days, activities as Activity[]);
   hints.pin = hints.pin.filter((p) => !hints.drop.includes(p.activityId));
   return hints;
+}
+
+const PLAN_VERB = /^\s*(?:please\s+)?(?:remove|drop|skip|cut|delete|take out|leave out|move|shift|make|keep)\b/i;
+/**
+ * Everything a request asks of the days, as operations: removals, moves and lighter or fuller days (with their
+ * alternatives) from the one reader in refine.ts, and the rest (swap, add, later starts, walking, food, more time)
+ * from the rules above. A sentence that is plainly a removal or a move is never also read as something else. Pure.
+ */
+export function requestedOps(text: string, days: DayPlan[], activities: { id: string; name: string }[], dayIndex: number | null = null, given: RefineOp[] | null = null): RefineOp[] {
+  if (given && given.length > 0) return resolveOps(given, days, activities);
+  const other: RefineOp[] = [];
+  const rest: string[] = [];
+  for (const clause of text.split(/[;\n]+|(?<=[.!?])\s+/)) {
+    if (!clause.trim()) continue;
+    const read = PLAN_VERB.test(clause) ? [] : parseOps(clause, dayIndex);
+    if (read.length > 0) other.push(...read); else rest.push(clause.trim());
+  }
+  // The whole of what is left decides how its days are counted (a "day 0" in one sentence settles the others).
+  return [...other, ...readOps(rest.join("; "), days, activities, { dayIndex })];
+}
+
+/** The reason an operation does not hold in the plan that came back; null when it does. Pure. */
+export function opFails(op: Alt, before: DayPlan[], after: DayPlan[], activities: { id: string; name: string }[]): string | null {
+  const nameOf = (id: string | null): string => activities.find((a) => a.id === id)?.name ?? id ?? "that";
+  const on = (plan: DayPlan[], id: string | null): DayPlan | undefined => plan.find((d) => d.items.some((i) => i.activityId === id));
+  const day = (i: number | null | undefined): string => `day ${(i ?? 0) + 1}`;
+  if (op.op === "keep") return null;
+  if (op.op === "remove") return on(after, op.target) ? `${nameOf(op.target)} is still on ${day(on(after, op.target)?.index)}` : null;
+  if (op.op === "move") {
+    const now = on(after, op.target);
+    if (now?.index === op.toDayIndex) return null;
+    const target = after.find((d) => d.index === op.toDayIndex);
+    const why = target && target.items.some((i) => i.type === "arrival") ? `${day(op.toDayIndex)} is the day you arrive and has no room for it`
+      : target && target.items.some((i) => i.type === "departure") ? `${day(op.toDayIndex)} is the day you leave and has no room for it`
+      : `it is closed that day or there is no room around what is fixed on ${day(op.toDayIndex)}`;
+    return `${nameOf(op.target)} could not go on ${day(op.toDayIndex)}: ${why}`;
+  }
+  if (op.op === "lighten") {
+    const was = stopCount(before.find((d) => d.index === op.dayIndex));
+    const now = stopCount(after.find((d) => d.index === op.dayIndex));
+    return was >= 2 && now >= was ? `${day(op.dayIndex)} still has ${plural(now, "stop")}: the ones left are things you added or pinned yourself` : null;
+  }
+  if (op.op === "fuller") {
+    const was = stopCount(before.find((d) => d.index === op.dayIndex));
+    const now = stopCount(after.find((d) => d.index === op.dayIndex));
+    return now < was ? `${day(op.dayIndex)} could not be made fuller: nothing else that is open fits around what is there` : null;
+  }
+  const h = opsToHints([op as RefineOp], before, activities as Activity[]);
+  const why = unmet(h, before, after, activities);
+  return why.length > 0 ? why.join("; ") : null;
+}
+
+export interface CarriedOut { hints: SolverHints; days: DayPlan[]; unmet: { asked: string; reason: string }[]; chosen: Alt[] }
+
+/**
+ * Carries out a request against the plan. Each thing asked is tried at its first choice: the plan is rebuilt with it
+ * and checked; when it does not hold, the next alternative is tried ("remove X, or move it to day 1"); when none
+ * holds, the plan stays as it was for that item and the reason is kept. Whatever was taken is checked once more
+ * against the final plan, so one change can never quietly undo another. `rebuild` runs the solver with the hints so
+ * far. Pure apart from `rebuild`.
+ */
+export function carryOut(ops: RefineOp[], before: DayPlan[], activities: { id: string; name: string }[], rebuild: (hints: SolverHints) => DayPlan[], base: SolverHints = emptyHints()): CarriedOut {
+  let acc: SolverHints = base;
+  let days = before;
+  const chosen: { op: RefineOp; alt: Alt }[] = [];
+  const failed: { asked: string; reason: string }[] = [];
+  const partial: { asked: string; reason: string }[] = [];
+  const asked = (op: RefineOp): string => describeOps([op], activities);
+  for (const op of ops) {
+    const alts: Alt[] = [op, ...(op.or ?? [])].map(({ ...a }) => { delete (a as RefineOp).or; return a; });
+    let done = false;
+    let reason = "";
+    for (const alt of alts) {
+      if (alt.op === "keep") { done = true; break; }
+      // A lighter (or fuller) day is measured against the plan the traveler was looking at, not against a half-changed one.
+      const load = alt.op === "lighten" || alt.op === "fuller";
+      const h = opsToHints([alt as RefineOp], load ? before : days, activities as Activity[]);
+      if ((h.said ?? []).length > 0 && isEmptyHints({ ...h, said: [] })) { reason ||= (h.said ?? [])[0] ?? ""; continue; }
+      const trial = mergeHints(acc, h);
+      const next = rebuild(trial);
+      const why = opFails(alt, load ? before : days, next, activities);
+      // Removing, moving and lightening either hold or are not made (the next alternative is tried). The broader
+      // requests (later starts, earlier nights, walking, food, more time, an addition) are made as far as they go,
+      // and what they could not reach is kept as the reason.
+      if (why === null || !isPlanOp(alt)) {
+        acc = { ...trial, ...(h.find ? { find: [...(acc.find ?? []), ...h.find] } : {}), ...(h.expect ? { expect: { ...(acc.expect ?? {}), ...h.expect } } : {}) };
+        days = next;
+        if (why === null) chosen.push({ op, alt }); else partial.push({ asked: asked(op), reason: why });
+        done = true;
+        break;
+      }
+      reason ||= why;
+    }
+    if (!done) failed.push({ asked: asked(op), reason: reason || "it could not be fitted around what is fixed" });
+  }
+  // One change may not undo another: everything taken is true of the plan as it finally stands.
+  for (const c of chosen) {
+    const why = opFails(c.alt, before, days, activities);
+    if (why !== null && !failed.some((f) => f.asked === asked(c.op))) failed.push({ asked: asked(c.op), reason: why });
+  }
+  return { hints: acc, days, unmet: [...failed, ...partial], chosen: chosen.map((c) => c.alt) };
 }
 
 /**
@@ -491,7 +666,7 @@ export function withRequested(hints: SolverHints | null, asked: SolverHints): So
     // other day (a live run lightened day 2 when asked about day 1) is not the traveler's and is dropped.
     energyBudgetByDay: { ...(Object.keys(asked.energyBudgetByDay).length > 0 ? {} : base.energyBudgetByDay), ...Object.fromEntries(Object.entries(asked.energyBudgetByDay).map(([day, want]) => {
       const given = base.energyBudgetByDay[day];
-      return [day, typeof given !== "number" ? want : want < 0.5 ? Math.min(given, 0.5) : Math.max(given, 0.75)];
+      return [day, typeof given !== "number" ? want : want <= 0.5 ? Math.min(given, 0.5) : Math.max(given, 0.75)];
     })) },
     drop: [...new Set([...base.drop.filter((id) => !moved.has(id)), ...asked.drop])],
     pin: [...base.pin.filter((p) => !asked.drop.includes(p.activityId) && !moved.has(p.activityId)), ...asked.pin],
@@ -638,6 +813,27 @@ function modelOps(out: ComposerOut, days: DayPlan[], activities: Activity[]): So
   return hints;
 }
 
+/**
+ * How a plan is rebuilt for one change asked of it: the smallest change that does what was asked. Every stop the
+ * request does not touch stays on the day it is on; only the stops it names, and the days whose load it changes, are
+ * free to move; what was left off the plan stays off it unless the request is for more. Used wherever a request is
+ * carried out (the engine itself, and the tools that re-solve a stored trip), so there is one way of doing it.
+ */
+export function planRebuilder(s: TripState, route: RouteData, seen: DayPlan[], unused: string[], sticky: SolverHints = s.meta.daysHints): (h: SolverHints) => DayPlan[] {
+  return (h) => {
+    const all = mergeHints(sticky, h);
+    const gone = new Set(all.drop);
+    const loose = new Set([...Object.keys(h.maxStops ?? {}), ...Object.keys(h.energyBudgetByDay)].map(Number));
+    const whole = h.dayStartMin != null || h.dayEndMin != null || h.walkMaxKm != null;
+    const stay = whole ? [] : seen.flatMap((d) => (loose.has(d.index) ? [] : d.items.flatMap((i) => (i.activityId && !gone.has(i.activityId) && !h.pin.some((p) => p.activityId === i.activityId) ? [{ activityId: i.activityId, dayIndex: d.index }] : []))));
+    const more = Object.values(h.energyBudgetByDay).some((v) => v >= 0.75);
+    const spare = whole || more ? [] : unused.filter((id) => !h.pin.some((p) => p.activityId === id));
+    // A stop that had to leave its day to make room does not land on a day that is being lightened: it comes off the plan (and is named).
+    const home = new Map(stay.map((p) => [p.activityId, p.dayIndex] as const));
+    return solve(s, route, { pin: stay, drop: spare }, { sticky: all }).days.map((d) => ({ ...d, items: d.items.filter((i) => !i.activityId || (!gone.has(i.activityId) && !(loose.has(d.index) && home.has(i.activityId) && home.get(i.activityId) !== d.index && Object.keys(h.maxStops ?? {}).includes(String(d.index))))) }));
+  };
+}
+
 /** Composer result: apply solver hints by re-solving, merge the narrative, store the plan, send it to the Critic. */
 /** Suffix of the task that only writes the story for a schedule the solver has already re-packed. */
 export const NARRATE = "#story";
@@ -711,14 +907,35 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
     s.meta.daysHints = mergeHints(s.meta.daysHints, { ...knobs, energyBudgetByDay: energy, maxStops: most, drop: hints.drop.filter((id) => !elsewhere.has(id)), pin: hints.pin.filter((p) => p.dayIndex === idx && !elsewhere.has(p.activityId)) });
     // Each thing asked for is checked against the day that came back; what could not be done is said, with the reason.
     const missed1 = unmet({ ...hints, pin: hints.pin.filter((p) => p.dayIndex === idx), energyBudgetByDay: {}, maxStops: most }, dm.base, days, allActivities(s));
-    if (missed1.length > 0) say(s, `I could not do all of that: ${missed1.join("; ")}.`);
+    if (missed1.length > 0) dm.unmet = missed1.map((reason) => ({ asked: dm.refine?.text ?? "", reason }));
+  } else if (dm.refine && requestedOps(dm.refine.text, dm.schedule, namedPool(s), null, dm.refine.ops ?? null).length > 0) {
+    // A request that reads as operations is carried out exactly, one thing at a time, each checked against the plan
+    // it produces and its alternatives tried in order. The Composer's own hints are not mixed in: the words were clear.
+    const acts = namedPool(s);
+    const ops = requestedOps(dm.refine.text, dm.schedule, acts, null, dm.refine.ops ?? null);
+    const sticky = s.meta.daysHints;
+    const rebuild = planRebuilder(s, R.data, seen, dm.unused, sticky);
+    // When the request names the days whose load changes, load figures kept from earlier requests for other days stand; nothing else is touched.
+    const run = carryOut(ops, seen, acts, rebuild);
+    s.meta.daysHints = mergeHints(sticky, run.hints);
+    dm.unmet = run.unmet;
+    dm.measured = true;
+    s.event("days.ops", { asked: describeOps(ops, acts), done: run.chosen.length, unmet: run.unmet.map((u) => u.asked) });
+    // What the change pushed off the plan without being asked to go is named, never dropped quietly.
+    const still = new Set(run.days.flatMap((d) => d.items.map((i) => i.activityId)).filter((x): x is string => !!x));
+    const asked = new Set(run.hints.drop);
+    const bumped = [...new Set(seen.flatMap((d) => d.items.map((i) => i.activityId)).filter((x): x is string => !!x))].filter((id) => !still.has(id) && !asked.has(id));
+    const lighter = new Set(Object.keys(run.hints.maxStops ?? {}).map(Number));
+    const collateral = bumped.filter((id) => !seen.some((d) => lighter.has(d.index) && d.items.some((i) => i.activityId === id)));
+    if (collateral.length > 0) say(s, `To make room for that, ${collateral.map((id) => acts.find((a) => a.id === id)?.name ?? id).join(" and ")} ${collateral.length === 1 ? "is" : "are"} off the plan for now. Say which day and I will fit ${collateral.length === 1 ? "it" : "them"} back in.`);
+    days = narrate(run.days, out, null, names);
   } else {
     let schedule = dm.schedule;
     const written = out.solverHints ?? (dm.refine ? heuristicHints(dm.refine.text, null) : null);
     const read = dm.refine ? requestedHints(dm.refine.text, dm.schedule, namedPool(s)) : null;
     const asked = read && isEmptyHints(read) ? modelOps(out, dm.schedule, allActivities(s)) ?? read : read;
     const hints: SolverHints | null = asked ? withRequested(written, asked) : written;
-    if (asked && !hasHints(hints) && (asked.said ?? []).length > 0) say(s, `I could not do all of that: ${(asked.said ?? []).join("; ")}.`);
+    if (asked && !hasHints(hints) && (asked.said ?? []).length > 0) dm.unmet = (asked.said ?? []).map((reason) => ({ asked: dm.refine?.text ?? "", reason }));
     if (hasHints(hints)) {
       s.meta.daysHints = mergeHints(s.meta.daysHints, hints);
       const gone = new Set(hints.drop);
@@ -726,14 +943,15 @@ export function applyComposer(s: TripState, key: string, out: ComposerOut): void
       schedule = solve(s, R.data).days.map((d) => ({ ...d, items: d.items.filter((i) => !i.activityId || !gone.has(i.activityId)) }));
       // Each thing asked for is checked against the plan that came back; what could not be done is said, with the reason.
       const missed = asked ? unmet(asked, seen, schedule, allActivities(s)) : [];
-      if (missed.length > 0) say(s, `I could not do all of that: ${missed.join("; ")}.`);
+      if (missed.length > 0) dm.unmet = missed.map((reason) => ({ asked: dm.refine?.text ?? "", reason }));
       dm.measured = true;
     } else if (!dm.measured && Object.keys(s.meta.travel ?? {}).length > 0) {
       // Road minutes for these days were measured while the story was being written: the same stops on the same days
       // are timed again with them. Only the clock moves, so the story stands wherever it names no time that changed.
       dm.measured = true;
       const pins = schedule.flatMap((d) => d.items.filter((i) => i.activityId).map((i) => ({ activityId: i.activityId as string, dayIndex: d.index })));
-      const again = solve(s, R.data, { pin: pins }).days;
+      // Only the clock moves: what was left off the plan stays off it (a looser fit must not let something new in).
+      const again = solve(s, R.data, { pin: pins, drop: dm.unused }).days;
       const idsOf = (d: DayPlan | undefined): string => (d ? d.items.map((i) => i.activityId).filter(Boolean).sort().join("|") : "");
       if (again.length === schedule.length && again.every((d) => idsOf(d) === idsOf(schedule.find((x) => x.index === d.index)))) { schedule = again; retimed = true; }
     }
@@ -791,6 +1009,21 @@ export function finishDays(s: TripState, findings: Finding[]): void {
   s.meta.findings.days = findings;
   const prior = s.slotMeta("days").prior;
   const blocked = findings.some((f) => f.severity === "blocker");
+  // What was asked and could not be done is put to the traveler with the plan: the plan is not "updated" while it stands.
+  const missed = dm.refine ? dm.unmet ?? [] : [];
+  dm.unmet = [];
+  const notDone = missed.length > 0 ? recordUnmet(s, missed) : null;
+
+  if (prior && !blocked && notDone) {
+    for (const o of s.options) if (o.slotId === "days" && o.id !== opt.id && (o.status === "chosen" || o.status === "proposed")) { o.status = "expired"; o.role = null; }
+    slot.decision = null;
+    s.slotMeta("days").prior = null;
+    slot.status = "options_ready";
+    dm.refine = null;
+    dm.base = null;
+    buildDayPlanCard(s, opt, findings, { pre: notDone });
+    return;
+  }
 
   if (prior && !blocked) {
     for (const o of s.options) if (o.slotId === "days" && o.id !== opt.id && (o.status === "chosen" || o.status === "proposed")) { o.status = "expired"; o.role = null; }
@@ -837,8 +1070,86 @@ export function finishDays(s: TripState, findings: Finding[]): void {
   slot.status = "options_ready";
   dm.refine = null;
   dm.base = null;
-  buildDayPlanCard(s, opt, findings);
+  buildDayPlanCard(s, opt, findings, notDone ? { pre: notDone } : {});
   tellUnplacedFinds(s, opt.data.days, dm.hash);
+}
+
+/** The key prefix of the notice that puts unmet changes to the traveler; answering it acknowledges them. */
+export const UNMET = "unmet:";
+
+/**
+ * Keeps what the traveler asked for and did not get until they have seen it: on the trip (so the review cannot be
+ * locked past it), on the day-plan card, and as one notice to acknowledge. Returns the line said with the plan.
+ */
+export function recordUnmet(s: TripState, list: { asked: string; reason: string }[]): string {
+  const fresh: UnmetChange[] = list.map((u, k) => ({ id: inputsHash({ a: u.asked, r: u.reason, k, at: s.clock() }).slice(0, 12), asked: u.asked.slice(0, 300), reason: u.reason, acknowledged: false }));
+  dropUnmet(s);
+  s.meta.unmet = [...(s.meta.unmet ?? []).filter((u) => u.acknowledged).slice(-10), ...fresh];
+  const lines = fresh.map((u) => (u.asked ? `"${frag(u.asked)}": ${u.reason}` : u.reason));
+  emitCard(
+    s,
+    { type: "notice", severity: "warning", title: fresh.length === 1 ? "One change you asked for was not made" : `${fresh.length} changes you asked for were not made`, detail: `${lines.join(". ")}. The rest of the plan is as you asked; tell me what to do instead, or keep it as it is.`, choices: [{ value: "keep", label: "Keep the plan as it is" }], sources: [] },
+    { slotId: "days", meta: { key: `${UNMET}${fresh.map((u) => u.id).join(",")}` }, score: { urgency: 0.9 } },
+  );
+  s.event("days.unmet", { unmet: fresh.map((u) => ({ asked: u.asked, reason: u.reason })) });
+  return `I could not make every change you asked for: ${fresh.map((u) => u.reason).join("; ")}. Have a look before this goes into the plan.`;
+}
+
+/** A new request for the days replaces whatever was still unanswered about the last one. */
+export function dropUnmet(s: TripState): void {
+  s.meta.unmet = (s.meta.unmet ?? []).filter((u) => u.acknowledged);
+  for (const c of s.cards) if (c.payload.type === "notice" && (c.meta.key ?? "").startsWith(UNMET) && (c.state === "shown" || c.state === "candidate")) c.state = "retired";
+}
+
+/** The traveler has seen what could not be done and keeps the plan: it no longer stands in the way of locking. */
+export function acknowledgeUnmet(s: TripState, ids: string[]): void {
+  for (const u of s.meta.unmet ?? []) if (ids.includes(u.id)) u.acknowledged = true;
+  s.event("days.unmet_acknowledged", { ids });
+}
+
+const shiftDays = (t: string): string => t.replace(/\b([Dd]ay)\s+(\d+)\b/g, (_m, w: string, n: string) => `${w} ${Number(n) + 1}`);
+
+/**
+ * A Critic's findings made exact against the plan they are about. A fix on the days becomes operations (the ones it
+ * sent, or its sentence read by rules, with the day numbering of the whole answer worked out first), and the button's
+ * words are written from those operations, so what it says and what it does cannot differ. A days fix that cannot be
+ * read as operations is not offered as a button. Day numbers counted from zero in titles and details are corrected. Pure.
+ */
+export function exactFindings(findings: Finding[], days: DayPlan[], activities: { id: string; name: string }[]): Finding[] {
+  if (days.length === 0) return findings;
+  const text = findings.map((f) => `${f.title}. ${f.detail}. ${f.fix?.ops?.length ? "" : f.fix?.instruction ?? ""}`).join("\n");
+  const numbering = dayNumbering(text, days, activities);
+  return findings.map((f) => {
+    const g = numbering === 0 ? { ...f, title: shiftDays(f.title), detail: shiftDays(f.detail) } : f;
+    if (!g.fix || g.slotId !== "days") return g;
+    const given = g.fix.ops && g.fix.ops.length > 0 ? resolveOps(g.fix.ops, days, activities) : [];
+    let ops = given;
+    if (ops.length === 0) {
+      const other = g.fix.instruction.split(/[;\n]+|(?<=[.!?])\s+/).flatMap((c) => (PLAN_VERB.test(c) ? [] : parseOps(c)));
+      ops = other.length > 0 ? other : readOps(g.fix.instruction, days, activities, { numbering });
+    }
+    if (ops.length === 0) return { ...g, fix: null };
+    const instruction = describeOps(ops, activities);
+    return { ...g, fix: { label: instruction.length <= 44 ? instruction : g.fix.label.replace(/\b([Dd]ay)\s+(\d+)\b/g, (m) => (numbering === 0 ? shiftDays(m) : m)), instruction, ops } };
+  });
+}
+
+/** The operations of a request that is, word for word, one or more fix buttons of the findings on screen; null otherwise. */
+export function opsOfFixes(s: TripState, text: string): RefineOp[] | null {
+  const fixes = [...s.meta.findings.days, ...s.meta.findings.final].flatMap((f) => (f.fix && f.fix.ops && f.fix.ops.length > 0 ? [f.fix] : []));
+  if (fixes.length === 0) return null;
+  const whole = fixes.find((f) => f.instruction.trim() === text.trim());
+  if (whole) return whole.ops ?? null;
+  // Several buttons at once arrive joined with "; ". Each button's own text may hold a "; " too, so match greedily from the left.
+  let rest = text.trim();
+  const out: RefineOp[] = [];
+  while (rest.length > 0) {
+    const hit = fixes.filter((f) => rest === f.instruction.trim() || rest.startsWith(`${f.instruction.trim()};`)).sort((a, b) => b.instruction.length - a.instruction.length)[0];
+    if (!hit) return null;
+    out.push(...(hit.ops ?? []));
+    rest = rest.slice(hit.instruction.trim().length).replace(/^;\s*/, "");
+  }
+  return out.length > 0 ? out : null;
 }
 
 /**
@@ -850,6 +1161,10 @@ function tellUnplacedFinds(s: TripState, days: DayPlan[], hash: string): void {
   for (const d of s.meta.discovery.accepted) {
     const id = poolTwin(s, d)?.id ?? d.id;
     if (placed.has(id) || placed.has(d.id)) continue;
+    // A dated find that clashes with the journey has its own question (a later train, or leave it out).
+    if (s.meta.findClash?.[d.id]) continue;
+    // One the traveler has since asked to be taken off the plan is off it because they said so: there is nothing to explain.
+    if (s.meta.daysHints.drop.includes(id) || s.meta.daysHints.drop.includes(d.id)) continue;
     const key = `unplaced:${d.id}:${hash}`;
     if (s.meta.notices.includes(key)) continue;
     s.meta.notices.push(key);
@@ -859,5 +1174,70 @@ function tellUnplacedFinds(s: TripState, days: DayPlan[], hash: string): void {
       { slotId: "days", meta: { key }, score: { urgency: 0.7 } },
     );
     s.event("discovery.unplaced", { discoveryId: d.id, title: d.title });
+  }
+}
+
+const hhmm = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const dayName = (iso: string): string => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+
+/**
+ * A find that happens on one date and at one hour, against the journey that was chosen: when the journey home leaves
+ * before it ends (or the journey out arrives after it starts), the traveler is told at once and asked which gives
+ * way, a later departure or the find. It is never moved to another day to make it fit. Asked once per find; when a
+ * later journey was asked for and none turned up, the find is left out and that is said. Runs on every tick; idempotent.
+ */
+export function raiseFindClashes(s: TripState): void {
+  const b = s.trip.brief;
+  const R = workingRoute(s);
+  if (!R || !b.dates.start || !b.dates.end || s.meta.discovery.accepted.length === 0) return;
+  const way = wayOf(s);
+  if (!way || way.source !== "chosen") return;
+  const total = Math.round((Date.parse(`${b.dates.end}T12:00:00Z`) - Date.parse(`${b.dates.start}T12:00:00Z`)) / 86_400_000);
+  for (const d of [...s.meta.discovery.accepted]) {
+    const date = findDate(d, b.dates.start, b.dates.end);
+    const on = findDayIndex(d, b.dates.start, b.dates.end);
+    const from = d.openHours?.open ?? statedStart(`${d.title}. ${d.detail}`);
+    if (!date || on === null || !from) continue;
+    const start = clockMin(from);
+    const end = d.openHours?.close ? clockMin(d.openHours.close) : start + d.durationMin;
+    const word = MODE_WORD[way.out.mode];
+    let clash: { text: string; returnNotBefore?: string; arriveNotAfter?: string; label: string } | null = null;
+    if (on === total && way.out.timeLocal?.slice(0, 10) === date) {
+      const leaves = clockMin(way.out.timeLocal.slice(11, 16));
+      const lead = MODE_BUFFER[way.out.mode].before + (way.out.transferMin ?? 30) + 30; // at the terminal in time, the ride there, bags
+      if (end + lead > leaves) {
+        const need = Math.min(23 * 60 + 30, Math.ceil((end + lead) / 30) * 30);
+        clash = { text: `${d.title} runs ${from} to ${hhmm(end)} on ${dayName(date)}, and your ${word} home leaves at ${way.out.timeLocal.slice(11, 16)}: to see it and still collect your bags you would need to leave at ${hhmm(need)} or later.`, returnNotBefore: `${date}T${hhmm(need)}`, label: way.out.mode === "flight" ? "Look for a later flight" : `Look for a later ${word}` };
+      }
+    } else if (on === 0 && way.in.timeLocal?.slice(0, 10) === date) {
+      const arrives = clockMin(way.in.timeLocal.slice(11, 16));
+      const lead = MODE_BUFFER[way.in.mode].after + (way.in.transferMin ?? 30) + 20;
+      if (arrives + lead > start) {
+        const need = Math.max(5 * 60, Math.floor((start - lead) / 30) * 30);
+        clash = { text: `${d.title} starts at ${from} on ${dayName(date)}, and you only arrive at ${way.in.timeLocal.slice(11, 16)}: to make it you would need to arrive by ${hhmm(need)}.`, arriveNotAfter: `${date}T${hhmm(need)}`, label: way.in.mode === "flight" ? "Look for an earlier flight" : `Look for an earlier ${MODE_WORD[way.in.mode]}` };
+      }
+    }
+    const state = s.meta.findClash?.[d.id];
+    if (!clash) continue;
+    const key = `clash:${d.id}:${way.in.timeLocal ?? ""}|${way.out.timeLocal ?? ""}`;
+    if (s.meta.notices.includes(key)) continue;
+    s.meta.notices.push(key);
+    if (state === "asked") {
+      // A later (or earlier) journey was asked for and what came back still does not leave room: the find gives way, said plainly.
+      s.meta.discovery.accepted = s.meta.discovery.accepted.filter((x) => x.id !== d.id);
+      if (!(s.meta.discovery.declined ?? []).some((x) => x.id === d.id)) s.meta.discovery.declined = [...(s.meta.discovery.declined ?? []), { id: d.id, title: d.title }];
+      s.meta.findClash = { ...(s.meta.findClash ?? {}), [d.id]: "skipped" };
+      emitCard(s, { type: "notice", severity: "warning", title: `Left out: ${d.title}`.slice(0, 80), detail: `${clash.text} No journey that leaves room for it turned up, so it is not on the plan.`, choices: [], sources: d.sources.slice(0, 1) }, { slotId: "days", meta: { key }, score: { urgency: 0.8 } });
+      s.event("discovery.clash", { discoveryId: d.id, dropped: true });
+      continue;
+    }
+    s.meta.findClash = { ...(s.meta.findClash ?? {}), [d.id]: "open" };
+    const text = clash.returnNotBefore ? `Journey home leaving at ${clash.returnNotBefore.slice(11, 16)} or later on ${date}` : `Arriving by ${clash.arriveNotAfter?.slice(11, 16)} on ${date}`;
+    emitCard(
+      s,
+      { type: "notice", severity: "warning", title: `${d.title} does not fit your journey`.slice(0, 90), detail: `${clash.text} Which should give way?`, choices: [{ value: "later", label: clash.label }, { value: "skip", label: "Leave it out" }], sources: d.sources.slice(0, 1) },
+      { slotId: "flights", meta: { key, defaultChoice: "skip", clash: { discoveryId: d.id, returnNotBefore: clash.returnNotBefore ?? null, arriveNotAfter: clash.arriveNotAfter ?? null }, actions: { later: { type: "refine", slotId: "flights", text } } }, score: { urgency: 0.95 } },
+    );
+    s.event("discovery.clash", { discoveryId: d.id, date, leaves: way.out.timeLocal, arrives: way.in.timeLocal });
   }
 }

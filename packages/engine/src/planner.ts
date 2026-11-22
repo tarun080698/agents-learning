@@ -2,7 +2,7 @@ import type { AgentId } from "@trip/protocol";
 import { AIRPORTS, distanceKm } from "./airports";
 import { curatorIn, criticIn, discoveryIn, flightScoutIn, foodScoutIn, logisticsIn, packFor, stayScoutIn, strategistIn } from "./context";
 import { budgetAskOpen } from "./brief";
-import { startCompose } from "./days";
+import { raiseFindClashes, startCompose } from "./days";
 import { cancelTasks, emitCard, isActive, isDecided, isExternal, isLocked, isSettled } from "./ops";
 import { finishReview } from "./results";
 import { assumedReviewHash, chosenOption, curatorKey, daysBasis, daysOf, discoveryKey, expectedHash, kindOf, routeDecided, staySlotId, workingRoute, STAY } from "./slots";
@@ -73,6 +73,8 @@ export function plan(s: TripState): void {
   }
   const R = workingRoute(s);
   if (!R) return;
+  // A dated find the chosen journey leaves no room for is put to the traveler as soon as both are known.
+  raiseFindClashes(s);
   const days = s.slot("days");
   const daysOpen = !!days && days.status !== "waived" && !isExternal(days);
   // `speculation.enabled` off: nothing is researched for a path the traveler has not chosen yet. Slower, cheaper.

@@ -1,7 +1,7 @@
 import { Activity } from "@trip/protocol";
 import type { PlaceLite } from "@trip/tools";
 import { describe, expect, it } from "vitest";
-import { nearbyWaypoints, polish } from "../src/experience_curator/run";
+import { identOf, nearbyWaypoints, polish, sightActivity } from "../src/experience_curator/run";
 
 const place = (id: string, name: string, lat: number, lng: number, o: Partial<PlaceLite> = {}): PlaceLite => ({
   placeId: id, name, address: null, lat, lng, rating: 4.6, reviewCount: 1200, priceLevel: null, types: ["tourist_attraction"], photoRefs: [], businessStatus: "OPERATIONAL", googleMapsUri: `https://maps.google.com/?cid=${id}`, ...o,
@@ -43,5 +43,19 @@ describe("waypoints and descriptions on curated activities", () => {
     expect(out[0]?.description).toBe(good);
     expect(out[1]?.description).toMatch(/^Gothic church with soaring columns\. .*allow about 1\.5 h/);
     expect(out[0]?.waypoints).toBeUndefined();
+  });
+});
+
+describe("a place Google names in another script", () => {
+  // Japan: the stored activity was { id: "kinosaki-onsen-", name: "日和山海岸" }, which the Critic then reported as broken.
+  const coast = place("ChIJR_B-bs63_18RvND1Oty16_E", "日和山海岸", 35.66, 134.83);
+  it("never gets an empty id, and shows a readable name when the model gives one", () => {
+    expect(identOf("kinosaki-onsen", coast)).toEqual({ id: "kinosaki-onsen-place-rvnd1oty16-e", name: "日和山海岸", readable: false });
+    expect(identOf("kinosaki-onsen", coast, "Hiyoriyama Coast")).toEqual({ id: "kinosaki-onsen-hiyoriyama-coast", name: "Hiyoriyama Coast (日和山海岸)", readable: true });
+    expect(identOf("kyoto", place("p1", "Kinkaku-ji", 35.04, 135.73), "Golden Pavilion")).toEqual({ id: "kyoto-kinkaku-ji", name: "Kinkaku-ji", readable: true });
+  });
+  it("is not added in code with a name the traveler cannot read", () => {
+    expect(sightActivity(coast, { id: "kinosaki-onsen", lat: 35.62, lng: 134.81 }, "2026-11-21T00:00:00.000Z")).toBeNull();
+    expect(sightActivity(place("p2", "Kinosaki Ropeway", 35.62, 134.8), { id: "kinosaki-onsen", lat: 35.62, lng: 134.81 }, "2026-11-21T00:00:00.000Z")?.id).toBe("kinosaki-onsen-kinosaki-ropeway");
   });
 });

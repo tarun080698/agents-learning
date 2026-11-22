@@ -7,7 +7,7 @@ import { LONG_EXIT_MIN, longExitNote } from "../../packages/engine/src/results";
 import { mealCost } from "../../packages/agents/src/food_scout/run";
 import { mergeDining, reachablePicks, tablesFor } from "../../packages/engine/src/algos/meals";
 import { allActivities } from "../../packages/engine/src/context";
-import { describeDay, requestedHints, solve, titleDay } from "../../packages/engine/src/days";
+import { carryOut, describeDay, planRebuilder, requestedOps, solve, titleDay } from "../../packages/engine/src/days";
 import { totalText, truthful } from "../../packages/engine/src/faults";
 import { loadState, type SolverHints } from "../../packages/engine/src/state";
 import { money } from "../../packages/engine/src/text";
@@ -54,26 +54,26 @@ export async function resolveDays(db: Db, journey: JourneyResult, o: { pool?: Ac
   const people = Math.max(1, view.trip.brief.travelers.adults + view.trip.brief.travelers.children);
   if (logistics && logistics.data.kind === "logistics") logistics.data = { ...logistics.data, items: logistics.data.items.map((i) => ({ ...i, detail: perHead(i.detail, i.category, i.cost ?? -1, people) })) };
 
-  // What the traveler asked of the days, read again in code against the plan they were looking at when they asked.
-  const t0 = Date.parse(journey.startedAt);
-  const extra: SolverHints = { energyBudgetByDay: {}, drop: [], pin: [], maxStops: {} };
+  // What the traveler asked of the days is carried out again the way the engine now does it: the plan is built with
+  // no request applied, then each request (in the order it was made) is read into operations and carried out with the
+  // engine's own carryOut and its own rebuild, alternatives and all. Nothing of the stored trip's old hints is reused.
+  const none: SolverHints = { energyBudgetByDay: {}, drop: [], pin: [] };
+  s.meta.daysHints = none;
+  let current = solve(s, route);
+  let sticky: SolverHints = none;
+  const acts = allActivities(s);
   for (const st of journey.steps) {
     if (st.kind !== "refine" || !/^days\b/.test(st.detail)) continue;
     const text = /"([\s\S]*)"/.exec(st.detail)?.[1] ?? st.detail;
-    const shown = view.feed.filter((c) => c.payload.type === "day_plan" && c.shownAt && Date.parse(c.shownAt) - t0 <= st.atMs + 500);
-    const card = shown[shown.length - 1];
-    const then = card && card.payload.type === "day_plan" ? card.payload.days : before;
-    const asked = requestedHints(text, then, allActivities(s));
-    Object.assign(extra.energyBudgetByDay, asked.energyBudgetByDay);
-    Object.assign(extra.maxStops ?? {}, asked.maxStops ?? {});
-    extra.drop.push(...asked.drop);
-    extra.pin.push(...asked.pin);
+    const ops = requestedOps(text, current.days, acts);
+    if (ops.length === 0) continue;
+    const run = carryOut(ops, current.days, acts, planRebuilder(s, route, current.days, current.unusedActivityIds, sticky));
+    sticky = { ...sticky, energyBudgetByDay: { ...sticky.energyBudgetByDay, ...run.hints.energyBudgetByDay }, maxStops: { ...(sticky.maxStops ?? {}), ...(run.hints.maxStops ?? {}) }, drop: [...new Set([...sticky.drop, ...run.hints.drop])].filter((id) => !run.hints.pin.some((p) => p.activityId === id)), pin: [...sticky.pin.filter((p) => !run.hints.pin.some((q) => q.activityId === p.activityId) && !run.hints.drop.includes(p.activityId)), ...run.hints.pin] };
+    const on = new Set(run.days.flatMap((d) => d.items.map((i) => i.activityId)).filter((x): x is string => !!x));
+    current = { days: run.days, unusedActivityIds: acts.map((a) => a.id).filter((id) => !on.has(id)) };
+    for (const u of run.unmet) console.log(`  not made: ${u.asked}: ${u.reason}`);
   }
-
-  // The same rule the engine now applies when the Composer answers: a request that names its days decides which days
-  // change load, so load figures stored for other days are set aside.
-  if (Object.keys(extra.energyBudgetByDay).length > 0) s.meta.daysHints = { ...s.meta.daysHints, energyBudgetByDay: {}, maxStops: {} };
-  const solved = solve(s, route, extra);
+  const solved = current;
   const dining = chosen(view, "dining");
   // A table picked for the old shape of a day, which the new shape cannot reach in the time it leaves, is dropped:
   // that meal goes back to being a plain "Lunch" until the Food Scout is asked again (the checks say which).

@@ -1,5 +1,6 @@
 import { flightCheckContext, modesFor } from "./flights";
 import type { Base, Brief, DaysData, FlightData, RouteData, SlotKind, StayData } from "@trip/protocol";
+import { sameMetro } from "@trip/knowledge";
 import { inputsHash } from "./algos";
 import { addDays, monthFromHint, todayIso } from "./dates";
 import { cancelTasks, isDecided, isExternal, isLocked, isSettled, removeSlot, resetSlot, retireCard, retireSlotCards } from "./ops";
@@ -8,9 +9,11 @@ import type { OptionRec, SlotRec, TripState } from "./state";
 export const STAY = "stay:";
 export const GETTING_THERE = "Getting there";
 /** True when this trip can sensibly be made some other way than flying (a train, a coach, the car, a ferry). */
-export function groundInPlay(brief: Brief, route: RouteData): boolean {
-  return modesFor(flightCheckContext(brief, route)).some((m) => m !== "flight");
+export function groundInPlay(brief: Brief, route: RouteData, said: string[] = []): boolean {
+  return modesFor(flightCheckContext(brief, route, said)).some((m) => m !== "flight");
 }
+/** What the traveler said, in any refine, about how they travel ("no flight legs", "by train"): read with the brief. */
+export const wishTexts = (s: TripState): string[] => [...(s.meta.slots.flights?.constraints ?? []), ...(s.meta.travelSaid ?? [])];
 export const kindOf = (slotId: string): SlotKind => (slotId.startsWith(STAY) ? "stay" : (slotId as SlotKind));
 export const staySlotId = (baseId: string): string => `${STAY}${baseId}`;
 
@@ -112,7 +115,10 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
     case "flights": {
       if (!brief.dates.start || !brief.dates.end || !(brief.origin?.airport || brief.origin?.city)) return null;
       const g = s.meta.slots[slotId]?.guard ?? [];
-      return { entry: route.entryAirport, exit: route.exitAirport, origin: brief.origin, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, level: brief.budget.level, c, ...(g.length > 0 ? { g } : {}) };
+      // What the traveler said about how they travel is part of what the search is for: a "no flights" changes it.
+      const ctx = flightCheckContext(brief, route, wishTexts(s));
+      const w = ctx.wish?.noFly || ctx.wish?.wanted || ctx.noCar ? { noFly: !!ctx.wish?.noFly, wanted: ctx.wish?.wanted ?? null, noCar: !!ctx.noCar } : null;
+      return { entry: route.entryAirport, exit: route.exitAirport, origin: brief.origin, start: brief.dates.start, end: brief.dates.end, travelers: brief.travelers, level: brief.budget.level, c, ...(g.length > 0 ? { g } : {}), ...(w ? { w, said: (s.meta.travelSaid ?? []).length } : {}) };
     }
     case "stay": {
       const w = stayWindow(brief, route, slotId.slice(STAY.length));
@@ -124,7 +130,18 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
     }
     case "logistics": {
       if (!brief.dates.start || !brief.destination) return null;
-      return { route: routeKey(route), destination: brief.destination.query.trim().toLowerCase(), start: brief.dates.start, end: brief.dates.end, passport: brief.passportCountry, c };
+      // The checklist is written for the way the traveler goes. Where that may not be a flight it waits until the way
+      // is chosen (a checklist for the wrong way of travelling is worse than a later one); a way that differs from the
+      // one it was written for means it is written again.
+      const fl = s.slot("flights");
+      const settled = !fl || isSettled(fl) || fl.status === "failed";
+      if (!settled && groundInPlay(brief, route, wishTexts(s))) return null;
+      const picked = asFlights(chosenOption(s, "flights"));
+      const up = (x: string): string => x.trim().toUpperCase();
+      const legKey = (leg: FlightData["outbound"], code: string, station: string | null | undefined, routeCode: string): string =>
+        (leg.mode ?? "flight") === "flight" ? (up(code) === up(routeCode) || sameMetro(up(code), up(routeCode)) ? "air" : `air:${up(code)}`) : `${leg.mode}:${(station ?? "").trim().toLowerCase()}`;
+      const way = picked ? `${legKey(picked.outbound, picked.outbound.to, picked.outbound.toStation, route.entryAirport)}|${legKey(picked.inbound, picked.inbound.from, picked.inbound.fromStation, route.exitAirport)}` : settled && fl && fl.status !== "decided" && fl.status !== "locked" ? "none" : "air|air";
+      return { route: routeKey(route), destination: brief.destination.query.trim().toLowerCase(), start: brief.dates.start, end: brief.dates.end, passport: brief.passportCountry, c, ...(way !== "air|air" ? { way } : {}) };
     }
     case "days": {
       if (!brief.dates.start) return null;
@@ -146,7 +163,8 @@ export function slotInputs(s: TripState, slotId: string, brief: Brief = s.trip.b
         const o = likelyOption(s, "flights");
         if (!o) return null;
         // Only the landing and take-off shape the first and last day: a new origin with the same times changes nothing here.
-        flights = o.data.kind === "flights" ? `${o.data.outbound.to}@${o.data.outbound.arriveLocal ?? "?"}|${o.data.inbound.from}@${o.data.inbound.departLocal ?? "?"}` : o.id;
+        const station = (leg: FlightData["outbound"], name: string | null | undefined): string => ((leg.mode ?? "flight") === "flight" ? "" : `/${leg.mode}:${(name ?? "").trim().toLowerCase()}`);
+        flights = o.data.kind === "flights" ? `${o.data.outbound.to}${station(o.data.outbound, o.data.outbound.toStation)}@${o.data.outbound.arriveLocal ?? "?"}|${o.data.inbound.from}${station(o.data.inbound, o.data.inbound.fromStation)}@${o.data.inbound.departLocal ?? "?"}` : o.id;
       }
       return {
         route: routeKey(route), start: brief.dates.start, pace: brief.pace ?? "moderate", travelers: brief.travelers, activities: pool.key, stays, flights,
@@ -283,7 +301,7 @@ export function reconcile(s: TripState): void {
   const getting = s.slot("flights");
   if (getting && R) {
     const picked = asFlights(likelyOption(s, "flights"));
-    const ground = groundInPlay(s.trip.brief, R.data) || (!!picked && ((picked.outbound.mode ?? "flight") !== "flight" || (picked.inbound.mode ?? "flight") !== "flight"));
+    const ground = groundInPlay(s.trip.brief, R.data, wishTexts(s)) || (!!picked && ((picked.outbound.mode ?? "flight") !== "flight" || (picked.inbound.mode ?? "flight") !== "flight"));
     const label = ground ? GETTING_THERE : "Flights";
     if (s.slotMeta("flights").label !== label) { s.slotMeta("flights").label = label; getting.label = label; }
   }

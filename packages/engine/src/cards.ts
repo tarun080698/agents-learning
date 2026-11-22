@@ -71,7 +71,7 @@ export function buildDayPlanCard(s: TripState, option: OptionRec, findings: Find
   const n = option.data.days.length;
   return emitCard(
     s,
-    { type: "day_plan", title: `Your ${plural(n, "day")}`, slotId: "days", optionId: option.id, days: option.data.days, findings, accepted: state === "answered", ...(reopened ? { reopened } : {}) },
+    { type: "day_plan", title: `Your ${plural(n, "day")}`, slotId: "days", optionId: option.id, days: option.data.days, findings, accepted: state === "answered", ...(reopened ? { reopened } : {}), ...((s.meta.unmet ?? []).some((u) => !u.acknowledged) ? { unmet: (s.meta.unmet ?? []).filter((u) => !u.acknowledged) } : {}) },
     { slotId: "days", state, meta, score: { readiness: 1, leverage: LEVERAGE.days } },
   );
 }
@@ -94,6 +94,18 @@ export function buildReviewCard(s: TripState, given: Finding[]): CardRec {
   const findings = [...planFaults(s), ...given.filter((f) => !f.id.startsWith(FAULT))];
   const canLock = !findings.some((f) => f.severity === "blocker");
   return emitCard(s, { type: "review", findings, budget: currentBudget(s), canLock }, { slotId: "review", score: { readiness: 1, leverage: LEVERAGE.review, urgency: 1 } });
+}
+
+/**
+ * The review card on screen always says what is true now: its findings from code are worked out again whenever the
+ * trip changes (an unmet change acknowledged, a checklist rewritten), and so is whether the plan may lock.
+ */
+export function refreshReview(s: TripState): void {
+  const card = s.cards.find((c) => c.payload.type === "review" && (c.state === "shown" || c.state === "candidate"));
+  if (!card || card.payload.type !== "review" || card.payload.locked) return;
+  const findings = [...planFaults(s), ...card.payload.findings.filter((f) => !f.id.startsWith(FAULT))];
+  card.payload.findings = findings;
+  card.payload.canLock = !findings.some((f) => f.severity === "blocker");
 }
 
 /** Rebuilds the pending card of a slot from what it currently holds (reopen, undo of a waive, ...). */

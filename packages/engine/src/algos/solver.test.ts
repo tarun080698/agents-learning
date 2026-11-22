@@ -343,7 +343,7 @@ describe("solveDays: hints and edge cases", () => {
     const cooking = find("cooking");
     expect(cooking).toBeDefined();
     expect(cooking?.d.items.some((i) => i.id.endsWith("-lunch"))).toBe(false);
-    expect(cooking?.i.note).toContain("Includes the meal");
+    expect(cooking?.i.note).toContain("Lunch is part of the class");
     const sunrise = find("dawn");
     if (sunrise) expect(sunrise.d.index).not.toBe(r.days.length - 1);
     if (sunrise) expect(sunrise.d.index).not.toBe(0);

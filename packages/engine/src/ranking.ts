@@ -1,7 +1,9 @@
-import type { OptionData, OptionRole } from "@trip/protocol";
+import { doorToDoorOverheadHours, modeOf } from "@trip/knowledge";
+import type { Brief, OptionData, OptionRole } from "@trip/protocol";
 import { algos } from "./algos";
 import { buildOptionsCard } from "./cards";
 import type { Ranked } from "./contracts";
+import { tripModes } from "./journey";
 import { cardForSlot } from "./ops";
 import { kindOf, workingRoute, STAY } from "./slots";
 import type { TripState } from "./state";
@@ -106,7 +108,11 @@ export function rerankPending(s: TripState): string[] {
     if (card && card.state !== "candidate") continue;
     const open = s.optionsOf(slot.slotId).filter((o) => o.status === "proposed");
     if (open.length < 2) continue;
-    const ranked = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, open.map((o) => ({ id: o.id, title: o.title, data: o.data })))), open);
+    const scored = honestRoles(normalizeRoles(rankSlot(s, slot.slotId, open.map((o) => ({ id: o.id, title: o.title, data: o.data })))), open);
+    // Getting there keeps its order of ways (the train before the plane where that is the sensible way, and never what
+    // the traveler ruled out) however the taste moved: the same rule as when the options first came in.
+    const R = slot.kind === "flights" ? workingRoute(s) : null;
+    const ranked = R ? modeRoles(scored, open, tripModes(s, R.data), s.trip.brief) : scored;
     if (ranked.length === 0) continue;
     const before = open.map((o) => `${o.id}:${o.role ?? ""}`).join("|");
     for (const o of open) {
@@ -129,3 +135,29 @@ export function rerankPending(s: TripState): string[] {
   if (changed.length > 0) s.event("options.reranked", { slotIds: changed, reason: "taste" });
   return changed;
 }
+
+/**
+ * Roles when getting there is not only by air. The best fit is the best-scored option of the most sensible way for
+ * this pair (the train before the plane from New York to Boston); the best value is the cheapest for the whole party
+ * among the rest, when it really is cheaper (one car for four, the coach for one); the wildcard is the fastest door
+ * to door of what is left, by a different way. With only flights on the table the ranking stands as it is.
+ */
+export function modeRoles(ranked: Ranked[], cands: { id: string; data: OptionData }[], modes: string[], brief: Brief): Ranked[] {
+  const data = new Map(cands.flatMap((c) => (c.data.kind === "flights" ? [[c.id, c.data] as const] : [])));
+  const modeOfId = (id: string): string => modeOf(data.get(id)?.outbound);
+  if (!ranked.some((r) => modeOfId(r.id) !== "flight")) return ranked;
+  const people = Math.max(1, brief.travelers.adults + brief.travelers.children);
+  const total = (id: string): number => { const d = data.get(id); return d ? (d.price.basis === "per_person" ? d.price.amount * people : d.price.amount) : Number.POSITIVE_INFINITY; };
+  const door = (id: string): number => { const d = data.get(id); return d && d.outbound.durationHours != null ? d.outbound.durationHours + doorToDoorOverheadHours(modeOf(d.outbound)) : Number.POSITIVE_INFINITY; };
+  const first = modes.find((m) => ranked.some((r) => modeOfId(r.id) === m));
+  const fit = ranked.find((r) => modeOfId(r.id) === first) ?? ranked[0];
+  if (!fit) return ranked;
+  const rest = ranked.filter((r) => r.id !== fit.id);
+  const value = [...rest].filter((r) => total(r.id) < total(fit.id) * 0.97).sort((a, b) => total(a.id) - total(b.id) || b.scores.total - a.scores.total)[0];
+  const left = rest.filter((r) => r.id !== value?.id);
+  const other = left.filter((r) => modeOfId(r.id) !== modeOfId(fit.id) && modeOfId(r.id) !== (value ? modeOfId(value.id) : ""));
+  const wild = [...(other.length > 0 ? other : left)].sort((a, b) => door(a.id) - door(b.id) || b.scores.total - a.scores.total)[0];
+  const role = (r: Ranked): Ranked["role"] => (r.id === fit.id ? "best_fit" : r.id === value?.id ? "best_value" : r.id === wild?.id ? "wildcard" : null);
+  return [fit, ...(value ? [value] : []), ...(wild ? [wild] : []), ...ranked.filter((r) => r.id !== fit.id && r.id !== value?.id && r.id !== wild?.id)].map((r) => ({ ...r, role: role(r) }));
+}
+

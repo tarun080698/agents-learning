@@ -1,14 +1,16 @@
 import { currentBudget } from "./cards";
 import { overBudgetGate, savingsText } from "./faults";
 import { Action } from "@trip/protocol";
-import type { ActionType, Assumption, Brief, ImpactPreview } from "@trip/protocol";
+import type { ActionType, Assumption, Brief, ImpactPreview, RefineOp } from "@trip/protocol";
 import { algos, inputsHash } from "./algos";
 import { resolveOrigin } from "./airports";
 import { markBooked, removeBooking, resolveBooking, submitBooking } from "./booking";
 import { BUDGET_Q, applyBrief, budgetPatch, changedFields, mergeBrief, parseBudgetAnswer, withoutDisplay } from "./brief";
 import { rebuildSlotCard } from "./cards";
 import { allActivities, composerIn, conciergeIn, curatorIn } from "./context";
-import { requestedHints } from "./days";
+import { UNMET, acknowledgeUnmet, dropUnmet, opsOfFixes, requestedHints } from "./days";
+import { wayBreaksWish } from "./journey";
+import { travelWishOf } from "@trip/knowledge";
 import { defaultStartForMonth, fmtDay, fmtRange, monthLabel, parseDatesAnswer, todayIso } from "./dates";
 import { EngineError } from "./errors";
 import { answerDebrief, archiveTrip, startDebrief } from "./lifecycle";
@@ -473,7 +475,11 @@ function onRefine(s: TripState, a: Of<"refine">): void {
   const text = a.text.trim();
   if (!text) throw new EngineError("invalid_refine", "Tell me what to change.");
   if (slot.kind === "brief" || slot.kind === "review") throw new EngineError("bad_slot", "That cannot be refined. Change the brief instead.");
-  if (slot.kind === "days") return refineDays(s, slot, text, a.dayIndex ?? null);
+  // What a refine says about how the traveler travels ("no flight legs", "by train") is a rule for getting there,
+  // whichever card it was typed on: it is kept with the brief and the journey is looked at again under it.
+  const rest = noteTravelWish(s, slot, text);
+  if (rest === null) return;
+  if (slot.kind === "days") return refineDays(s, slot, rest, a.dayIndex ?? null, a.ops ?? null);
   // "Closer" and "cheaper" mean closer and cheaper than the pick that was on the table: the search is told what that was.
   const card = cardForSlot(s, slot.slotId);
   const pick = s.option(slot.decision?.optionId) ?? (card?.payload.type === "options" ? s.option(card.payload.pickId) : undefined);
@@ -520,8 +526,42 @@ const SHARP: Partial<Record<SlotRec["kind"], { ask: string; chips: { value: stri
   ] },
 };
 
+/**
+ * Takes what a refine says about the way of travelling out of it and makes it a rule: "flying" joins the brief's
+ * avoid list, the words are kept for the journey search, and a journey already chosen that breaks the rule is put
+ * back on the table (researched again without flights). Returns the rest of the request for the slot it was typed
+ * on, or null when the request was only about travelling and has been dealt with.
+ */
+function noteTravelWish(s: TripState, slot: SlotRec, text: string): string | null {
+  if (slot.kind === "flights") {
+    // On the journey card itself the words are already a constraint of the search; "no flights" also joins the brief.
+    if (travelWishOf(text).noFly && !s.trip.brief.hard.avoid.some((x) => /^fly/i.test(x))) s.trip.brief = { ...s.trip.brief, hard: { ...s.trip.brief.hard, avoid: [...s.trip.brief.hard.avoid, "flying"] } };
+    return text;
+  }
+  const clauses = text.split(/;\s*|\n+|(?<=[.!?])\s+/).map((c) => c.trim()).filter(Boolean);
+  const about = clauses.filter((c) => { const w = travelWishOf(c); return w.noFly || w.wanted !== null; });
+  if (about.length === 0) return text;
+  const wish = travelWishOf(about.join(". "));
+  s.meta.travelSaid = [...(s.meta.travelSaid ?? []), ...about].slice(-6);
+  if (wish.noFly && !s.trip.brief.hard.avoid.some((x) => /^fly/i.test(x))) s.trip.brief = { ...s.trip.brief, hard: { ...s.trip.brief.hard, avoid: [...s.trip.brief.hard.avoid, "flying"] } };
+  s.event("brief.updated", { fields: ["travel"], noFly: wish.noFly, wanted: wish.wanted, from: "refine" });
+  const getting = s.slot("flights");
+  if (getting && !isLocked(s)) {
+    const broken = wayBreaksWish(s);
+    const open = getting.status === "waived" || getting.status === "failed" || (isDecided(getting) && broken !== null) || (!isDecided(getting) && getting.status !== "empty");
+    if (open) {
+      s.slotMeta("flights").guard = [];
+      resetSlot(s, getting, { remove: false });
+      say(s, wish.noFly ? "No flying, understood: I'm looking at the ways to get there by land, and the days will follow whichever you pick." : `Understood: I'm looking at getting there by ${wish.wanted ?? "that way"}, and the days will follow.`);
+      s.event("slot.refined", { slotId: "flights", text: about.join("; "), auto: true });
+    }
+  }
+  const rest = clauses.filter((c) => !about.includes(c)).join("; ");
+  return rest.trim() ? rest : null;
+}
+
 /** Days are refined in place: the Composer gets the current plan and (optionally) the one day that may change. */
-function refineDays(s: TripState, slot: SlotRec, text: string, dayIndex: number | null): void {
+function refineDays(s: TripState, slot: SlotRec, text: string, dayIndex: number | null, given: RefineOp[] | null = null): void {
   const R = workingRoute(s);
   const cur = chosenOption(s, "days") ?? s.optionsOf("days").filter((o) => o.status === "proposed").pop() ?? null;
   if (!R || !cur || cur.data.kind !== "days" || s.meta.days == null) throw new EngineError("not_ready", "The day plan is not ready to refine yet.");
@@ -545,7 +585,10 @@ function refineDays(s: TripState, slot: SlotRec, text: string, dayIndex: number 
   slot.status = "researching";
   slot.inputsHash = hash;
   s.meta.history = s.meta.history.filter((h) => h.slotId !== "days");
-  s.meta.days = { hash, schedule: cur.data.days, unused: cur.data.unusedActivityIds, refine: { text, dayIndex }, base: cur.data.days };
+  // A request that is word for word one or more fix buttons carries the operations those buttons were made from.
+  const ops = given && given.length > 0 ? given : opsOfFixes(s, text);
+  dropUnmet(s);
+  s.meta.days = { hash, schedule: cur.data.days, unused: cur.data.unusedActivityIds, refine: { text, dayIndex, ...(ops ? { ops } : {}) }, base: cur.data.days };
   s.event("slot.refined", { slotId: "days", text, dayIndex });
   // Something asked for by name that is not among what was researched is looked up first (one search for one base,
   // no model call); the refine carries on when the answer is back, found or not.
@@ -605,6 +648,24 @@ function onNoticeChoice(s: TripState, a: Of<"notice_choice">): void {
   if (card.payload.choice != null) throw new EngineError("card_closed", "That was already answered.");
   card.payload.choice = a.choice;
   card.state = "answered";
+  // "Keep the plan as it is" on what could not be done: the traveler has seen it, so it no longer holds up the lock.
+  const key = card.meta.key ?? "";
+  if (key.startsWith(UNMET)) acknowledgeUnmet(s, key.slice(UNMET.length).split(",").filter(Boolean));
+  const clash = card.meta.clash;
+  if (clash) {
+    if (a.choice === "skip") {
+      const d = s.meta.discovery.accepted.find((x) => x.id === clash.discoveryId);
+      s.meta.discovery.accepted = s.meta.discovery.accepted.filter((x) => x.id !== clash.discoveryId);
+      if (d && !(s.meta.discovery.declined ?? []).some((x) => x.id === d.id)) s.meta.discovery.declined = [...(s.meta.discovery.declined ?? []), { id: d.id, title: d.title }];
+      s.meta.findClash = { ...(s.meta.findClash ?? {}), [clash.discoveryId]: "skipped" };
+      s.event("discovery.declined", { discoveryId: clash.discoveryId, reason: "clash" });
+    } else {
+      const meta = s.slotMeta("flights");
+      if (clash.returnNotBefore) meta.returnNotBefore = clash.returnNotBefore;
+      if (clash.arriveNotAfter) meta.arriveNotAfter = clash.arriveNotAfter;
+      s.meta.findClash = { ...(s.meta.findClash ?? {}), [clash.discoveryId]: "asked" };
+    }
+  }
   const follow = card.meta.actions?.[a.choice];
   if (follow != null) applyInternal(s, follow, "notice");
 }

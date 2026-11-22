@@ -4,6 +4,8 @@ import { AIRPORTS } from "./airports";
 import { mergeDining } from "./algos/meals";
 import { planTables, truthful } from "./faults";
 import { bookables, bookingPending, bookingProgress, bookingsView } from "./booking";
+import { wayOf } from "./journey";
+import type { Way } from "@trip/protocol";
 import { BUDGET_Q, budgetChipLabel, budgetQuestion } from "./brief";
 import { currentBudget } from "./cards";
 import { isLockedStatus, lifecycleStatus, statusFor, tripEnd } from "./lifecycle";
@@ -178,6 +180,8 @@ export function buildView(s: TripState): TripView {
     map: mapFeatures(s),
     progress: { ...progress, estSecondsLeft: isLocked(s) ? 0 : remaining * 30 },
     mock: s.meta.mock ?? isMock(),
+    ...(wayOf(s) ? { way: wayOf(s) as Way } : {}),
+    ...((s.meta.unmet ?? []).some((u) => !u.acknowledged) ? { unmet: (s.meta.unmet ?? []).filter((u) => !u.acknowledged) } : {}),
     ...afterPlan(s, status),
   };
 }

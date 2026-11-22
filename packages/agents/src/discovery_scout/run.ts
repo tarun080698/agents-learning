@@ -7,6 +7,7 @@ import { resolvePack } from "../shared/pack";
 import { slug } from "../shared/text";
 import { PlaceRegistry, placesSearchTool } from "../shared/tools";
 import { SourceLedger, WireSource, WireTags, toTraitTags } from "../shared/wire";
+import { dayIndexOf, eventDate } from "./dated";
 import { SYSTEM } from "./prompt";
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -16,6 +17,7 @@ const Wire = z.object({
     bestTime: z.enum(["sunrise", "morning", "midday", "afternoon", "sunset", "evening", "any"]), durationMin: z.number(), priceUsd: z.number(), placeId: z.string(),
     startsAt: z.string().describe('"HH:MM" local time it starts or opens when it happens at a set time (a parade, a show, a market night), else ""'),
     endsAt: z.string().describe('"HH:MM" local time it ends or closes, else ""'),
+    date: z.string().describe('ISO date (YYYY-MM-DD), copied from the calendar, when it happens on one date of the trip only (a concert, a parade, a one-day festival). "" for anything nightly, daily, weekly or on all through the stay.'),
     traitTags: WireTags, sources: z.array(WireSource),
   })),
 });
@@ -28,6 +30,7 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
   const ledger = new SourceLedger(ctx.now);
   const start = isIsoDate(brief.dates.start) ? brief.dates.start : null;
   const totalDays = route.bases.reduce((n, b) => n + b.nights, 0) + 1;
+  const tripEnd = start ? addDays(start, totalDays - 1) : null;
   const inRoute = (pack?.experiences ?? []).filter((e) => baseIds.has(e.baseId));
   if (pack) ledger.allow([...pack.sources, ...inRoute.flatMap((e) => e.sources)].map((s) => s.url));
   ctx.note("looking for what is on around your dates");
@@ -72,14 +75,18 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
         const packMatch = inRoute.find((e) => slug(e.name) === slug(d.title) || d.id.includes(e.id));
         const id = (d.id.startsWith("discovery-") ? slug(d.id) : `discovery-${slug(d.id || d.title)}`) || `discovery-${slug(d.title)}`;
         if (ids.has(id)) continue;
+        // A dated event carries its date, read in code: it is planned on that day or not at all.
+        const when = eventDate({ title: d.title, detail: d.detail, date: d.date, suggestedDayIndex: d.suggestedDayIndex }, { start, end: tripEnd });
+        if (when.outside) continue;
         ids.add(id);
         discoveries.push({
           id, title: d.title.trim(), detail: d.detail.trim(), image: place?.photoRefs[0] ? photoUrl(place.photoRefs[0]) : packMatch?.photos[0] ?? null,
-          baseId: d.baseId, suggestedDayIndex: Math.min(Math.max(0, Math.round(d.suggestedDayIndex)), totalDays - 1), bestTime: d.bestTime, durationMin: Math.max(10, Math.round(d.durationMin)),
+          baseId: d.baseId, suggestedDayIndex: when.date && start ? dayIndexOf(when.date, start) : Math.min(Math.max(0, Math.round(d.suggestedDayIndex)), totalDays - 1), bestTime: d.bestTime, durationMin: Math.max(10, Math.round(d.durationMin)),
           location: place ? { lat: place.lat, lng: place.lng } : packMatch ? { lat: packMatch.lat, lng: packMatch.lng } : null,
           price: d.priceUsd >= 0 ? { amount: Math.round(d.priceUsd * 100) / 100, currency: "USD", basis: "per_person", freshness: "estimate", checkedAt: ctx.now } : null,
           traitTags: toTraitTags(d.traitTags), sources,
           // A timed event is scheduled when it happens, not whenever the morning is free.
+          date: when.date,
           openHours: HHMM.test(d.startsAt) && HHMM.test(d.endsAt) && d.endsAt > d.startsAt ? { open: d.startsAt, close: d.endsAt } : null,
         });
       }

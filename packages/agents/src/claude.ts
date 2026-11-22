@@ -194,7 +194,15 @@ function issuesOf(error: z.ZodError): string {
   return error.issues.slice(0, 12).map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
 }
 
-type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
+type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; tools?: boolean; final?: boolean };
+
+/**
+ * Thrown by an agent's `toOutput` when the answer can only be put right by using a tool (it cites nothing because it
+ * never searched). The repair turn then leaves the tools available instead of forbidding them.
+ */
+export class NeedsToolsError extends Error {}
+/** Thrown by `toOutput` when another turn cannot help: the run ends at once and the agent decides what to do with what it has. */
+export class FinalOutputError extends Error {}
 
 /** Parses the model's JSON, applies the wire schema, converts to the protocol shape and validates with AGENT_IO[agent].out. */
 function parseOutput<A extends AgentId, W extends z.ZodType>(agent: A, message: BetaMessage, wire: W, toOutput: (data: z.infer<W>) => unknown, partial = false): Parsed<AgentOutput<A>> {
@@ -213,7 +221,7 @@ function parseOutput<A extends AgentId, W extends z.ZodType>(agent: A, message: 
   try {
     converted = toOutput(wired.data);
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: error instanceof Error ? error.message : String(error), tools: error instanceof NeedsToolsError, final: error instanceof FinalOutputError };
   }
   // A step inside an agent's run (its answer is not the agent's output yet) is checked by its own wire schema only.
   if (partial) return { ok: true, value: converted as AgentOutput<A> };
@@ -396,11 +404,12 @@ export async function agentLoop<A extends AgentId, W extends z.ZodType>(o: Agent
 
     const parsed = parseOutput(o.agent, message, o.wire, o.toOutput);
     if (parsed.ok) return parsed.value;
-    if (repaired) throw new AgentOutputError(o.agent, parsed.error.slice(0, 600));
+    if (repaired || parsed.final) throw new AgentOutputError(o.agent, parsed.error.slice(0, 600));
     repaired = true;
     if (process.env.AGENT_DEBUG) console.error(`[${o.agent}] repair: ${parsed.error.slice(0, 500)}`);
-    o.run.note("fixing the format of the answer");
-    messages.push({ role: "user", content: `${REPAIR(parsed.error)} Do not call tools.` });
+    o.run.note(parsed.tools ? "looking it up before answering" : "fixing the format of the answer");
+    // An answer that failed for want of research gets its tools back for one round; any other repair is format only.
+    messages.push({ role: "user", content: parsed.tools ? `Your answer failed validation:\n${parsed.error}` : `${REPAIR(parsed.error)} Do not call tools.` });
   }
   throw new AgentOutputError(o.agent, "no final answer within the turn limit");
 }

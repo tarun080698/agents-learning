@@ -53,6 +53,8 @@ try {
   };
 
   const steps: string[] = [];
+
+  const fixed = new Set<string>();
   const deadline = Date.now() + 60_000;
   let v = await view();
   while (Date.now() < deadline && v.trip.status !== "ready") {
@@ -100,7 +102,16 @@ try {
       }
       await act({ type: "accept", cardId: card.id });
     } else if (p.type === "review") {
-      if (!p.canLock) throw new Error(`review has blockers: ${p.findings.filter((f) => f.severity === "blocker").map((f) => f.title).join("; ")}`);
+      if (!p.canLock) {
+        // What stops the lock comes with its fix: take it once, as a traveler would tap it, and look again.
+        const blockers = p.findings.filter((f) => f.severity === "blocker");
+        const fixable = blockers.find((f) => f.fix && !fixed.has(f.id));
+        if (!fixable?.fix) throw new Error(`review has blockers: ${blockers.map((f) => `${f.title} (${f.detail.slice(0, 300)})`).join("; ")}`);
+        fixed.add(fixable.id);
+        steps.push(`review blocker "${fixable.title}": ${fixable.detail.slice(0, 200)} -> fix "${fixable.fix.instruction}"`);
+        await act({ type: "refine", slotId: fixable.slotId, text: fixable.fix.instruction, ...(fixable.fix.ops ? { ops: fixable.fix.ops } : {}) });
+        continue;
+      }
       steps.push(`review: ${p.findings.map((f) => `[${f.severity}] ${f.title}`).join("; ") || "no findings"}`);
       await act({ type: "lock" });
     } else if (p.type === "gate") {

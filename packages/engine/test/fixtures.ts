@@ -318,12 +318,19 @@ export function critic(input: AgentInput<"critic">, o: { blocker?: boolean } = {
 export function foodScout(input: AgentInput<"food_scout">): AgentOutput<"food_scout"> {
   const NAMES = ["Banh mi counter", "Cao lau house", "Riverside grill", "White rose kitchen", "Mi quang stall", "Seafood shack", "Market pho", "Garden cafe"];
   const picks: AgentOutput<"food_scout">["picks"] = [];
-  for (const d of input.days.slice(0, 4)) {
+  for (const d of input.days) {
     for (const meal of ["lunch", "dinner"] as const) {
+      // The first four days always get both; after that a table for each lunch or dinner the day really has.
+      if (d.index >= 4 && !d.items.some((x) => x.type === "meal" && x.title.toLowerCase().startsWith(meal))) continue;
       const i = picks.length;
+      // A table by where that meal is eaten: next to the stop just before it on the day (the stay, when nothing is).
+      const at = d.items.findIndex((x) => x.type === "meal" && x.title.toLowerCase().startsWith(meal));
+      const near = (at >= 0 ? d.items.slice(0, at).reverse() : [...d.items].reverse()).find((x) => x.lat != null && x.lng != null && x.type !== "arrival");
+      const base = input.route.bases.find((b) => b.id === d.baseId);
+      const here = near && near.lat != null && near.lng != null ? { lat: near.lat, lng: near.lng } : base && (base.lat !== 0 || base.lng !== 0) ? { lat: base.lat, lng: base.lng } : { lat: 15.877, lng: 108.327 };
       picks.push({
         id: `eat-${d.index}-${meal}`, dayIndex: d.index, meal, name: NAMES[i % NAMES.length] ?? "Local spot", placeId: null,
-        lat: 15.877 + i * 0.001, lng: 108.327 + i * 0.001, dish: meal === "lunch" ? "Banh mi" : "Cao lau", why: "On that day's route",
+        lat: here.lat + 0.0005 + i * 0.0001, lng: here.lng + 0.0005 + i * 0.0001, dish: meal === "lunch" ? "Banh mi" : "Cao lau", why: "On that day's route",
         priceLevel: "$", estCost: meal === "lunch" ? 6 : 14, needsBooking: i === 3 || i === 5, rating: 4.5, photos: [], sources: [src(`eat-${i}`, NAMES[i % NAMES.length] ?? "Local spot")],
       });
     }
