@@ -17,7 +17,14 @@ import { Photo } from "../ui/Photo";
 import { BookedMark, FlightSummary, StaySummary } from "./DossierView";
 
 /** The public, read-only telling of a locked trip: a cover, the shape, then one chapter per day. */
-export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; mapMode?: "auto" | "static" }) {
+export function Storyboard({ dossier, mapMode = "auto", showCover = true, showClosing = true, embedded = false }: {
+  dossier: Dossier; mapMode?: "auto" | "static";
+  /** The public trip page draws its own cover and cost card around the plan, and turns these two off. */
+  showCover?: boolean; showClosing?: boolean;
+  /** Inside a page that has its own main landmark: the plan is a section of it, not a second main. */
+  embedded?: boolean;
+}) {
+  const Main = embedded ? "div" : "main";
   const model = useMemo(() => readDossier(dossier), [dossier]);
   const features = useMemo(() => dossierMap(model), [model]);
   const [highlight, setHighlight] = useState<Highlight>({});
@@ -38,7 +45,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
   return (
     <MoneyProvider base={dossier.budget.currency} display={dossier.budget.display}>
     <div data-testid="storyboard">
-      <header className="relative isolate flex min-h-[min(78dvh,760px)] flex-col justify-between overflow-hidden text-white">
+      {showCover ? <header className="relative isolate flex min-h-[min(78dvh,760px)] flex-col justify-between overflow-hidden text-white">
         <Photo src={cover} alt="" seed={dossier.title} kind="trip" bare eager className="absolute inset-0 -z-10" />
         <div className="absolute inset-0 -z-10 bg-gradient-to-t from-black/80 via-black/25 to-black/35" aria-hidden />
         <div className="mx-auto flex w-full max-w-[1080px] items-center justify-between px-5 py-5 desk:px-8">
@@ -59,9 +66,9 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
             </ol>
           ) : null}
         </div>
-      </header>
+      </header> : null}
 
-      <main className="mx-auto max-w-[1080px] px-5 desk:px-8">
+      <Main className="mx-auto max-w-[1080px] px-5 desk:px-8">
         {model.route ? (
           <section className="grid gap-6 border-b border-line py-10 desk:grid-cols-[1fr_1.1fr] desk:py-14" aria-label="The shape of the trip">
             <div>
@@ -119,7 +126,7 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
           </section>
         ) : null}
 
-        <section className="flex flex-col items-start justify-between gap-6 border-t border-line py-10 desk:flex-row desk:items-end desk:py-14">
+        {showClosing ? <section className="flex flex-col items-start justify-between gap-6 border-t border-line py-10 desk:flex-row desk:items-end desk:py-14">
           <div>
             <div className="eyebrow mb-2">All in</div>
             <div className="font-display text-[64px] leading-none tnum desk:text-[84px]" data-testid="share-total">{total.primary}</div>
@@ -127,8 +134,8 @@ export function Storyboard({ dossier, mapMode = "auto" }: { dossier: Dossier; ma
             <p className="mt-2 text-[14px] text-ink-3">{dossier.budget.lines.map((l) => l.label.split(" · ")[0]).filter((v, i, a) => a.indexOf(v) === i).join(" · ")}</p>
           </div>
           <Link href="/" className="inline-flex h-12 items-center gap-2 rounded-full bg-accent px-6 text-[15px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]">Plan your own in five minutes <ArrowRight size={16} aria-hidden /></Link>
-        </section>
-      </main>
+        </section> : null}
+      </Main>
     </div>
     </MoneyProvider>
   );

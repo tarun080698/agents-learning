@@ -9,8 +9,9 @@ export function json<T>(data: T, init: { status?: number; headers?: Record<strin
   });
 }
 
-export function fail(status: number, error: string): NextResponse {
-  return json({ ok: false, error }, { status });
+/** `{ ok: false, error }`, plus a machine `code` when the client needs to tell one refusal from another. */
+export function fail(status: number, error: string, code?: string): NextResponse {
+  return json(code ? { ok: false, error, code } : { ok: false, error }, { status });
 }
 
 export function handleError(err: unknown): NextResponse {

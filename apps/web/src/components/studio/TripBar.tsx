@@ -2,7 +2,7 @@
 
 import type { TripView } from "@trip/protocol";
 import { FlaskConical, LayoutList, MapPin, Pencil, Plane } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { budgetChoices } from "@/lib/brief";
 import { cityOf, groundInPlay } from "@/lib/travel";
 import { cn } from "@/lib/cn";
@@ -73,7 +73,8 @@ function DemoBadge() {
   );
 }
 
-export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: () => void }) {
+/** `extra`: an optional control before the board button (the trip page puts "Plan together" there). */
+export function TripBar({ view, onOpenBoard, extra }: { view: TripView; onOpenBoard: () => void; extra?: ReactNode }) {
   const elapsed = useElapsed(view);
   const { act, scrollToSlot } = useStudio();
   const m = useMoney();
@@ -198,6 +199,7 @@ export function TripBar({ view, onOpenBoard }: { view: TripView; onOpenBoard: ()
       </div>
 
       <CrewStrip crew={view.crew} />
+      {extra}
 
       <button type="button" onClick={onOpenBoard} aria-label="Open the trip board" className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface text-ink-2 desk:hidden" data-testid="open-board">
         <LayoutList size={16} />

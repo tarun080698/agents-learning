@@ -8,7 +8,17 @@ const display = Instrument_Serif({ subsets: ["latin"], weight: "400", style: ["n
 const text = Hanken_Grotesk({ subsets: ["latin", "vietnamese"], variable: "--font-text-face", display: "swap" });
 const mono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-mono-face", display: "swap" });
 
+// Absolute links in previews (og:image and friends). APP_URL is the production address; locally, the dev server.
+const siteUrl = (() => {
+  try {
+    return new URL(process.env.APP_URL || `http://localhost:${process.env.WEB_PORT || "4100"}`);
+  } catch {
+    return new URL("http://localhost:4100");
+  }
+})();
+
 export const metadata: Metadata = {
+  metadataBase: siteUrl,
   title: { default: "Trip Studio", template: "%s · Trip Studio" },
   description: "From one sentence to a trip you would actually book, in about five minutes.",
 };

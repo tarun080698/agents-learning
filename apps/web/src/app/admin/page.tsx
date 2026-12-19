@@ -178,6 +178,13 @@ const MODE_TONE: Record<string, string> = { real: "bg-info-soft text-info", mock
 const STATUS_TONE: Record<string, string> = { draft: "bg-sunken text-ink-2", planning: "bg-accent-soft text-accent-deep", ready: "bg-ok-soft text-ok", booked: "bg-ok-soft text-ok" };
 const pill = "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider";
 
+/** The other admin pages, linked under the title. */
+const ADMIN_PAGES = [
+  { href: "/admin/growth", label: "Phase exit numbers", testId: "growth-link" },
+  { href: "/admin/reports", label: "Reported trips", testId: "reports-link" },
+  { href: "/admin/commissions", label: "Import partner commissions", testId: "commissions-link" },
+] as const;
+
 export default async function Page({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const [sp, user] = await Promise.all([searchParams, getSessionUser()]);
   if (!user) redirect("/login?next=%2Fadmin");
@@ -213,6 +220,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           <div>
             <p className="eyebrow mb-2">Insights · read-only</p>
             <h1 className="font-display text-[52px] leading-[0.95] tracking-[-0.02em] desk:text-[72px]">How the journey is <span className="italic">going</span></h1>
+            <nav aria-label="More admin pages" className="mt-3 flex flex-wrap gap-2">
+              {ADMIN_PAGES.map((a) => (
+                <Link key={a.href} href={a.href} className="inline-flex h-11 items-center rounded-full border border-line-strong px-4 text-[13.5px] font-semibold text-ink-2 hover:border-ink hover:text-ink desk:h-9" data-testid={a.testId}>{a.label}</Link>
+              ))}
+            </nav>
           </div>
           <nav aria-label="Time range" className="flex flex-wrap gap-1 rounded-full border border-line bg-surface p-1">
             {RANGES.map((r) => {

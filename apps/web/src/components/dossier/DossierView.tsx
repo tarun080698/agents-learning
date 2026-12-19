@@ -1,10 +1,10 @@
 "use client";
 
 import type { Action, Dossier, FlightData, StayData } from "@trip/protocol";
-import { Archive, ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, DoorOpen, ExternalLink, Footprints, Link2, Luggage, MapPin, Moon, Repeat, Star, Users } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, BedDouble, CalendarDays, CalendarPlus, Check, DoorOpen, ExternalLink, Footprints, Link2, Luggage, MapPin, Moon, Repeat, Send, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flightHeadline, flightNote, leaveNote, leavesDaysBefore, splitStayFacts } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { dossierMap, readDossier, type DossierModel } from "@/lib/dossier";
@@ -59,6 +59,13 @@ export interface DossierLive {
   onReturned: () => void;
   /** After the trip was archived. */
   onArchived: () => void;
+  /** Where "Post this trip" goes; left out when the trip cannot be posted. */
+  postHref?: string;
+  /** Under the header actions (price badge, Koolee, checkout), and at the top of the Booking tab (partner links). */
+  headerExtras?: ReactNode;
+  bookingExtras?: ReactNode;
+  /** Extra buttons in the header's action row ("Save offline"). */
+  actions?: ReactNode;
 }
 
 /** A small "Booked" mark: text plus colour, nothing about the booking itself. */
@@ -303,9 +310,12 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
           <div className="mt-5 flex flex-wrap gap-2">
             {icsHref ? <a href={icsHref} download className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-5 text-[14.5px] font-semibold text-accent-ink transition-transform duration-100 hover:bg-accent-deep active:scale-[0.96]" data-testid="download-ics"><CalendarPlus size={16} aria-hidden />Download calendar (.ics)</a> : null}
             {sharePath ? <button type="button" onClick={() => void copy()} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96]" data-testid="copy-share">{copied ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}{copied ? "Copied" : "Copy share link"}</button> : null}
+            {live?.postHref && !archived ? <Link href={live.postHref} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96]" data-testid="post-trip"><Send size={15} aria-hidden />Post this trip</Link> : null}
+            {live?.actions && !archived ? live.actions : null}
             {canReturn && !archived ? <button type="button" onClick={() => void imBack()} disabled={working != null} className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] font-semibold hover:bg-sunken active:scale-[0.96] disabled:opacity-45" title="Back from the trip? Three quick questions about how it went" data-testid="im-back">I&apos;m back</button> : null}
             {live && !archived ? <button type="button" onClick={() => void archive(true)} disabled={working != null} className="inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-[14px] font-semibold text-ink-2 hover:bg-sunken hover:text-ink active:scale-[0.96] disabled:opacity-45" title="Takes the trip out of your list. You can restore it from its link" data-testid="archive-trip"><Archive size={15} aria-hidden />Archive trip</button> : null}
           </div>
+          {live?.headerExtras && !archived ? <div className="mt-5">{live.headerExtras}</div> : null}
         </div>
         <div className="relative mx-auto max-w-[1180px] overflow-x-auto px-2 no-scrollbar desk:px-6" data-tab-strip>
           <div role="tablist" aria-label="Dossier sections" className="flex min-w-max gap-1">
@@ -323,7 +333,9 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1180px] px-4 py-6 desk:px-8 desk:py-8" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <main className="mx-auto max-w-[1180px] px-4 py-6 desk:px-8 desk:py-8">
+      <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <h2 className="sr-only">{TABS.find(([id]) => id === tab)?.[1] ?? "Dossier"}</h2>
         {tab === "itinerary" ? (
           <div className="grid gap-6 desk:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
             <ItineraryDays model={model} onHover={setHighlight} />
@@ -348,6 +360,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
 
         {tab === "booking" ? (
           <div className="max-w-[820px] space-y-6">
+            {live?.bookingExtras && !archived ? live.bookingExtras : null}
             <div className="rounded-[22px] border border-line bg-surface p-4 shadow-card desk:p-5">
               <BookingPanel
                 bookables={dossier.bookables ?? []} bookings={bookings} progress={dossier.bookingProgress} pending={live?.pending ?? false} notices={live?.notices}
@@ -411,6 +424,7 @@ export function DossierView({ dossier, backHref, icsHref, sharePath, mapMode = "
             </div>
           ) : <Empty>No addresses yet.</Empty>
         ) : null}
+      </div>
       </main>
     </div>
     </MoneyProvider>

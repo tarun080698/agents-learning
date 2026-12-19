@@ -17,6 +17,7 @@ import { SendButton, useSending } from "../ui/SendButton";
 
 import { Photo } from "../ui/Photo";
 import { MODE_ICON, ModeIcon } from "../ui/Travel";
+import { VoteTally } from "../social/group/GroupContext";
 import { useStudio } from "../studio/context";
 import { CardShell, Collapsed } from "./Shell";
 
@@ -432,6 +433,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 {options.map((o) => (
                   <td key={o.id} className={cn("rounded-b-xl px-3 pb-3 pt-2", o.id === payload.pickId && "bg-accent-soft/60")}>
                     <Button size="sm" variant={o.id === payload.pickId ? "primary" : "outline"} disabled={done || o.status === "rejected"} onClick={() => choose(o.id)}>Choose</Button>
+                    <VoteTally target={`slot:${payload.slotId}`} choice={o.id} className="mt-1.5 flex w-fit" />
                   </td>
                 ))}
               </tr>
@@ -475,6 +477,7 @@ export function OptionsCard({ card, payload, collapsed }: { card: Card; payload:
                 </button>
                 <div className="flex min-w-0 flex-1 flex-col p-3 desk:p-3.5">
                   <h4 className="mb-1.5 line-clamp-3 break-words font-display text-[21px] leading-[1.12] text-ink" title={tileTitle(o)}>{tileTitle(o)}</h4>
+                  <VoteTally target={`slot:${payload.slotId}`} choice={o.id} className="mb-1.5 self-start" />
                   <div className="flex-1">
                     {o.data.kind === "route" ? <RouteBody data={o.data} /> : o.data.kind === "flights" ? <JourneyBody data={o.data} title={o.title} tripStart={view.trip.brief.dates.start} people={people} km={km} /> : o.data.kind === "stay" ? <StayBody data={o.data} /> : <p className="text-[13px] text-ink-2">{optionSummary(o)}</p>}
                   </div>

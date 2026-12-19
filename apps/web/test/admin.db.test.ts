@@ -15,6 +15,8 @@ const sql = postgres(url, { max: 2, connect_timeout: 3, onnotice: () => {} });
 const SEEDED_USER = "134dbfe0-5dba-47f8-8e70-22c9f95741b1";
 const tag = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const subject = `test:warm:${tag}`;
+// A fixed time of day, today: windows older than two days are swept at random, which made a fixed date flaky.
+const TODAY = new Date().toISOString().slice(0, 10);
 const agent = `test_agent_${tag}`;
 let up = false;
 let tripId: string | null = null;
@@ -39,13 +41,13 @@ afterAll(async () => {
 describe("warm-up signal: once per user per two minutes", () => {
   it("the rule is one request in a 120 second window, in its own bucket", () => {
     expect(WARM_RULE).toMatchObject({ bucket: "warm:120", limit: 1, windowSec: 120 });
-    const now = Date.parse("2026-11-21T10:17:30.000Z");
-    expect(new Date(windowStart(now, WARM_RULE.windowSec)).toISOString()).toBe("2026-11-21T10:16:00.000Z");
+    const now = Date.parse(`${TODAY}T10:17:30.000Z`);
+    expect(new Date(windowStart(now, WARM_RULE.windowSec)).toISOString()).toBe(`${TODAY}T10:16:00.000Z`);
   });
 
   it("lets the first one through, holds the rest until the next window, and keeps users apart", async (ctx) => {
     if (!up) return ctx.skip();
-    const now = Date.parse("2026-11-21T10:17:30.000Z");
+    const now = Date.parse(`${TODAY}T10:17:30.000Z`);
     expect(await warmAllowed(sql, `${subject}:a`, now)).toBe(true);
     expect(await warmAllowed(sql, `${subject}:a`, now + 1_000)).toBe(false);
     expect(await warmAllowed(sql, `${subject}:a`, now + 29_000)).toBe(false); // still the 10:16 window

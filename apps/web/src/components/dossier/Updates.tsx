@@ -60,7 +60,7 @@ export function UpdatesList({ updates, monitor, onCheckNow, offNote }: {
                     {u.kind !== "all_clear" ? <span className="eyebrow !text-[9.5px]">{KIND_LABEL[u.kind]}</span> : null}
                     <span className="ml-auto shrink-0 text-[12px] text-ink-3" suppressHydrationWarning>{relativeTime(u.at)}</span>
                   </div>
-                  <h4 className="mt-0.5 break-words text-[15px] font-semibold leading-snug text-ink">{u.title}</h4>
+                  <h3 className="mt-0.5 break-words text-[15px] font-semibold leading-snug text-ink">{u.title}</h3>
                   <p className="mt-0.5 break-words text-[13.5px] leading-relaxed text-ink-2">{u.detail}</p>
                 </div>
               </li>

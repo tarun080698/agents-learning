@@ -1,6 +1,7 @@
 "use client";
 
-import { Lock, Trash2 } from "lucide-react";
+import { Lock, Sparkles, Trash2, Wallet } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { z } from "zod";
@@ -72,6 +73,10 @@ export function Memories() {
         <p className="eyebrow mb-2">About you</p>
         <h1 className="font-display text-[56px] leading-[0.95] tracking-[-0.02em] desk:text-[80px]">What I know <span className="italic">about you</span></h1>
         <p className="mt-4 max-w-[58ch] text-[15px] leading-relaxed text-ink-2">These shape every trip: they pre-fill assumptions and steer the picks. Anything inferred is asked before it is kept. Delete whatever is wrong or out of date.</p>
+        <nav aria-label="More about you" className="mt-5 flex flex-wrap gap-2">
+          <Link href="/wrapped" className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong bg-surface px-4 text-[14px] font-semibold transition-colors hover:bg-sunken desk:h-10" data-testid="wrapped-link"><Sparkles size={15} className="text-accent" aria-hidden />Trip Wrapped: your year in trips</Link>
+          <Link href="/wallet" className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong bg-surface px-4 text-[14px] font-semibold transition-colors hover:bg-sunken desk:h-10" data-testid="wallet-link"><Wallet size={15} className="text-ink-3" aria-hidden />Wallet</Link>
+        </nav>
 
         <div className="mt-8">
           {state === "loading" ? <div className="space-y-2.5" role="status" aria-label="Loading">{[0, 1, 2].map((i) => <div key={i} className="h-[76px] animate-pulse rounded-2xl border border-line bg-sunken/60" />)}</div> : null}

@@ -1,0 +1,23 @@
+Fonts used to draw the link-preview images (Open Graph and X cards)
+
+All three families are licensed under the SIL Open Font License, Version 1.1.
+The full license text for each family is in the OFL-*.txt file beside it.
+The files are unmodified. They are bundled with the app, not sold on their own.
+
+Instrument Serif (Regular, Italic)
+  Copyright 2022 The Instrument Serif Project Authors
+  Source: https://github.com/google/fonts/tree/main/ofl/instrumentserif
+  License: OFL-InstrumentSerif.txt
+
+Hanken Grotesk (Regular, SemiBold; static instances)
+  Copyright 2021 The Hanken Grotesk Project Authors
+  Source: https://github.com/googlefonts/hanken-grotesk/tree/master/fonts/ttf
+  (google/fonts ships only the variable font, ofl/hankengrotesk; its upstream_info names this repository)
+  License: OFL-HankenGrotesk.txt
+
+DM Mono (Regular, Medium)
+  Copyright 2020 The DM Mono Project Authors
+  Source: https://github.com/google/fonts/tree/main/ofl/dmmono
+  License: OFL-DMMono.txt
+
+The image renderer (Satori) reads TTF, OTF and WOFF, not WOFF2. That is why these are TTF files.

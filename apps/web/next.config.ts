@@ -18,8 +18,10 @@ const config: NextConfig = {
   reactStrictMode: true,
   agentRules: false,
   devIndicators: false,
-  transpilePackages: ["@trip/protocol", "@trip/engine", "@trip/tools", "@trip/knowledge", "@trip/agents", "@trip/ui"],
+  transpilePackages: ["@trip/protocol", "@trip/engine", "@trip/tools", "@trip/knowledge", "@trip/agents", "@trip/ui", "@trip/social", "@trip/commerce"],
   serverExternalPackages: ["postgres"],
+  // Post media uploads go up to 50 MB (videos); the proxy's default body limit is 10 MB.
+  experimental: { proxyClientMaxBodySize: 52 * 1024 * 1024 },
   // Lets `next dev` serve assets and HMR to a tunnel host (another device testing through Cloudflare).
   allowedDevOrigins: ["*.trycloudflare.com"],
   async rewrites() {

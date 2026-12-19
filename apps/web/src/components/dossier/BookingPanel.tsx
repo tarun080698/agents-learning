@@ -225,7 +225,7 @@ export function BookingPanel({ bookables, bookings, progress, pending, notices =
           <span className={cn("grid size-9 shrink-0 place-items-center rounded-full", b.booked ? "bg-ok-soft text-ok" : "bg-sunken text-ink-2")} aria-hidden><Icon size={16} /></span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h4 className="min-w-0 break-words text-[15px] font-semibold text-ink">{b.label}</h4>
+              <h3 className="min-w-0 break-words text-[15px] font-semibold text-ink">{b.label}</h3>
               <span data-testid="bookable-status">
                 {b.booked ? <Pill tone="ok" className="!py-[3px] !text-[11.5px]"><Check size={11} strokeWidth={3} aria-hidden />Booked</Pill>
                   : review.length > 0 ? <Pill tone="warn" className="!py-[3px] !text-[11.5px]"><TriangleAlert size={11} aria-hidden />Needs a look</Pill>
@@ -310,7 +310,7 @@ export function BookingPanel({ bookables, bookings, progress, pending, notices =
           <ul className="mt-2 divide-y divide-line">{required.map(renderRow)}</ul>
           {optional.length > 0 ? (
             <>
-              <h4 className="eyebrow mt-3 border-t border-line pt-4">Also worth booking</h4>
+              <h3 className="eyebrow mt-3 border-t border-line pt-4">Also worth booking</h3>
               <ul className="divide-y divide-line">{optional.map(renderRow)}</ul>
             </>
           ) : null}

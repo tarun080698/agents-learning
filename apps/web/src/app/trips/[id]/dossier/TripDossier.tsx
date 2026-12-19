@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BookingNotice } from "@/components/dossier/BookingPanel";
 import { DossierView, type DossierLive } from "@/components/dossier/DossierView";
+import { OfflineSave } from "@/components/dossier/OfflineSave";
+import { DossierCommerce, DossierPartnerLinks } from "@/components/social/DossierCommerce";
 import { Logo } from "@/components/ui/Logo";
 import { useToast } from "@/components/ui/Toast";
 import { readRefusal } from "@/lib/apiError";
@@ -107,10 +109,21 @@ export function TripDossier({ tripId }: { tripId: string }) {
     void monitor(false).then((ran) => { if (ran) void refresh(); }).catch(() => {});
   }, [locked, monitor, refresh]);
 
+  // Commerce under the header (badge, checkout, Koolee) and partner links on the Booking tab, for a locked trip.
+  const d = state.kind === "ready" ? state.dossier : null;
+  const cStatus = d?.status ?? "ready";
+  const cOrigin = d?.brief.origin?.airport ?? null;
+  const cBooked = d?.bookingProgress?.booked ?? null;
+  const cTotal = d?.bookingProgress?.total ?? null;
+
   const live = useMemo<DossierLive>(() => ({
     act, checkNow, uploadUrl: `/api/trips/${id}/bookings`, pending: side.pending, notices: side.notices, demo: side.mock,
     onReturned: () => router.push(`/trips/${tripId}`), onArchived: () => router.push("/trips"),
-  }), [act, checkNow, id, side.pending, side.notices, side.mock, router, tripId]);
+    postHref: locked ? `/trips/${id}/post` : undefined,
+    headerExtras: locked ? <DossierCommerce tripId={tripId} status={cStatus} origin={cOrigin} progress={cBooked != null && cTotal != null ? { booked: cBooked, total: cTotal } : null} /> : undefined,
+    bookingExtras: locked ? <DossierPartnerLinks tripId={tripId} /> : undefined,
+    actions: locked ? <OfflineSave tripId={tripId} /> : undefined,
+  }), [act, checkNow, id, side.pending, side.notices, side.mock, router, tripId, locked, cStatus, cOrigin, cBooked, cTotal]);
 
   if (state.kind === "ready") {
     return <DossierView dossier={state.dossier} backHref={`/trips/${tripId}`} icsHref={`/api/trips/${id}/ics`} sharePath={side.shareToken ? `/share/${side.shareToken}` : null} live={live} />;

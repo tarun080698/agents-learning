@@ -23,8 +23,12 @@
     "postgres": "^3.4.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sharp": "^0.35.5",
     "zod": "^4.6.7",
-    "@trip/agents": "workspace:*"
+    "@trip/agents": "workspace:*",
+    "@trip/social": "workspace:*",
+    "@trip/commerce": "workspace:*",
+    "@trip/knowledge": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

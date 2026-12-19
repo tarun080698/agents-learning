@@ -1,0 +1,326 @@
+/*
+ * The trip book: fixed A5 pages (148 x 210mm) printed edge to edge. Every rule is scoped to .tsb, and the page
+ * size is a named page, so nothing here reaches other pages of the app. Colours are fixed (not the app's theme
+ * tokens): a printed book is always light.
+ */
+
+@page tsbook {
+  size: 148mm 210mm;
+  margin: 0;
+}
+
+.tsb {
+  --p-paper: #f6f1e7;
+  --p-paper-2: #ece5d6;
+  --p-ink: #1b1915;
+  --p-ink-2: #57524a;
+  --p-ink-3: #6b6558;
+  --p-accent: #d2391d;
+  --p-accent-deep: #b23018;
+  --p-accent-soft: #fbe2d9;
+  --p-rule: rgb(27 25 21 / 0.16);
+  --p-display: var(--font-display-face), "Iowan Old Style", Georgia, serif;
+  --p-text: var(--font-text-face), "Helvetica Neue", Arial, sans-serif;
+  --p-mono: var(--font-mono-face), ui-monospace, Menlo, monospace;
+  --in: 18mm;
+  --out: 14mm;
+  color-scheme: light;
+  min-height: 100vh;
+  background: #d8d2c6;
+  color: var(--p-ink);
+  font-family: var(--p-text);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ------------------------------------------------------------------ screen chrome */
+
+.tsb-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  background: rgb(27 25 21 / 0.92);
+  color: #f3ede1;
+  font-size: 13px;
+  backdrop-filter: blur(6px);
+}
+.tsb-back { color: inherit; text-decoration: none; opacity: 0.85; }
+.tsb-back:hover { opacity: 1; text-decoration: underline; }
+.tsb-meta { margin: 0 auto 0 0; font-family: var(--p-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.75; display: flex; gap: 10px; align-items: center; }
+.tsb-chip { background: var(--p-accent); color: #fffaf4; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.04em; }
+.tsb-chip-warn { background: #8a5a00; }
+.tsb-btn { background: var(--p-accent); color: #fffaf4; border: 0; border-radius: 999px; padding: 8px 16px; font: 600 13px/1 var(--p-text); }
+.tsb-btn:hover { background: var(--p-accent-deep); }
+.tsb-btn-quiet { background: transparent; color: #f3ede1; box-shadow: inset 0 0 0 1px rgb(243 237 225 / 0.35); }
+.tsb-btn-quiet:hover { background: rgb(243 237 225 / 0.12); }
+.tsb-orders { display: flex; align-items: center; gap: 8px; }
+.tsb-link { background: none; border: 0; padding: 4px 2px; color: #f3ede1; font: 500 13px/1 var(--p-text); text-decoration: underline; text-underline-offset: 3px; opacity: 0.85; cursor: pointer; }
+.tsb-link:hover { opacity: 1; }
+@media (max-width: 640px) { .tsb-btn-quiet { display: none; } }
+
+/* Spreads on wide screens: the first interior page is a right-hand page, then left/right pairs. */
+.tsb-sheets {
+  display: grid;
+  grid-template-columns: repeat(2, 148mm);
+  justify-content: center;
+  row-gap: 12mm;
+  padding: 12mm 0 20mm;
+}
+.tsb-page { grid-column: 1 / -1; justify-self: center; }
+.tsb-recto { grid-column: 2; justify-self: start; }
+.tsb-verso { grid-column: 1; justify-self: end; }
+@media (max-width: 1220px) {
+  .tsb-sheets { grid-template-columns: 148mm; }
+  .tsb-page, .tsb-recto, .tsb-verso { grid-column: 1; justify-self: center; }
+}
+@media (max-width: 640px) {
+  .tsb-sheets { zoom: 0.62; }
+  .tsb-meta { display: none; }
+}
+
+/* ------------------------------------------------------------------ the page */
+
+.tsb-page {
+  /* Bleed beyond the trim on each side: zero on screen, Lulu's 3.175mm in the print files. */
+  --bt: 0mm;
+  --br: 0mm;
+  --bb: 0mm;
+  --bl: 0mm;
+  page: tsbook;
+  position: relative;
+  width: 148mm;
+  height: 210mm;
+  overflow: hidden;
+  background: var(--p-paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 16px 36px -18px rgb(0 0 0 / 0.38);
+  font-size: 8.75pt;
+  line-height: 1.5;
+  break-after: page;
+  break-inside: avoid;
+}
+.tsb-verso { box-shadow: inset -10mm 0 12mm -12mm rgb(0 0 0 / 0.14), 0 16px 36px -18px rgb(0 0 0 / 0.38); }
+.tsb-recto { box-shadow: inset 10mm 0 12mm -12mm rgb(0 0 0 / 0.14), 0 16px 36px -18px rgb(0 0 0 / 0.38); }
+
+/* The trimmed page: every position inside is measured from the trim, whatever bleed surrounds it. */
+.tsb-trim { position: absolute; top: var(--bt); right: var(--br); bottom: var(--bb); left: var(--bl); }
+
+.tsb-body {
+  position: absolute;
+  top: 16mm;
+  bottom: 20mm;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.tsb-recto .tsb-body { left: var(--in); right: var(--out); }
+.tsb-verso .tsb-body { left: var(--out); right: var(--in); }
+
+.tsb-folio {
+  position: absolute;
+  bottom: 10mm;
+  display: flex;
+  gap: 3mm;
+  align-items: baseline;
+  font: 400 6.25pt/1 var(--p-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--p-ink-3);
+  max-width: 100mm;
+  white-space: nowrap;
+}
+.tsb-folio span { overflow: hidden; text-overflow: ellipsis; }
+.tsb-folio b { font-weight: 500; color: var(--p-ink); letter-spacing: 0.06em; }
+.tsb-recto .tsb-folio { right: var(--out); }
+.tsb-verso .tsb-folio { left: var(--out); }
+
+/* ------------------------------------------------------------------ type */
+
+.tsb-eyebrow { margin: 0 0 2.5mm; font: 500 6.5pt/1.2 var(--p-mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--p-accent); }
+.tsb-mono { margin: 0; font: 400 6.75pt/1.4 var(--p-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--p-ink-2); }
+.tsb-h1 { margin: 0 0 6mm; font: 400 32pt/1 var(--p-display); letter-spacing: -0.01em; text-wrap: balance; }
+.tsb-h2 { margin: 0 0 5mm; font: 400 22pt/1.05 var(--p-display); letter-spacing: -0.005em; text-wrap: balance; }
+.tsb-h3 { margin: 6mm 0 2.5mm; font: 600 6.75pt/1.2 var(--p-text); letter-spacing: 0.14em; text-transform: uppercase; color: var(--p-ink); }
+.tsb-small { margin: auto 0 0; padding-top: 4mm; font-size: 6.75pt; line-height: 1.5; color: var(--p-ink-3); }
+.tsb-rule { width: 14mm; height: 0; border: 0; border-top: 0.5mm solid var(--p-accent); margin: 7mm 0; }
+
+/* ------------------------------------------------------------------ covers */
+
+.tsb-cover { position: absolute; inset: 0; background: var(--p-ink); }
+/* Cover colours and the cover photo run on into the bleed; the words stay where they are. */
+.tsb-cover::before, .tsb-backcover::before { content: ""; position: absolute; top: calc(-1 * var(--bt)); right: calc(-1 * var(--br)); bottom: calc(-1 * var(--bb)); left: calc(-1 * var(--bl)); background: inherit; }
+.tsb-cover-img { position: absolute; top: calc(-1 * var(--bt)); left: calc(-1 * var(--bl)); width: calc(100% + var(--bl) + var(--br)); height: calc(100% + var(--bt) + var(--bb)); max-width: none; object-fit: cover; }
+.tsb-cover-shade { position: absolute; top: calc(-1 * var(--bt)); right: calc(-1 * var(--br)); bottom: calc(-1 * var(--bb)); left: calc(-1 * var(--bl)); background: linear-gradient(to bottom, rgb(20 17 12 / 0.5) 0%, rgb(20 17 12 / 0) 24%, rgb(20 17 12 / 0) 42%, rgb(20 17 12 / 0.82) 100%); }
+.tsb-brand { position: absolute; top: 14mm; left: 14mm; margin: 0; font: 500 7pt/1 var(--p-mono); letter-spacing: 0.24em; text-transform: uppercase; color: var(--p-ink); }
+.tsb-on-photo { color: #fffaf4; }
+.tsb-cover-words { position: absolute; left: 14mm; right: 14mm; bottom: 16mm; }
+.tsb-cover-title { margin: 0 0 5mm; font: 400 40pt/0.98 var(--p-display); letter-spacing: -0.015em; text-wrap: balance; }
+.tsb-cover-line { margin: 0 0 1.4mm; font: 400 7pt/1.35 var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.92; }
+.tsb-cover-by { margin: 4mm 0 0; font: italic 400 13pt/1 var(--p-display); }
+.tsb-cover-plain { background: var(--p-paper); color: var(--p-ink); }
+.tsb-cover-plain .tsb-cover-map { position: absolute; top: 26mm; left: 14mm; right: 14mm; }
+.tsb-cover-plain .tsb-cover-line { color: var(--p-ink-2); }
+.tsb-cover-plain .tsb-cover-by { color: var(--p-accent); }
+
+.tsb-backcover { position: absolute; inset: 0; background: var(--p-ink); color: #f3ede1; }
+.tsb-backcover .tsb-brand { color: #f3ede1; left: 50%; transform: translateX(-50%); top: 16mm; }
+.tsb-back-words { position: absolute; left: 20mm; right: 20mm; top: 50%; transform: translateY(-50%); text-align: center; }
+.tsb-back-big { margin: 0 0 6mm; font: italic 400 34pt/1 var(--p-display); color: #fffaf4; }
+.tsb-back-text { margin: 0 auto 9mm; max-width: 88mm; font-size: 8.5pt; line-height: 1.6; color: #cfc7b8; }
+.tsb-back-link { display: inline-block; margin: 0; padding: 3mm 5mm; border: 0.3mm solid rgb(243 237 225 / 0.35); border-radius: 1.5mm; font: 500 8pt/1.3 var(--p-mono); letter-spacing: 0.02em; color: #fffaf4; word-break: break-all; }
+.tsb-back-foot { position: absolute; left: 14mm; right: 14mm; bottom: 14mm; margin: 0; text-align: center; font: 400 6.25pt/1.4 var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; color: #968f81; }
+
+/* ------------------------------------------------------------------ front matter */
+
+.tsb-title { justify-content: flex-start; padding-top: 22mm; }
+.tsb-title-author { margin: 0 0 16mm; font: italic 400 15pt/1.1 var(--p-display); color: var(--p-ink-2); }
+.tsb-title-name { margin: 0 0 3mm; font: 400 36pt/0.98 var(--p-display); letter-spacing: -0.015em; text-wrap: balance; }
+.tsb-title-sub { margin: 0 0 6mm; font: italic 400 14pt/1.2 var(--p-display); color: var(--p-ink-2); }
+.tsb-epigraph { margin: 0; padding: 0; font: italic 400 11.5pt/1.42 var(--p-display); color: var(--p-ink); max-width: 96mm; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.tsb-imprint { margin: auto 0 0; font: 400 6.25pt/1.4 var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--p-ink-3); }
+
+.tsb-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 0; border-top: 0.25mm solid var(--p-ink); }
+.tsb-stats > div { padding: 3mm 0 3.2mm; border-bottom: 0.2mm solid var(--p-rule); }
+.tsb-stats > div:nth-child(3n + 2), .tsb-stats > div:nth-child(3n + 3) { padding-left: 3mm; border-left: 0.2mm solid var(--p-rule); }
+.tsb-stats dt { font: 400 6pt/1.2 var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--p-ink-3); margin-bottom: 1.2mm; }
+.tsb-stats dd { margin: 0; font: 400 15pt/1.05 var(--p-display); }
+.tsb-nights { margin: 0; padding: 0; list-style: none; border-top: 0.2mm solid var(--p-rule); }
+.tsb-nights li { display: grid; grid-template-columns: 1fr 22mm 20mm; gap: 2mm; padding: 1.5mm 0; border-bottom: 0.2mm solid var(--p-rule); font-size: 8pt; }
+.tsb-nights b { font-weight: 600; }
+.tsb-nights span { font: 400 6.5pt/1.9 var(--p-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--p-ink-3); }
+.tsb-nights span:last-child { text-align: right; }
+.tsb-highlights { margin: 0; padding: 0; list-style: none; columns: 1; }
+.tsb-highlights li { position: relative; padding: 0 0 1.6mm 4mm; font-size: 8.5pt; line-height: 1.45; }
+.tsb-highlights li::before { content: ""; position: absolute; left: 0; top: 1.7mm; width: 1.4mm; height: 1.4mm; border-radius: 50%; background: var(--p-accent); }
+
+.tsb-moment { margin: 5mm 0 0; padding: 0 0 0 4mm; border-left: 0.5mm solid var(--p-accent); break-inside: avoid; }
+.tsb-moment-title { margin: 0 0 1mm; font: italic 400 13pt/1.2 var(--p-display); color: var(--p-ink); }
+.tsb-moment-note { margin: 0; font-size: 8pt; line-height: 1.5; color: var(--p-ink-2); }
+.tsb-moment-lg { margin-top: auto; margin-bottom: auto; padding-left: 6mm; }
+.tsb-moment-lg .tsb-moment-title { font-size: 22pt; line-height: 1.12; }
+.tsb-moment-lg .tsb-moment-note { font-size: 9pt; margin-top: 3mm; }
+
+.tsb-map { margin: 0 0 5mm; }
+.tsb-map svg, .tsb-daymap svg, .tsb-cover-map svg { display: block; }
+.tsb-legend { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; column-gap: 6mm; row-gap: 1.8mm; }
+.tsb-legend li { display: flex; align-items: baseline; gap: 2mm; font-size: 8pt; }
+.tsb-legend b { font-weight: 600; }
+.tsb-legend span:last-child { color: var(--p-ink-3); font-size: 7pt; }
+.tsb-pin { flex: none; display: inline-grid; place-items: center; width: 4mm; height: 4mm; border-radius: 50%; background: var(--p-accent); color: #fffaf4; font: 500 6pt/1 var(--p-mono); transform: translateY(0.6mm); }
+
+/* ------------------------------------------------------------------ days */
+
+.tsb-dayhead { display: flex; align-items: flex-end; gap: 4mm; margin-bottom: 4mm; }
+.tsb-daynum { font: 400 64pt/0.78 var(--p-display); color: var(--p-accent); letter-spacing: -0.03em; }
+.tsb-dayhead .tsb-eyebrow { margin-bottom: 1.4mm; }
+.tsb-base { color: var(--p-ink); }
+.tsb-daytitle { margin: 0 0 3mm; font: 400 21pt/1.06 var(--p-display); letter-spacing: -0.005em; text-wrap: balance; }
+.tsb-daysum { margin: 0 0 5mm; font-size: 8.5pt; line-height: 1.5; color: var(--p-ink-2); }
+.tsb-stops { margin: 0; padding: 0; list-style: none; border-top: 0.25mm solid var(--p-ink); }
+.tsb-stops li { display: grid; grid-template-columns: 10mm 5mm 1fr; column-gap: 1.5mm; padding: 2.4mm 0 2.6mm; border-bottom: 0.2mm solid var(--p-rule); break-inside: avoid; }
+.tsb-stops time { font: 400 7pt/1.5 var(--p-mono); color: var(--p-ink-2); }
+.tsb-n { font: 500 6.25pt/1.7 var(--p-mono); color: var(--p-accent); }
+.tsb-kind { float: right; margin-left: 2mm; font: 400 5.75pt/1.9 var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--p-ink-3); }
+.tsb-stop { margin: 0; font-weight: 600; font-size: 8.5pt; line-height: 1.35; }
+.tsb-stopnote { margin: 0.8mm 0 0; font-size: 7.5pt; line-height: 1.45; color: var(--p-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tsb-more div { font-size: 7.5pt; color: var(--p-ink-3); font-style: italic; }
+
+.tsb-lines { flex: 1; min-height: 20mm; margin-top: 1mm; overflow: hidden; }
+.tsb-lines i { display: block; height: 7mm; border-bottom: 0.2mm solid var(--p-rule); }
+
+/* ------------------------------------------------------------------ photos */
+
+.tsb-ph { position: relative; margin: 0; overflow: hidden; background: var(--p-paper-2); min-height: 0; }
+.tsb-ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* YouTube's thumbnails are 4:3 with the 16:9 picture letterboxed: overscan so the bars fall outside the frame. */
+.tsb-ph-yt img { transform: scale(1.34); }
+.tsb-credit { position: absolute; left: 2mm; bottom: 2mm; padding: 0.8mm 1.6mm; border-radius: 0.8mm; background: rgb(246 241 231 / 0.92); font: 400 5.75pt/1.2 var(--p-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--p-ink); }
+
+/* One photo bleeds off the top and the outer edge; the words sit underneath. */
+.tsb-bleed { position: absolute; top: calc(-1 * var(--bt)); height: calc(128mm + var(--bt)); }
+.tsb-recto .tsb-bleed { left: var(--in); right: calc(-1 * var(--br)); }
+.tsb-verso .tsb-bleed { left: calc(-1 * var(--bl)); right: var(--in); }
+.tsb-under-bleed { top: 136mm; }
+.tsb-bleed-tall { height: calc(150mm + var(--bt)); }
+.tsb-under-tall { top: 158mm; }
+.tsb-caption-text { margin: 0; font: italic 400 13pt/1.25 var(--p-display); }
+
+.tsb-photopage { gap: 0; }
+.tsb-grid { flex: 1; min-height: 0; display: grid; gap: 2.5mm; }
+.tsb-grid-1 { flex: none; height: 96mm; }
+.tsb-grid-2 { grid-template-rows: 1fr 1fr; }
+.tsb-grid-3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1.35fr 1fr; }
+.tsb-grid-3 > :first-child { grid-column: 1 / -1; }
+.tsb-grid-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.tsb-photopage .tsb-moment { margin-top: 5mm; }
+.tsb-daymap { margin: 0 0 2mm; }
+
+/* ------------------------------------------------------------------ back matter */
+
+.tsb-change .tsb-h1 { margin-bottom: 7mm; }
+.tsb-prose { border-left: 0.5mm solid var(--p-accent); padding-left: 5mm; }
+.tsb-prose p { margin: 0 0 3.2mm; font-size: 9.5pt; line-height: 1.6; text-wrap: pretty; }
+.tsb-prose p:first-child::first-letter { float: left; margin: 0.6mm 1.6mm 0 0; font: 400 32pt/0.8 var(--p-display); color: var(--p-accent); }
+.tsb-sign { margin: 4mm 0 0 5.5mm; font: italic 400 12pt/1.2 var(--p-display); color: var(--p-ink-2); }
+
+.tsb-figures { display: flex; gap: 8mm; padding: 4mm 0 4mm; border-top: 0.25mm solid var(--p-ink); border-bottom: 0.2mm solid var(--p-rule); }
+.tsb-figure { margin: 0 0 1.5mm; font: 400 30pt/1 var(--p-display); letter-spacing: -0.01em; }
+.tsb-costline { margin: 3mm 0 0; font-size: 8pt; color: var(--p-ink-2); }
+.tsb-delta { font-weight: 500; }
+.tsb-over { color: var(--p-accent-deep); }
+.tsb-under { color: #24744f; }
+.tsb-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+.tsb-table th { text-align: left; font-weight: 400; padding: 1.8mm 0; border-bottom: 0.2mm solid var(--p-rule); }
+.tsb-table td { text-align: right; padding: 1.8mm 0; border-bottom: 0.2mm solid var(--p-rule); font-family: var(--p-mono); font-size: 7.75pt; }
+.tsb-table .tsb-total th, .tsb-table .tsb-total td { font-weight: 600; border-bottom: 0; border-top: 0.25mm solid var(--p-ink); }
+
+/* ------------------------------------------------------------------ print */
+
+@media print {
+  html, body { background: none !important; }
+  body { padding: 0 !important; }
+  .tsb { min-height: 0; background: none; }
+  .tsb-toolbar { display: none !important; }
+  .tsb-sheets { display: block; padding: 0; zoom: 1; }
+  .tsb-page { margin: 0; box-shadow: none !important; }
+  .tsb-page:last-child { break-after: auto; }
+}
+
+/* ------------------------------------------------------------------ print-ready files */
+
+/*
+ * The files Lulu prints from (Lulu Book Creation Guide): interior pages of trim + 3.175mm bleed on every side,
+ * and one wraparound cover (back, spine, front) whose size the page sets inline. Folios move inside the 12.7mm
+ * safety margin; the inner margin (--in) is set from Lulu's gutter table by the page.
+ */
+@page tsbleed {
+  size: 154.35mm 216.35mm;
+  margin: 0;
+}
+
+.tsb-print { --bleed: 3.175mm; min-height: 0; background: none; }
+.tsb-print .tsb-sheets { display: block; padding: 0; zoom: 1; }
+.tsb-print .tsb-page {
+  --bt: var(--bleed);
+  --br: var(--bleed);
+  --bb: var(--bleed);
+  --bl: var(--bleed);
+  page: tsbleed;
+  width: calc(148mm + 2 * var(--bleed));
+  height: calc(210mm + 2 * var(--bleed));
+  margin: 0;
+  box-shadow: none;
+}
+.tsb-print .tsb-folio { bottom: 13mm; }
+
+.tsb-spread { page: tscover; position: relative; overflow: hidden; background: var(--p-ink); break-after: auto; }
+.tsb-panel { position: absolute; top: var(--bleed); width: 148mm; height: 210mm; font-size: 8.75pt; line-height: 1.5; }
+.tsb-panel-back { left: var(--bleed); --bt: var(--bleed); --bb: var(--bleed); --bl: var(--bleed); --br: 0mm; }
+.tsb-panel-front { left: calc(var(--bleed) + 148mm + var(--spine)); --bt: var(--bleed); --bb: var(--bleed); --br: var(--bleed); --bl: 0mm; }
+/* Lulu: keep the spine the colour of the cover beside it, and its words 3.175mm clear of both folds. */
+.tsb-spine { position: absolute; top: 0; bottom: 0; left: calc(var(--bleed) + 148mm); width: var(--spine); display: grid; place-items: center; overflow: hidden; background: var(--p-ink); color: #f3ede1; }
+.tsb-spine-plain { background: var(--p-paper); color: var(--p-ink); }
+.tsb-spine p { margin: 0; writing-mode: vertical-rl; max-height: 180mm; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--p-mono); letter-spacing: 0.14em; text-transform: uppercase; }

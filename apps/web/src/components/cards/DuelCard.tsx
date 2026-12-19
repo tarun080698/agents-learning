@@ -6,6 +6,7 @@ import { useRef } from "react";
 import { cn } from "@/lib/cn";
 import { useCardKeys } from "@/lib/useCardKeys";
 import { Photo } from "../ui/Photo";
+import { VoteTally } from "../social/group/GroupContext";
 import { useStudio } from "../studio/context";
 import { Collapsed } from "./Shell";
 
@@ -48,6 +49,7 @@ export function DuelCard({ card, payload, collapsed }: { card: Card; payload: Du
         <Photo src={side.image} alt="" seed={side.label} scrim eager className="absolute inset-0 transition-transform duration-500 ease-out group-hover:scale-[1.04]" iconSize={44} />
         <kbd className="absolute left-3 top-3 hidden border-white/40 bg-black/35 text-white backdrop-blur desk:block">{key.toUpperCase()}</kbd>
         {isPicked ? <span className="absolute right-3 top-3 grid size-8 place-items-center rounded-full bg-accent text-accent-ink anim-pin"><Check size={17} strokeWidth={3} /></span> : null}
+        <VoteTally target={`duel:${card.id}`} choice={key} onPhoto className={cn("absolute top-3", isPicked ? "right-13" : "right-3")} />
         <span className="absolute inset-x-0 bottom-0 p-3.5 font-display text-[23px] leading-[1.05] text-white drop-shadow-sm desk:p-4 desk:text-[30px]">{side.label}</span>
       </button>
     );

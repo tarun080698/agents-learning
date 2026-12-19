@@ -62,7 +62,7 @@ export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm 
         {months.map((mo, idx) => (
           <div key={`${mo.y}-${mo.m}`} className={cn(idx === 1 && (single ? "hidden" : "hidden desk:block"))}>
             <div className="mb-1.5 px-1 font-display text-[19px]">{monthName(mo.m)} <span className="text-ink-3">{mo.y}</span></div>
-            <div className="grid grid-cols-7 text-center" role="grid" aria-label={`${monthName(mo.m)} ${mo.y}`}>
+            <div className="grid grid-cols-7 text-center" role="group" aria-label={`${monthName(mo.m)} ${mo.y}`}>
               {DOW.map((d, i) => <div key={i} className="pb-1 font-mono text-[10px] text-ink-3" aria-hidden>{d}</div>)}
               {monthGrid(mo.y, mo.m).map((day, i) => {
                 if (!day) return <div key={`e${i}`} />;
@@ -76,7 +76,7 @@ export function DateRange({ nights, initial, onConfirm, confirmLabel = "Confirm 
                     onClick={() => pick(day)} onMouseEnter={() => setHover(day)} onFocus={() => setHover(day)}
                     aria-label={`${monthName(mo.m)} ${Number(day.slice(8))}`} aria-pressed={isStart || isEnd}
                     className={cn(
-                      "relative h-9 text-[13px] tnum transition-colors duration-75 disabled:text-ink-3/40",
+                      "relative h-11 text-[13px] tnum transition-colors duration-75 disabled:text-ink-3/40 desk:h-9",
                       inRange && "bg-accent-soft text-accent-deep",
                       isStart && previewEnd && "rounded-l-full bg-accent-soft", isEnd && "rounded-r-full bg-accent-soft",
                       !inRange && !isStart && !isEnd && !disabled && "rounded-full hover:bg-sunken",

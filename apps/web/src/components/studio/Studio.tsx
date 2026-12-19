@@ -4,7 +4,7 @@ import type { Action, TripView } from "@trip/protocol";
 import { Archive, ChevronDown, CloudOff, Map as MapIcon, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { activeCardId as findActive, isAnswered, isPassive, unplacedBookingNotices } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { isLockedStatus, scrollBehavior } from "@/lib/format";
@@ -100,7 +100,8 @@ function Problem({ title, detail, action }: { title: string; detail: string; act
   );
 }
 
-export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; mapMode?: "auto" | "static" }) {
+/** `banner`: an optional slim strip under the trip bar ("Copied from ..."). `toolbar`: an extra control in the bar ("Plan together"). */
+export function Studio({ source, mapMode = "auto", banner, toolbar }: { source: TripViewSource; mapMode?: "auto" | "static"; banner?: (view: TripView) => ReactNode; toolbar?: (view: TripView) => ReactNode }) {
   const toast = useToast();
   const router = useRouter();
   const { view, status, pending, realtime, research, dispatch, signal, refetch } = useTripView(source, toast.error);
@@ -355,7 +356,8 @@ export function Studio({ source, mapMode = "auto" }: { source: TripViewSource; m
           {active ? "Skip to the current step" : "Skip to the message box"}
         </a>
         <div className="desk:col-span-2">
-          <TripBar view={view} onOpenBoard={() => setBoardOpen(true)} />
+          <TripBar view={view} onOpenBoard={() => setBoardOpen(true)} extra={toolbar ? toolbar(view) : undefined} />
+          {banner ? banner(view) : null}
           {desk === false && isLockedStatus(view.trip.status) ? <PhoneMapStrip view={view} highlight={highlight} onHighlight={setHighlight} mapMode={mapMode} journey={journey} /> : null}
         </div>
 

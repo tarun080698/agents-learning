@@ -10,6 +10,8 @@ import { hit, tripSpendUsd } from "../src/lib/server/rateStore";
 const url = process.env.DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const sql = postgres(url, { max: 2, connect_timeout: 3, onnotice: () => {} });
 const subject = `test:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+// A fixed time of day, today: windows older than two days are swept at random, which made a fixed date flaky.
+const TODAY = new Date().toISOString().slice(0, 10);
 let up = false;
 
 beforeAll(async () => {
@@ -30,7 +32,7 @@ describe("rate limiter (Postgres)", () => {
     if (!up) return ctx.skip();
     const limits = readLimits({ RATE_TRIPS_PER_HOUR: "2", RATE_TRIPS_PER_DAY: "30" });
     const rules = tripCreateRules(limits, false);
-    const now = Date.parse("2026-11-21T10:17:30.000Z");
+    const now = Date.parse(`${TODAY}T10:17:30.000Z`);
     expect(await hit(sql, `${subject}:a`, rules, now)).toEqual({ ok: true });
     expect(await hit(sql, `${subject}:a`, rules, now + 1000)).toEqual({ ok: true });
     const third = await hit(sql, `${subject}:a`, rules, now + 2000);
@@ -45,7 +47,7 @@ describe("rate limiter (Postgres)", () => {
   it("reports the longest wait when the daily limit is the one that is hit", async (ctx) => {
     if (!up) return ctx.skip();
     const rules = tripCreateRules(readLimits({ RATE_TRIPS_PER_HOUR: "5", RATE_TRIPS_PER_DAY: "1" }), false);
-    const now = Date.parse("2026-11-21T10:17:30.000Z");
+    const now = Date.parse(`${TODAY}T10:17:30.000Z`);
     expect((await hit(sql, `${subject}:day`, rules, now)).ok).toBe(true);
     const second = await hit(sql, `${subject}:day`, rules, now + 5000);
     expect(second.ok).toBe(false);
@@ -62,7 +64,7 @@ describe("rate limiter (Postgres)", () => {
   it("holds the line under concurrency: exactly `limit` of many simultaneous requests pass", async (ctx) => {
     if (!up) return ctx.skip();
     const rules = actionRules(readLimits({ RATE_ACTIONS_PER_MIN: "3" }));
-    const now = Date.parse("2026-11-21T10:17:30.000Z");
+    const now = Date.parse(`${TODAY}T10:17:30.000Z`);
     const results = await Promise.all(Array.from({ length: 10 }, () => hit(sql, `${subject}:burst`, rules, now)));
     expect(results.filter((r) => r.ok)).toHaveLength(3);
     const refused = results.find((r) => !r.ok);

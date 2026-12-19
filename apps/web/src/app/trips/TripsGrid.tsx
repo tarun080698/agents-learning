@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { AppHeader } from "@/components/home/AppHeader";
 import { TripCard } from "@/components/home/TripCard";
 import { useTrips } from "@/lib/useTrips";
+import { WithFriends } from "./WithFriends";
 
 export function TripsGrid() {
   const state = useTrips(true);
@@ -31,6 +32,8 @@ export function TripsGrid() {
           </div>
         ) : null}
         {state.kind === "error" ? <p className="rounded-[22px] border border-dashed border-line-strong p-10 text-center text-ink-2" role="alert">Your trips could not be loaded. They are safe; refresh in a moment.</p> : null}
+        {/* Someone with only friends' trips sees those first, above the invitation to plan their own. */}
+        {state.kind === "ready" && state.trips.length === 0 ? <WithFriends className="mb-10" /> : null}
         {state.kind === "ready" && state.trips.length === 0 ? (
           <div className="rounded-[26px] border border-dashed border-line-strong px-5 py-10 text-center desk:p-12" data-testid="trips-empty">
             <p className="font-display text-[34px]">Nothing planned yet</p>
@@ -47,6 +50,7 @@ export function TripsGrid() {
         {state.kind === "ready" && state.trips.length > 0 ? (
           <div className="grid gap-5 sm:grid-cols-2 desk:grid-cols-3" data-testid="trips-grid">{state.trips.map((t) => <TripCard key={t.id} trip={t} extra={state.extras[t.id]} />)}</div>
         ) : null}
+        {state.kind === "ready" && state.trips.length > 0 ? <WithFriends /> : null}
       </main>
     </div>
   );

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { devRoutesEnabled, isDevRoute } from "@/lib/devRoutes";
 import { AUTH_COOKIE_NAME, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/shared";
 
-const PUBLIC_PAGES = [/^\/$/, /^\/login(\/|$)/, /^\/share\//, /^\/dev(\/|$)/];
+const PUBLIC_PAGES = [/^\/$/, /^\/login(\/|$)/, /^\/share\//, /^\/timeline(\/|$)/, /^\/u\//, /^\/go\//, /^\/sw\.js$/, /^\/join\//, /^\/from\//, /^\/to\//, /^\/dev(\/|$)/];
 
 export async function proxy(request: NextRequest) {
   // Fixture routes do not exist in production unless they are switched on deliberately.
