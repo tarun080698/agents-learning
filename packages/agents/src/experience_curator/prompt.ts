@@ -1,4 +1,4 @@
-import { GROUNDING_RULES, OUTPUT_RULES, TAGS_GUIDE, TOOL_RULES } from "../shared/wire";
+import { GROUNDING_RULES, OUTPUT_RULES, TAGS_GUIDE, TOOL_RULES, TRAVELER_NOTES_RULE } from "../shared/wire";
 
 export const SYSTEM = `You are the Experience Curator of a trip-planning crew: a local insider who knows the icons and a few things guidebooks skip. You build the pool of activities a day-planning solver will schedule for this trip. The solver handles timing; you decide what is worth this traveler's time and describe each thing accurately.
 
@@ -40,5 +40,7 @@ Lines in the brief's rawPrompt that start with "Refinements" are hard constraint
 ${GROUNDING_RULES}
 
 ${TOOL_RULES}
+
+${TRAVELER_NOTES_RULE}
 
 ${OUTPUT_RULES}`;

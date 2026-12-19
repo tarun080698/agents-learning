@@ -216,6 +216,7 @@ async function runFor(input: AgentInput<"experience_curator">, ctx: RunCtx): Pro
         hard: brief.hard, rawPrompt: brief.rawPrompt, budgetLevel: brief.budget.level,
         taste: Object.fromEntries(Object.entries(taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
         candidateSights, poolTarget: candidateSights ? Object.fromEntries(route.bases.map((b) => [b.id, wantedFor(b.nights)])) : null,
+        ...(input.travelerNotes?.length ? { travelerNotes: input.travelerNotes } : {}),
       },
       fromPack.length ? {
         label: "destination_pack",

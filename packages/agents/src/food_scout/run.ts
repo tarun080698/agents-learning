@@ -185,7 +185,7 @@ export async function run(input: AgentInput<"food_scout">, ctx: RunCtx): Promise
   try {
     proposal = await structuredCall({
       agent: "food_scout", run: ctx, system: PROPOSE_SYSTEM, wire: ProposeWire, maxTokens: 2_500,
-      content: userContent({ destination: brief.destination?.query ?? null, country, dietary: brief.hard.dietary, avoid: brief.hard.avoid, interests: brief.interests, budgetLevel: brief.budget.level, travelers: brief.travelers, knownDishes: pack?.dishes ?? null, mealsOnThePlan: slots.length, shortlist }),
+      content: userContent({ destination: brief.destination?.query ?? null, country, dietary: brief.hard.dietary, avoid: brief.hard.avoid, interests: brief.interests, budgetLevel: brief.budget.level, travelers: brief.travelers, knownDishes: pack?.dishes ?? null, mealsOnThePlan: slots.length, shortlist, ...(input.travelerNotes?.length ? { travelerNotes: input.travelerNotes } : {}) }),
       toOutput: (w) => w, partial: true,
     }) as unknown as z.infer<typeof ProposeWire>;
   } catch (error) {

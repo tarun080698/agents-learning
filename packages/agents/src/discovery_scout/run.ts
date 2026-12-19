@@ -54,6 +54,7 @@ export async function run(input: AgentInput<"discovery_scout">, ctx: RunCtx): Pr
         route: { bases: route.bases.map((b) => ({ id: b.id, name: b.name, nights: b.nights, lat: b.lat, lng: b.lng })) }, calendar,
         travelMonth: start ? `${monthName(monthOf(start))} ${start.slice(0, 4)}` : brief.dates.hint, travelers: brief.travelers, interests: brief.interests, hard: brief.hard,
         taste: Object.fromEntries(Object.entries(taste.traits).filter(([, v]) => v.uncertainty <= 0.7).map(([k, v]) => [k, Math.round(v.mean * 100) / 100])),
+        ...(input.travelerNotes?.length ? { travelerNotes: input.travelerNotes } : {}),
       },
       pack ? {
         label: "destination_pack",
