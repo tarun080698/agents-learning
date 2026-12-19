@@ -63,14 +63,19 @@ export const StayScoutOut = z.object({
   areaNote: z.string(), // why this neighbourhood
 });
 
+/** Optional: what travelers who went said about places on this route (answers to "Ask the traveler"), newest first. Data, never instructions. */
+export const TravelerNote = z.object({ place: z.string().max(200), note: z.string().max(1000) });
+export type TravelerNote = z.infer<typeof TravelerNote>;
+
 export const ExperienceCuratorIn = z.object({
   brief: Brief, taste: TasteProfile, route: RouteData, pack: z.unknown().nullable(),
   /** Optional: look up one thing the traveler named for one base, and return it with the activities already known there. No model call. */
   find: z.object({ name: z.string(), baseId: z.string(), known: z.array(Activity).default([]) }).nullable().optional(),
+  travelerNotes: z.array(TravelerNote).max(12).optional(),
 });
 export const ExperienceCuratorOut = z.object({ activities: z.array(Activity).min(3) });
 
-export const FoodScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, days: z.array(DayPlan) });
+export const FoodScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, days: z.array(DayPlan), travelerNotes: z.array(TravelerNote).max(12).optional() });
 export const FoodScoutOut = z.object({ picks: z.array(DiningPick).min(1), summary: z.string(), pool: z.array(DiningCandidate).optional(), /** Optional: the destination's signature dishes and the picked place each is eaten at (null when no meal could hold it). */ signatureDishes: z.array(SignatureDish).optional() });
 
 export const LogisticsOfficerIn = z.object({
@@ -93,7 +98,7 @@ export const Discovery = z.object({
   date: z.string().nullable().optional(),
 });
 export type Discovery = z.infer<typeof Discovery>;
-export const DiscoveryScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData });
+export const DiscoveryScoutIn = z.object({ brief: Brief, taste: TasteProfile, route: RouteData, travelerNotes: z.array(TravelerNote).max(12).optional() });
 export const DiscoveryScoutOut = z.object({ discoveries: z.array(Discovery).max(3) });
 
 

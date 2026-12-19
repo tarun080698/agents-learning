@@ -39,6 +39,8 @@ export const TripView = z.object({
   updates: z.array(TripUpdate).optional(), // newest first
   monitor: z.object({ enabled: z.boolean(), lastCheckedAt: z.string().nullable() }).optional(),
   debrief: z.object({ available: z.boolean(), done: z.boolean() }).optional(),
+  /** Optional: the trip this one was copied from (its public link and title). */
+  lineage: z.object({ shareToken: z.string(), title: z.string() }).nullable().optional(),
 });
 export type TripView = z.infer<typeof TripView>;
 
