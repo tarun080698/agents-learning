@@ -1,0 +1,1125 @@
+{
+ "way": {
+  "decided": true,
+  "source": "chosen",
+  "noFly": false,
+  "wanted": null,
+  "in": {
+   "mode": "flight",
+   "code": "DAD",
+   "name": "DAD",
+   "lat": 16.0439,
+   "lng": 108.199,
+   "timeLocal": "2027-02-22T10:40",
+   "transferMin": 55,
+   "transferConfirmed": true
+  },
+  "out": {
+   "mode": "flight",
+   "code": "DAD",
+   "name": "DAD",
+   "lat": 16.0439,
+   "lng": 108.199,
+   "timeLocal": "2027-02-26T19:30",
+   "transferMin": 24,
+   "transferConfirmed": true
+  },
+  "label": "Flights · Korean Air",
+  "fare": 1120
+ },
+ "tripId": "70c2665f-2e4a-4fff-b486-e688481a5e73",
+ "title": "Central Vietnam · Feb 22–26",
+ "version": 1,
+ "lockedAt": "2026-12-18T13:02:55.553Z",
+ "brief": {
+  "rawPrompt": "Plan a trip for me to Vietnam, 4 nights and 5 days.",
+  "destination": {
+   "query": "Vietnam",
+   "country": "Vietnam",
+   "packId": "vietnam"
+  },
+  "origin": {
+   "city": "New York",
+   "airport": "JFK"
+  },
+  "dates": {
+   "start": "2027-02-22",
+   "end": "2027-02-26",
+   "hint": null
+  },
+  "nights": 4,
+  "travelers": {
+   "adults": 1,
+   "children": 0
+  },
+  "budget": {
+   "level": "mid",
+   "cap": null,
+   "currency": "USD",
+   "displayCurrency": null
+  },
+  "pace": "relaxed",
+  "interests": [
+   "old towns",
+   "street food"
+  ],
+  "hard": {
+   "dietary": [],
+   "accessibility": [],
+   "avoid": [],
+   "mustDo": []
+  },
+  "passportCountry": "US",
+  "assumptions": [
+   {
+    "field": "travelers",
+    "label": "Solo",
+    "confidence": 0.9,
+    "source": "inferred"
+   },
+   {
+    "field": "origin",
+    "label": "From JFK",
+    "confidence": 0.8,
+    "source": "memory"
+   },
+   {
+    "field": "budget",
+    "label": "Mid budget",
+    "confidence": 0.6,
+    "source": "default"
+   }
+  ]
+ },
+ "route": {
+  "kind": "route",
+  "name": "Central",
+  "bases": [
+   {
+    "id": "hoi-an",
+    "name": "Hoi An",
+    "nights": 3,
+    "lat": 15.8801,
+    "lng": 108.338,
+    "why": "Lantern-lit old town you can walk end to end"
+   },
+   {
+    "id": "da-nang",
+    "name": "Da Nang",
+    "nights": 1,
+    "lat": 16.0544,
+    "lng": 108.2022,
+    "why": "Beach night next to the airport"
+   }
+  ],
+  "entryAirport": "DAD",
+  "exitAirport": "DAD",
+  "seasonNote": "Warm and mostly dry in late February",
+  "highlights": [
+   "Hoi An Old Town",
+   "My Son",
+   "Marble Mountains"
+  ],
+  "tradeoffs": {
+   "pros": [
+    "One airport, no internal flights"
+   ],
+   "cons": [
+    "Skips Hanoi and Saigon"
+   ]
+  },
+  "traitTags": {
+   "pace": 0.3,
+   "beach": 0.6,
+   "culture": 0.8,
+   "walkability": 0.9,
+   "food_adventure": 0.7
+  }
+ },
+ "flights": {
+  "kind": "flights",
+  "summary": "1 stop via ICN",
+  "outbound": {
+   "from": "JFK",
+   "to": "DAD",
+   "stops": 1,
+   "via": [
+    "ICN"
+   ],
+   "departLocal": "2027-02-21T00:58",
+   "arriveLocal": "2027-02-22T10:40",
+   "durationHours": 21.7,
+   "airline": "Korean Air"
+  },
+  "inbound": {
+   "from": "DAD",
+   "to": "JFK",
+   "stops": 1,
+   "via": [
+    "ICN"
+   ],
+   "departLocal": "2027-02-26T19:30",
+   "arriveLocal": "2027-02-27T04:54",
+   "durationHours": 21.4,
+   "airline": "Korean Air"
+  },
+  "price": {
+   "amount": 1120,
+   "currency": "USD",
+   "basis": "total",
+   "freshness": "estimate",
+   "checkedAt": "2026-11-20T14:02:00.000Z"
+  },
+  "baggageNote": "1 checked bag included",
+  "doorToDoorHours": 25.5
+ },
+ "stays": [
+  {
+   "kind": "stay",
+   "baseId": "hoi-an",
+   "placeId": "place-riverside",
+   "name": "Riverside boutique, An Hoi",
+   "area": "An Hoi",
+   "lat": 15.8759,
+   "lng": 108.3262,
+   "rating": 4.7,
+   "reviewCount": 1840,
+   "price": {
+    "amount": 78,
+    "currency": "USD",
+    "basis": "per_night",
+    "freshness": "recent",
+    "checkedAt": "2026-11-20T14:02:00.000Z"
+   },
+   "walkMinToCenter": 8,
+   "facts": [
+    "River-view rooms",
+    "8-min walk to Old Town"
+   ],
+   "photos": [],
+   "traitTags": {
+    "comfort": 0.7,
+    "culture": 0.7,
+    "walkability": 0.9
+   },
+   "bookingUrl": "https://example.test/book/riverside"
+  },
+  {
+   "kind": "stay",
+   "baseId": "da-nang",
+   "placeId": "place-my-khe",
+   "name": "Beachfront, My Khe",
+   "area": "My Khe",
+   "lat": 16.0617,
+   "lng": 108.2466,
+   "rating": 4.6,
+   "reviewCount": 2210,
+   "price": {
+    "amount": 65,
+    "currency": "USD",
+    "basis": "per_night",
+    "freshness": "recent",
+    "checkedAt": "2026-11-20T14:02:00.000Z"
+   },
+   "walkMinToCenter": 6,
+   "facts": [
+    "On the sand",
+    "6 minutes from the Dragon Bridge"
+   ],
+   "photos": [],
+   "traitTags": {
+    "beach": 0.5,
+    "comfort": 0.7,
+    "walkability": 0.8
+   },
+   "bookingUrl": "https://example.test/book/my-khe"
+  }
+ ],
+ "days": [
+  {
+   "index": 0,
+   "date": "2027-02-22",
+   "baseId": "hoi-an",
+   "title": "Lanterns and a soft landing",
+   "summary": "Time to wander",
+   "items": [
+    {
+     "id": "d0-arrival",
+     "type": "arrival",
+     "title": "Arrive at DAD",
+     "start": "10:40",
+     "end": "11:40",
+     "activityId": null,
+     "placeId": null,
+     "lat": null,
+     "lng": null,
+     "travelMinFromPrev": null,
+     "note": null,
+     "cost": null
+    },
+    {
+     "id": "d0-transfer",
+     "type": "transfer",
+     "title": "Transfer to Riverside boutique, An Hoi",
+     "start": "11:40",
+     "end": "12:35",
+     "activityId": null,
+     "placeId": "place-riverside",
+     "lat": 15.8759,
+     "lng": 108.3262,
+     "travelMinFromPrev": null,
+     "note": "About 55 min from the airport, door to door (priced as a taxi). Rooms are usually ready from mid-afternoon: leave your bags at the stay and head out.",
+     "cost": 18
+    },
+    {
+     "id": "d0-lunch",
+     "type": "meal",
+     "title": "Lunch · Banh mi counter",
+     "start": "12:50",
+     "end": "13:50",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.8764,
+     "lng": 108.3267,
+     "travelMinFromPrev": 3,
+     "note": "Order: Banh mi.",
+     "cost": null
+    },
+    {
+     "id": "d0-dinner",
+     "type": "meal",
+     "title": "Dinner · Cao lau house",
+     "start": "18:30",
+     "end": "19:30",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.8765,
+     "lng": 108.3268,
+     "travelMinFromPrev": 3,
+     "note": "Order: Cao lau.",
+     "cost": null
+    }
+   ]
+  },
+  {
+   "index": 1,
+   "date": "2027-02-23",
+   "baseId": "hoi-an",
+   "title": "Day 2 in Hoi An",
+   "summary": "Morning: Cam Thanh basket boats. Afternoon: Hoi An Old Town on foot.",
+   "items": [
+    {
+     "id": "d1-basket-boats",
+     "type": "activity",
+     "title": "Cam Thanh basket boats",
+     "start": "09:00",
+     "end": "10:30",
+     "activityId": "basket-boats",
+     "placeId": null,
+     "lat": 15.877,
+     "lng": 108.375,
+     "travelMinFromPrev": 24,
+     "note": null,
+     "cost": 8,
+     "description": "Cam Thanh basket boats. See what it is known for at your own pace; allow about 1.5 h. Check the opening hours on the day before you set out.",
+     "travelMode": "bike"
+    },
+    {
+     "id": "d1-lunch",
+     "type": "meal",
+     "title": "Lunch · Riverside grill",
+     "start": "12:00",
+     "end": "13:00",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.8777,
+     "lng": 108.37570000000001,
+     "travelMinFromPrev": 3,
+     "note": "Order: Banh mi.",
+     "cost": null
+    },
+    {
+     "id": "d1-old-town-walk",
+     "type": "activity",
+     "title": "Hoi An Old Town on foot",
+     "start": "14:00",
+     "end": "16:30",
+     "activityId": "old-town-walk",
+     "placeId": null,
+     "lat": 15.8771,
+     "lng": 108.326,
+     "travelMinFromPrev": 24,
+     "note": null,
+     "cost": 5,
+     "description": "Hoi An Old Town on foot. See what it is known for at your own pace; allow about 2.5 h. Check the opening hours on the day before you set out.",
+     "waypoints": [
+      {
+       "name": "An Hoi night market",
+       "note": "An Hoi night market"
+      },
+      {
+       "name": "Central Market breakfast",
+       "note": "Central Market breakfast"
+      }
+     ],
+     "travelMode": "bike"
+    },
+    {
+     "id": "d1-dinner",
+     "type": "meal",
+     "title": "Dinner · White rose kitchen",
+     "start": "18:30",
+     "end": "19:30",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.8779,
+     "lng": 108.32679999999999,
+     "travelMinFromPrev": 3,
+     "note": "Order: Cao lau. Book ahead.",
+     "cost": null
+    }
+   ]
+  },
+  {
+   "index": 2,
+   "date": "2027-02-24",
+   "baseId": "hoi-an",
+   "title": "Boats and the beach",
+   "summary": "My Son Sanctuary at opening, An Bang Beach afternoon",
+   "items": [
+    {
+     "id": "d2-ride-to-my-son",
+     "type": "transfer",
+     "title": "Ride to My Son Sanctuary at opening",
+     "start": "08:02",
+     "end": "09:00",
+     "activityId": null,
+     "placeId": null,
+     "lat": null,
+     "lng": null,
+     "travelMinFromPrev": null,
+     "note": "About 58 min by car.",
+     "cost": 19
+    },
+    {
+     "id": "d2-my-son",
+     "type": "activity",
+     "title": "My Son Sanctuary at opening",
+     "start": "09:00",
+     "end": "11:30",
+     "activityId": "my-son",
+     "placeId": null,
+     "lat": 15.7636,
+     "lng": 108.1242,
+     "travelMinFromPrev": 0,
+     "note": null,
+     "cost": 6,
+     "description": "My Son Sanctuary at opening. Walk the grounds and the main rooms or ruins; allow about 2.5 h. A guide or the audio guide makes the history make sense."
+    },
+    {
+     "id": "d2-lunch",
+     "type": "meal",
+     "title": "Lunch · Mi quang stall",
+     "start": "12:10",
+     "end": "13:10",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.764500000000002,
+     "lng": 108.1251,
+     "travelMinFromPrev": 3,
+     "note": "Order: Banh mi.",
+     "cost": null
+    },
+    {
+     "id": "d2-ride-to-an-bang",
+     "type": "transfer",
+     "title": "Ride to An Bang Beach afternoon",
+     "start": "13:10",
+     "end": "14:15",
+     "activityId": null,
+     "placeId": null,
+     "lat": null,
+     "lng": null,
+     "travelMinFromPrev": null,
+     "note": "About 65 min by car.",
+     "cost": 21
+    },
+    {
+     "id": "d2-an-bang",
+     "type": "activity",
+     "title": "An Bang Beach afternoon",
+     "start": "14:15",
+     "end": "16:45",
+     "activityId": "an-bang",
+     "placeId": null,
+     "lat": 15.9137,
+     "lng": 108.3407,
+     "travelMinFromPrev": 0,
+     "note": "Usually best in the afternoon; it fits here.",
+     "cost": null,
+     "description": "An Bang Beach afternoon. Swim, walk the sand and find a spot in the shade; allow about 2.5 h. Bring water and sun cover; mornings are calmer."
+    },
+    {
+     "id": "d2-dinner",
+     "type": "meal",
+     "title": "Dinner · Seafood shack",
+     "start": "18:30",
+     "end": "19:30",
+     "activityId": null,
+     "placeId": null,
+     "lat": 15.914700000000002,
+     "lng": 108.3417,
+     "travelMinFromPrev": 3,
+     "note": "Order: Cao lau. Book ahead.",
+     "cost": null
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "date": "2027-02-25",
+   "baseId": "da-nang",
+   "title": "Marble and the river",
+   "summary": "Han Market, Han River night cruise",
+   "items": [
+    {
+     "id": "d3-transfer",
+     "type": "transfer",
+     "title": "Transfer to Da Nang",
+     "start": "09:30",
+     "end": "10:23",
+     "activityId": null,
+     "placeId": "place-my-khe",
+     "lat": 16.0617,
+     "lng": 108.2466,
+     "travelMinFromPrev": null,
+     "note": "Riverside boutique, An Hoi to Beachfront, My Khe. Check out after breakfast and drop your bags at the next stay.",
+     "cost": 17
+    },
+    {
+     "id": "d3-han-market",
+     "type": "activity",
+     "title": "Han Market",
+     "start": "10:40",
+     "end": "11:40",
+     "activityId": "han-market",
+     "placeId": null,
+     "lat": 16.0685,
+     "lng": 108.2243,
+     "travelMinFromPrev": 17,
+     "note": "Ticket price not confirmed.",
+     "cost": null,
+     "description": "Browse the stalls and try what is being cooked; allow about 60 min. Carry small notes; the best stalls are busiest early.",
+     "travelMode": "bike"
+    },
+    {
+     "id": "d3-lunch",
+     "type": "meal",
+     "title": "Lunch · Market pho",
+     "start": "12:00",
+     "end": "13:00",
+     "activityId": null,
+     "placeId": null,
+     "lat": 16.069599999999998,
+     "lng": 108.22540000000001,
+     "travelMinFromPrev": 3,
+     "note": "Order: Banh mi.",
+     "cost": null
+    },
+    {
+     "id": "d3-dinner",
+     "type": "meal",
+     "title": "Dinner · Garden cafe",
+     "start": "18:30",
+     "end": "19:30",
+     "activityId": null,
+     "placeId": null,
+     "lat": 16.069699999999997,
+     "lng": 108.2255,
+     "travelMinFromPrev": 3,
+     "note": "Order: Cao lau.",
+     "cost": null
+    },
+    {
+     "id": "d3-river-cruise",
+     "type": "activity",
+     "title": "Han River night cruise",
+     "start": "19:40",
+     "end": "20:55",
+     "activityId": "river-cruise",
+     "placeId": null,
+     "lat": 16.074,
+     "lng": 108.225,
+     "travelMinFromPrev": 6,
+     "note": null,
+     "cost": 6,
+     "description": "Han River night cruise. See what it is known for at your own pace; allow about 75 min. Check the opening hours on the day before you set out.",
+     "travelMode": "walk"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "date": "2027-02-26",
+   "baseId": "da-nang",
+   "title": "Market and wheels up",
+   "summary": "Marble Mountains",
+   "items": [
+    {
+     "id": "d4-marble-mountains",
+     "type": "activity",
+     "title": "Marble Mountains",
+     "start": "09:00",
+     "end": "11:30",
+     "activityId": "marble-mountains",
+     "placeId": null,
+     "lat": 16.0035,
+     "lng": 108.264,
+     "travelMinFromPrev": 28,
+     "note": null,
+     "cost": 2,
+     "description": "See what it is known for at your own pace; allow about 2.5 h. Check the opening hours on the day before you set out.",
+     "travelMode": "bike"
+    },
+    {
+     "id": "d4-lunch",
+     "type": "meal",
+     "title": "Lunch · Banh mi counter",
+     "start": "12:00",
+     "end": "13:00",
+     "activityId": null,
+     "placeId": null,
+     "lat": 16.0048,
+     "lng": 108.2653,
+     "travelMinFromPrev": 3,
+     "note": "Order: Banh mi.",
+     "cost": null
+    },
+    {
+     "id": "d4-checkout",
+     "type": "transfer",
+     "title": "Check out and collect your bags",
+     "start": "15:50",
+     "end": "16:05",
+     "activityId": null,
+     "placeId": "place-my-khe",
+     "lat": 16.0617,
+     "lng": 108.2466,
+     "travelMinFromPrev": null,
+     "note": "Check out in the morning and have the stay hold your bags (or use a luggage locker near your last stop); be back for them by then.",
+     "cost": null
+    },
+    {
+     "id": "d4-to-airport",
+     "type": "transfer",
+     "title": "Transfer to DAD airport",
+     "start": "16:05",
+     "end": "16:29",
+     "activityId": null,
+     "placeId": null,
+     "lat": null,
+     "lng": null,
+     "travelMinFromPrev": null,
+     "note": "About 24 min door to door, priced as a taxi. You are at the airport 3 h 1 min before the flight.",
+     "cost": 5
+    },
+    {
+     "id": "d4-departure",
+     "type": "departure",
+     "title": "Depart from DAD",
+     "start": "16:29",
+     "end": "19:30",
+     "activityId": null,
+     "placeId": null,
+     "lat": null,
+     "lng": null,
+     "travelMinFromPrev": null,
+     "note": "Bag drop and security, then the gate. Flight leaves at 19:30.",
+     "cost": null
+    }
+   ]
+  }
+ ],
+ "dining": [
+  {
+   "id": "eat-0-lunch",
+   "dayIndex": 0,
+   "meal": "lunch",
+   "name": "Banh mi counter",
+   "placeId": null,
+   "lat": 15.8764,
+   "lng": 108.3267,
+   "dish": "Banh mi",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 6,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-0",
+     "title": "Banh mi counter",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-0-dinner",
+   "dayIndex": 0,
+   "meal": "dinner",
+   "name": "Cao lau house",
+   "placeId": null,
+   "lat": 15.8765,
+   "lng": 108.3268,
+   "dish": "Cao lau",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 14,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-1",
+     "title": "Cao lau house",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-1-lunch",
+   "dayIndex": 1,
+   "meal": "lunch",
+   "name": "Riverside grill",
+   "placeId": null,
+   "lat": 15.8777,
+   "lng": 108.37570000000001,
+   "dish": "Banh mi",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 6,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-2",
+     "title": "Riverside grill",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-1-dinner",
+   "dayIndex": 1,
+   "meal": "dinner",
+   "name": "White rose kitchen",
+   "placeId": null,
+   "lat": 15.8779,
+   "lng": 108.32679999999999,
+   "dish": "Cao lau",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 14,
+   "needsBooking": true,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-3",
+     "title": "White rose kitchen",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-2-lunch",
+   "dayIndex": 2,
+   "meal": "lunch",
+   "name": "Mi quang stall",
+   "placeId": null,
+   "lat": 15.764500000000002,
+   "lng": 108.1251,
+   "dish": "Banh mi",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 6,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-4",
+     "title": "Mi quang stall",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-2-dinner",
+   "dayIndex": 2,
+   "meal": "dinner",
+   "name": "Seafood shack",
+   "placeId": null,
+   "lat": 15.914700000000002,
+   "lng": 108.3417,
+   "dish": "Cao lau",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 14,
+   "needsBooking": true,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-5",
+     "title": "Seafood shack",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-3-lunch",
+   "dayIndex": 3,
+   "meal": "lunch",
+   "name": "Market pho",
+   "placeId": null,
+   "lat": 16.069599999999998,
+   "lng": 108.22540000000001,
+   "dish": "Banh mi",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 6,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-6",
+     "title": "Market pho",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-3-dinner",
+   "dayIndex": 3,
+   "meal": "dinner",
+   "name": "Garden cafe",
+   "placeId": null,
+   "lat": 16.069699999999997,
+   "lng": 108.2255,
+   "dish": "Cao lau",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 14,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-7",
+     "title": "Garden cafe",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "eat-4-lunch",
+   "dayIndex": 4,
+   "meal": "lunch",
+   "name": "Banh mi counter",
+   "placeId": null,
+   "lat": 16.0048,
+   "lng": 108.2653,
+   "dish": "Banh mi",
+   "why": "On that day's route",
+   "priceLevel": "$",
+   "estCost": 6,
+   "needsBooking": false,
+   "rating": 4.5,
+   "photos": [],
+   "sources": [
+    {
+     "url": "https://example.test/eat-8",
+     "title": "Banh mi counter",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  }
+ ],
+ "logistics": [
+  {
+   "id": "e-visa",
+   "category": "entry",
+   "title": "e-visa",
+   "detail": "US passports need an e-visa; allow three working days.",
+   "deadline": "2027-02-15",
+   "cost": 25,
+   "choices": [
+    "remind",
+    "done"
+   ],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://example.test/evisa",
+     "title": "Vietnam e-visa portal",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "esim",
+   "category": "connectivity",
+   "title": "eSIM · 10 GB",
+   "detail": "Data-only eSIM that activates on landing.",
+   "deadline": null,
+   "cost": 21,
+   "choices": [
+    "add",
+    "skip"
+   ],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://example.test/esim",
+     "title": "eSIM plans for Vietnam",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "money",
+   "category": "money",
+   "title": "Cash for markets, cards elsewhere",
+   "detail": "ATMs are easy to find in both towns.",
+   "deadline": null,
+   "cost": null,
+   "choices": [],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://example.test/money",
+     "title": "Money in Vietnam",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "insurance",
+   "category": "insurance",
+   "title": "Travel insurance",
+   "detail": "Medical cover for five days.",
+   "deadline": null,
+   "cost": 45,
+   "choices": [
+    "add",
+    "skip"
+   ],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://example.test/insurance",
+     "title": "Travel insurance basics",
+     "retrievedAt": "2026-11-20T14:02:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "getting-around-hoi-an",
+   "category": "transport",
+   "title": "Getting around Hoi An",
+   "detail": "Hoi An is small enough to walk in the centre. For anything further, use Grab or Be; a bicycle from your stay (often free) covers the flat stretches, and a scooter only if you hold a licence that covers it and your insurance says so. Agree the fare before you get in when there is no meter.",
+   "deadline": null,
+   "cost": null,
+   "choices": [],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://whc.unesco.org/en/list/948/",
+     "title": "Hoi An Ancient Town (UNESCO World Heritage Centre)",
+     "retrievedAt": "2026-11-20T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "getting-around-da-nang",
+   "category": "transport",
+   "title": "Getting around Da Nang",
+   "detail": "Da Nang is small enough to walk in the centre. For anything further, use Grab or Be; a bicycle from your stay (often free) covers the flat stretches, and a scooter only if you hold a licence that covers it and your insurance says so. Agree the fare before you get in when there is no meter.",
+   "deadline": null,
+   "cost": null,
+   "choices": [],
+   "choice": null,
+   "sources": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Public_holidays_in_Vietnam",
+     "title": "Public holidays in Vietnam (Wikipedia)",
+     "retrievedAt": "2026-11-20T00:00:00.000Z"
+    }
+   ]
+  }
+ ],
+ "budget": {
+  "currency": "USD",
+  "cap": 2000,
+  "total": 1637,
+  "lines": [
+   {
+    "slotId": "flights",
+    "label": "Flights",
+    "amount": 1120,
+    "freshness": "estimate"
+   },
+   {
+    "slotId": "stay:hoi-an",
+    "label": "Stay · Hoi An",
+    "amount": 234,
+    "freshness": "recent"
+   },
+   {
+    "slotId": "stay:da-nang",
+    "label": "Stay · Da Nang",
+    "amount": 65,
+    "freshness": "recent"
+   },
+   {
+    "slotId": "days",
+    "label": "Day plans",
+    "amount": 107,
+    "freshness": "estimate"
+   },
+   {
+    "slotId": "dining",
+    "label": "Dining",
+    "amount": 86,
+    "freshness": "estimate"
+   },
+   {
+    "slotId": "logistics",
+    "label": "Before you go",
+    "amount": 25,
+    "freshness": "recent"
+   }
+  ],
+  "unpricedCount": 1
+ },
+ "bookingLinks": [
+  {
+   "slotId": "flights",
+   "label": "Flights JFK to DAD",
+   "url": "https://www.google.com/travel/flights?q=Flights%20from%20JFK%20to%20DAD%20on%202027-02-21%20through%202027-02-26",
+   "deadline": null
+  },
+  {
+   "slotId": "stay:hoi-an",
+   "label": "Book Riverside boutique, An Hoi",
+   "url": "https://example.test/book/riverside",
+   "deadline": null
+  },
+  {
+   "slotId": "stay:da-nang",
+   "label": "Book Beachfront, My Khe",
+   "url": "https://example.test/book/my-khe",
+   "deadline": null
+  },
+  {
+   "slotId": "days",
+   "label": "Book Han Market",
+   "url": "https://www.google.com/search?q=Han%20Market%20Da%20Nang%20tickets",
+   "deadline": "2027-02-25"
+  },
+  {
+   "slotId": "dining",
+   "label": "Reserve White rose kitchen",
+   "url": "https://www.google.com/search?q=White%20rose%20kitchen%20Hoi%20An%20reservation",
+   "deadline": "2027-02-23"
+  },
+  {
+   "slotId": "dining",
+   "label": "Reserve Seafood shack",
+   "url": "https://www.google.com/search?q=Seafood%20shack%20Hoi%20An%20reservation",
+   "deadline": "2027-02-24"
+  }
+ ],
+ "packing": [
+  "Passport, plus a photo of the ID page",
+  "Booking confirmations (offline copies)",
+  "Phone, charger and a universal power adapter",
+  "Bank card with no foreign fees, and some cash",
+  "Any prescription medication",
+  "Light, breathable clothing",
+  "Sunscreen and a hat",
+  "Insect repellent",
+  "Light layer for cooler evenings",
+  "Swimwear",
+  "Quick-dry towel",
+  "Reef-safe sunscreen",
+  "Dry bag for phone and camera",
+  "Clothes that cover shoulders and knees (churches, temples and other sacred sites)",
+  "Sturdy walking shoes with grip",
+  "Refillable water bottle",
+  "Small notes in local cash",
+  "Neck pillow and eye mask for the long-haul flight"
+ ],
+ "taxiSheet": [
+  {
+   "name": "Riverside boutique, An Hoi",
+   "address": "An Hoi, Hoi An",
+   "localAddress": null
+  },
+  {
+   "name": "Beachfront, My Khe",
+   "address": "My Khe, Da Nang",
+   "localAddress": null
+  }
+ ],
+ "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Trip Engine//Dossier//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\nX-WR-CALNAME:Central Vietnam · Feb 22–26\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d0-d0-arrival@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270222T104000\r\nDTEND:20270222T114000\r\nSUMMARY:Arrive at DAD\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d0-d0-transfer@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270222T114000\r\nDTEND:20270222T123500\r\nSUMMARY:Transfer to Riverside boutique\\, An Hoi\r\nLOCATION:Transfer to Riverside boutique\\, An Hoi (15.87590\\, 108.32620)\r\nGEO:15.875900;108.326200\r\nDESCRIPTION:About 55 min from the airport\\, door to door (priced as a taxi)\r\n . Rooms are usually ready from mid-afternoon: leave your bags at the stay \r\n and head out.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d0-d0-lunch@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270222T125000\r\nDTEND:20270222T135000\r\nSUMMARY:Lunch · Banh mi counter\r\nLOCATION:Lunch · Banh mi counter (15.87640\\, 108.32670)\r\nGEO:15.876400;108.326700\r\nDESCRIPTION:Order: Banh mi.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d0-d0-dinner@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270222T183000\r\nDTEND:20270222T193000\r\nSUMMARY:Dinner · Cao lau house\r\nLOCATION:Dinner · Cao lau house (15.87650\\, 108.32680)\r\nGEO:15.876500;108.326800\r\nDESCRIPTION:Order: Cao lau.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d1-d1-basket-boats@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270223T090000\r\nDTEND:20270223T103000\r\nSUMMARY:Cam Thanh basket boats\r\nLOCATION:Cam Thanh basket boats (15.87700\\, 108.37500)\r\nGEO:15.877000;108.375000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d1-d1-lunch@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270223T120000\r\nDTEND:20270223T130000\r\nSUMMARY:Lunch · Riverside grill\r\nLOCATION:Lunch · Riverside grill (15.87770\\, 108.37570)\r\nGEO:15.877700;108.375700\r\nDESCRIPTION:Order: Banh mi.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d1-d1-old-town-walk@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270223T140000\r\nDTEND:20270223T163000\r\nSUMMARY:Hoi An Old Town on foot\r\nLOCATION:Hoi An Old Town on foot (15.87710\\, 108.32600)\r\nGEO:15.877100;108.326000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d1-d1-dinner@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270223T183000\r\nDTEND:20270223T193000\r\nSUMMARY:Dinner · White rose kitchen\r\nLOCATION:Dinner · White rose kitchen (15.87790\\, 108.32680)\r\nGEO:15.877900;108.326800\r\nDESCRIPTION:Order: Cao lau. Book ahead.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-ride-to-my-son@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T080200\r\nDTEND:20270224T090000\r\nSUMMARY:Ride to My Son Sanctuary at opening\r\nDESCRIPTION:About 58 min by car.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-my-son@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T090000\r\nDTEND:20270224T113000\r\nSUMMARY:My Son Sanctuary at opening\r\nLOCATION:My Son Sanctuary at opening (15.76360\\, 108.12420)\r\nGEO:15.763600;108.124200\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-lunch@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T121000\r\nDTEND:20270224T131000\r\nSUMMARY:Lunch · Mi quang stall\r\nLOCATION:Lunch · Mi quang stall (15.76450\\, 108.12510)\r\nGEO:15.764500;108.125100\r\nDESCRIPTION:Order: Banh mi.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-ride-to-an-bang@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T131000\r\nDTEND:20270224T141500\r\nSUMMARY:Ride to An Bang Beach afternoon\r\nDESCRIPTION:About 65 min by car.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-an-bang@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T141500\r\nDTEND:20270224T164500\r\nSUMMARY:An Bang Beach afternoon\r\nLOCATION:An Bang Beach afternoon (15.91370\\, 108.34070)\r\nGEO:15.913700;108.340700\r\nDESCRIPTION:Usually best in the afternoon\\; it fits here.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d2-d2-dinner@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270224T183000\r\nDTEND:20270224T193000\r\nSUMMARY:Dinner · Seafood shack\r\nLOCATION:Dinner · Seafood shack (15.91470\\, 108.34170)\r\nGEO:15.914700;108.341700\r\nDESCRIPTION:Order: Cao lau. Book ahead.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d3-d3-transfer@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270225T093000\r\nDTEND:20270225T102300\r\nSUMMARY:Transfer to Da Nang\r\nLOCATION:Transfer to Da Nang (16.06170\\, 108.24660)\r\nGEO:16.061700;108.246600\r\nDESCRIPTION:Riverside boutique\\, An Hoi to Beachfront\\, My Khe. Check out a\r\n fter breakfast and drop your bags at the next stay.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d3-d3-han-market@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270225T104000\r\nDTEND:20270225T114000\r\nSUMMARY:Han Market\r\nLOCATION:Han Market (16.06850\\, 108.22430)\r\nGEO:16.068500;108.224300\r\nDESCRIPTION:Ticket price not confirmed.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d3-d3-lunch@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270225T120000\r\nDTEND:20270225T130000\r\nSUMMARY:Lunch · Market pho\r\nLOCATION:Lunch · Market pho (16.06960\\, 108.22540)\r\nGEO:16.069600;108.225400\r\nDESCRIPTION:Order: Banh mi.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d3-d3-dinner@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270225T183000\r\nDTEND:20270225T193000\r\nSUMMARY:Dinner · Garden cafe\r\nLOCATION:Dinner · Garden cafe (16.06970\\, 108.22550)\r\nGEO:16.069700;108.225500\r\nDESCRIPTION:Order: Cao lau.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d3-d3-river-cruise@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270225T194000\r\nDTEND:20270225T205500\r\nSUMMARY:Han River night cruise\r\nLOCATION:Han River night cruise (16.07400\\, 108.22500)\r\nGEO:16.074000;108.225000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d4-d4-marble-mountains@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270226T090000\r\nDTEND:20270226T113000\r\nSUMMARY:Marble Mountains\r\nLOCATION:Marble Mountains (16.00350\\, 108.26400)\r\nGEO:16.003500;108.264000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d4-d4-lunch@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270226T120000\r\nDTEND:20270226T130000\r\nSUMMARY:Lunch · Banh mi counter\r\nLOCATION:Lunch · Banh mi counter (16.00480\\, 108.26530)\r\nGEO:16.004800;108.265300\r\nDESCRIPTION:Order: Banh mi.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d4-d4-checkout@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270226T155000\r\nDTEND:20270226T160500\r\nSUMMARY:Check out and collect your bags\r\nLOCATION:Check out and collect your bags (16.06170\\, 108.24660)\r\nGEO:16.061700;108.246600\r\nDESCRIPTION:Check out in the morning and have the stay hold your bags (or u\r\n se a luggage locker near your last stop)\\; be back for them by then.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d4-d4-to-airport@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270226T160500\r\nDTEND:20270226T162900\r\nSUMMARY:Transfer to DAD airport\r\nDESCRIPTION:About 24 min door to door\\, priced as a taxi. You are at the ai\r\n rport 3 h 1 min before the flight.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:70c2665f-2e4a-4fff-b486-e688481a5e73-d4-d4-departure@trip-engine\r\nDTSTAMP:20261218T130255Z\r\nSEQUENCE:1\r\nDTSTART:20270226T162900\r\nDTEND:20270226T193000\r\nSUMMARY:Depart from DAD\r\nDESCRIPTION:Bag drop and security\\, then the gate. Flight leaves at 19:30.\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+ "status": "ready",
+ "bookings": [],
+ "bookables": [
+  {
+   "slotId": "flights",
+   "itemId": null,
+   "kind": "flight",
+   "label": "Flights",
+   "required": true,
+   "booked": false,
+   "detail": "JFK ⇄ DAD · Feb 21 – Feb 26"
+  },
+  {
+   "slotId": "stay:hoi-an",
+   "itemId": null,
+   "kind": "stay",
+   "label": "Stay · Hoi An",
+   "required": true,
+   "booked": false,
+   "detail": "Riverside boutique, An Hoi · Feb 22–25"
+  },
+  {
+   "slotId": "stay:da-nang",
+   "itemId": null,
+   "kind": "stay",
+   "label": "Stay · Da Nang",
+   "required": true,
+   "booked": false,
+   "detail": "Beachfront, My Khe · Feb 25–26"
+  }
+ ],
+ "bookingProgress": {
+  "booked": 0,
+  "total": 3
+ },
+ "bookingPending": false,
+ "updates": [],
+ "monitor": {
+  "enabled": true,
+  "lastCheckedAt": null
+ },
+ "debrief": {
+  "available": true,
+  "done": false
+ }
+}
