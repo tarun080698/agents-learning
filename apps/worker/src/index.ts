@@ -4,6 +4,11 @@ import { closeToolCache, fx, routes, weather } from "@trip/tools";
 import type postgres from "postgres";
 import { Agent, setGlobalDispatcher } from "undici";
 import { startMonitorScheduler, warmHandler } from "./after";
+import { startCommerceScheduler } from "./commerce";
+import { withTravelerNotes } from "@trip/social";
+import { startTickScheduler } from "./social";
+import { startPrintScheduler } from "./print";
+import { startEmbedScheduler } from "./embeds";
 import { jsonLog, redact, runWorker, type CostRow } from "./loop";
 
 type Db = postgres.Sql;
@@ -109,6 +114,21 @@ async function main(): Promise<void> {
     }, { everyMs: Number(process.env.MONITOR_SCAN_MINUTES ?? 10) * 60_000, signal: controller.signal });
   }
 
+  // Commerce: price snapshots at lock, the Koolee 72-hour reminder, price watch, mock commissions, expired checkouts.
+  if ((process.env.COMMERCE_SCHEDULER ?? "on").toLowerCase() !== "off") {
+    startCommerceScheduler({ db, log: jsonLog, everyMs: Number(process.env.COMMERCE_SCAN_MINUTES ?? 5) * 60_000, signal: controller.signal });
+  }
+
+  // Earned ticks (Verified traveler, Trusted guide): checked hourly, recomputed once a day after 03:00 UTC.
+  startTickScheduler(db, { log: jsonLog, signal: controller.signal });
+
+  // Printed books (PRINT_ORDERS=1 only): print files for paid orders, sending them to the printer, refunds, and
+  // clearing shipping addresses 90 days after an order is final.
+  startPrintScheduler(db, { log: jsonLog, signal: controller.signal });
+
+  // Embed thumbnails (Instagram, TikTok, YouTube) expire: a few at a time, asked again from oEmbed, never in a page's way.
+  startEmbedScheduler(db, { log: jsonLog, signal: controller.signal });
+
   const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 8);
   // Short visibility timeout, kept alive by the heartbeat: a task whose worker dies is back in the queue within seconds.
   const vtSeconds = 45;
@@ -122,7 +142,11 @@ async function main(): Promise<void> {
       db,
       api: workerApi,
       // A real Booking Assistant run reads the uploaded PDF or image itself: its bytes are attached here, for this call only.
-      runAgent: async (agent, input, ctx) => runAgent(agent, agent === "booking_assistant" && !ctx.mock ? await hydrateBookingInput(db, input) : input, ctx),
+      // The place scouts also get what past travelers answered about these places ("Ask the traveler"), as data.
+      runAgent: async (agent, input, ctx) => {
+        const hydrated = agent === "booking_assistant" && !ctx.mock ? await hydrateBookingInput(db, input) : await withTravelerNotes(db, agent, input);
+        return runAgent(agent, hydrated, ctx);
+      },
       isMock,
       isRetryable,
       timeoutMs: (agent) => AGENT_META[agent]?.timeoutMs ?? 90_000,

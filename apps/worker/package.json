@@ -9,7 +9,8 @@
     "test": "vitest run --passWithNoTests",
     "smoke": "tsx --env-file=../../.env.local scripts/smoke.ts",
     "start": "tsx --env-file=../../.env.local src/index.ts",
-    "journey": "tsx --env-file=../../.env.local scripts/journey.ts"
+    "journey": "tsx --env-file=../../.env.local scripts/journey.ts",
+    "seed:demo": "tsx --env-file=../../.env.local scripts/seed-demo.ts"
   },
   "dependencies": {
     "@trip/agents": "workspace:*",
@@ -18,6 +19,8 @@
     "@trip/protocol": "workspace:*",
     "@trip/tools": "workspace:*",
     "postgres": "^3.4.5",
-    "undici": "^8.13.0"
+    "undici": "^8.13.0",
+    "@trip/social": "workspace:*",
+    "@trip/commerce": "workspace:*"
   }
 }
