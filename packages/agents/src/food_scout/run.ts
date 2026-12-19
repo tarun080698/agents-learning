@@ -95,6 +95,25 @@ export function needsLook<P extends { lat: number; lng: number }>(points: P[], k
   return points.filter((p) => known.filter((k) => km(p, k) <= 1.2).length < 4).slice(0, limit);
 }
 
+/**
+ * Google Places searches one run may make. Each is billed ($0.04 at list price) and they are nearly all of this
+ * agent's cost; without a limit a trip with six bases could make 28. Two trips (two and three bases) replayed at 10
+ * kept a table for every meal, at the same ratings.
+ */
+export const MAX_LOOKUPS = 10;
+
+/**
+ * How many of the four searches each base gets: one each, then one more at a time, the base with the most meals first,
+ * until two of the run's lookups are left for meals far from everything found.
+ */
+export function searchPlan(bases: { id: string; meals: number }[], max = MAX_LOOKUPS): Map<string, number> {
+  const plan = new Map(bases.map((b) => [b.id, 1]));
+  const order = [...bases].sort((a, b) => b.meals - a.meals);
+  let left = max - 2 - bases.length;
+  for (let round = 2; round <= 4; round++) for (const b of order) if (left > 0) { plan.set(b.id, round); left -= 1; }
+  return plan;
+}
+
 /** Days grouped by base, then cut into runs of `DAYS_PER_CALL`: each group is one call. */
 export function mealGroups<D extends { baseId: string }>(days: D[], size = DAYS_PER_CALL): D[][] {
   const byBase = new Map<string, D[]>();
@@ -145,17 +164,20 @@ export async function run(input: AgentInput<"food_scout">, ctx: RunCtx): Promise
   const slots = mealSlotsOf(days);
   ctx.note("gathering restaurants around each day's route");
 
-  // 1. The pool: four searches per base, then a closer look around meals that fall far from what those found.
+  // 1. The pool: up to four searches per base, then a closer look around meals that fall far from what those found.
   const usedBases = [...new Map(days.map((d) => [d.baseId, baseOf(d.baseId)])).values()].slice(0, 6);
+  const mealsAt = (id: string): number => slots.filter((m) => baseOf(days.find((d) => d.index === m.dayIndex)?.baseId ?? "").id === id).length;
+  const plan = searchPlan(usedBases.map((b) => ({ id: b.id, meals: mealsAt(b.id) })));
   const known: { lat: number; lng: number }[] = [];
   const byBase = new Map<string, PlaceLite[]>();
   await withRunTools(ctx, () => Promise.all(usedBases.map(async (base) => {
     const where = `${base.name}${country ? `, ${country}` : ""}`;
+    // The most useful first: a trip with several bases runs only the first few for each (see `searchPlan`).
     const queries: [string, number, boolean][] = [
-      [`best ${diet ? `${diet} ` : ""}local restaurants in ${where}`, 6_000, true], [`casual places to eat and street food in ${where}`, 8_000, false],
-      [`cafes and bakeries for breakfast and lunch in ${where}`, 8_000, false], [`${diet ? `${diet} ` : ""}dinner restaurants in ${where}`, 8_000, false],
+      [`best ${diet ? `${diet} ` : ""}local restaurants in ${where}`, 6_000, true], [`cafes and bakeries for breakfast and lunch in ${where}`, 8_000, false],
+      [`casual places to eat and street food in ${where}`, 8_000, false], [`${diet ? `${diet} ` : ""}dinner restaurants in ${where}`, 8_000, false],
     ];
-    const lists = await Promise.all(queries.map(([query, radiusM, strict]) =>
+    const lists = await Promise.all(queries.slice(0, plan.get(base.id) ?? 1).map(([query, radiusM, strict]) =>
       places.searchText({ query, near: { lat: base.lat, lng: base.lng }, radiusM, minRating: strict ? 4.2 : 4, maxResults: 20, ...(strict ? { includedType: "restaurant" } : {}) }, { signal: ctx.signal }).catch(() => [] as PlaceLite[])));
     const all = lists.flat();
     registry.add(all);
@@ -164,7 +186,8 @@ export async function run(input: AgentInput<"food_scout">, ctx: RunCtx): Promise
   })));
   const points = new Map<string, { lat: number; lng: number }>();
   for (const m of slots) for (const pt of [m.from, m.to]) if (pt) points.set(`${pt.lat.toFixed(2)},${pt.lng.toFixed(2)}`, pt);
-  await withRunTools(ctx, () => Promise.all(needsLook([...points.values()], known).map(async (pt) => {
+  const looksLeft = Math.min(4, MAX_LOOKUPS - [...plan.values()].reduce((n, k) => n + k, 0));
+  await withRunTools(ctx, () => Promise.all(needsLook([...points.values()], known, looksLeft).map(async (pt) => {
     const list = await places.searchText({ query: `${diet ? `${diet} ` : ""}restaurants`, near: pt, radiusM: 1_200, includedType: "restaurant", minRating: 4.2, maxResults: 12 }, { signal: ctx.signal }).catch(() => [] as PlaceLite[]);
     registry.add(list);
   })));

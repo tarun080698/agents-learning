@@ -73,6 +73,16 @@ describe("paid Google lookups", () => {
     expect(needsLook([{ ...centre, name: "Loop" }], [])).toHaveLength(1);
   });
 
+  it("shares the Food Scout's searches between the bases, most meals first, and keeps two for far-off meals", async () => {
+    const { MAX_LOOKUPS, searchPlan } = await import("../src/food_scout/run");
+    const plan = (...meals: number[]): number[] => [...searchPlan(meals.map((m, i) => ({ id: `b${i}`, meals: m }))).values()];
+    expect(plan(6)).toEqual([4]);
+    expect(plan(2, 5)).toEqual([4, 4]);
+    expect(plan(6, 8, 8)).toEqual([2, 3, 3]);
+    expect(plan(1, 1, 4, 1, 3, 1)).toEqual([1, 1, 2, 1, 2, 1]);
+    for (const n of [1, 2, 3, 4, 5, 6]) expect(plan(...Array.from({ length: n }, () => 3)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(MAX_LOOKUPS - 2);
+  });
+
   it("asks the Curator for about two and a half activities a day, between 5 and 12 per base", async () => {
     const { poolTarget } = await import("../src/experience_curator/run");
     expect([0, 1, 2, 3, 4, 7, 11].map(poolTarget)).toEqual([5, 5, 8, 10, 12, 12, 12]);
