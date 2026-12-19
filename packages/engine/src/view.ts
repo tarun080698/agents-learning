@@ -183,6 +183,7 @@ export function buildView(s: TripState): TripView {
     ...(wayOf(s) ? { way: wayOf(s) as Way } : {}),
     ...((s.meta.unmet ?? []).some((u) => !u.acknowledged) ? { unmet: (s.meta.unmet ?? []).filter((u) => !u.acknowledged) } : {}),
     ...afterPlan(s, status),
+    ...(s.meta.lineage ? { lineage: s.meta.lineage } : {}),
   };
 }
 

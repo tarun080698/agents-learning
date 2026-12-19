@@ -6,7 +6,7 @@ import { todayIso } from "./dates";
 import { flightBriefing, flightCheckContext, modesFor } from "./flights";
 import { wayOf } from "./journey";
 import { PRIMARY } from "./ops";
-import { asFlights, asStay, chosenOption, likelyOption, orderedSlots, rejectedNames, staySlotId, stayWindow, wishTexts } from "./slots";
+import { asFlights, asStay, chosenOption, currentOption, likelyOption, orderedSlots, rejectedNames, staySlotId, stayWindow, wishTexts } from "./slots";
 import { optionToProtocol, type TripState } from "./state";
 
 /**
@@ -227,9 +227,12 @@ function discoveryActivity(s: TripState, d: TripState["meta"]["discovery"]["acce
 export function criticIn(s: TripState, route: RouteData, scope: "days" | "final", days: DayPlan[], assume = false): AgentInput<"critic"> {
   const dining = chosenOption(s, "dining") ?? (assume ? likelyOption(s, "dining") : null);
   const logistics = chosenOption(s, "logistics") ?? likelyOption(s, "logistics");
+  // Judged against current picks only: a stale one (say, a copy's flights before its new dates are researched)
+  // would draw findings about the original trip.
+  const stays = route.bases.map((b) => asStay(currentOption(s, staySlotId(b.id)))).filter((d): d is StayData => d != null);
   const budget = algos.computeBudget({ brief: s.trip.brief, slots: orderedSlots(s), options: s.options.filter((o) => o.status !== "expired").map(optionToProtocol) });
   return {
-    brief: s.trip.brief, route, flights: asFlights(likelyOption(s, "flights")), stays: likelyStays(s, route), days,
+    brief: s.trip.brief, route, flights: asFlights(currentOption(s, "flights")), stays, days,
     dining: dining && dining.data.kind === "dining" ? dining.data.picks : [],
     logistics: logistics && logistics.data.kind === "logistics" ? logistics.data.items : [],
     budget: { total: budget.total, cap: budget.cap }, scope, way: wayOf(s),

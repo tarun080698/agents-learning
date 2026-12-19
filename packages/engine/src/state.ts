@@ -175,6 +175,8 @@ export interface Meta {
   logisticsWay?: string | null;
   /** Dated finds whose clash with the journey home (or out) has been put to the traveler: discovery id -> way key. */
   findClash?: Record<string, string>;
+  /** A copy of another traveler's trip: that trip's public link and title. */
+  lineage?: { shareToken: string; title: string } | null;
 }
 
 export const defaultMeta = (): Meta => ({

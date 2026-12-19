@@ -4,7 +4,7 @@
  */
 import type postgres from "postgres";
 import type {
-  Action, Activity, AgentId, Brief, BudgetSummary, Card, DayPlan, DestinationPack, Dossier, FlightData, ImpactPreview,
+  Action, Activity, AgentId, Brief, BudgetSummary, Card, DayPlan, DestinationPack, Dossier, FlightData, ForkChanges, ImpactPreview,
   OptionRole, RouteData, Scores, Slot, StayData, TasteProfile, Trait, TripOption, TripSummary, TripView,
 } from "@trip/protocol";
 
@@ -16,6 +16,12 @@ export type Db = postgres.Sql;
 export interface EngineApi {
   /** Creates the trip, records the prompt as a user_message card, enqueues the intake task. */
   createTrip(db: Db, args: { ownerId: string; prompt: string }): Promise<{ tripId: string }>;
+  /**
+   * Copies a shared, locked trip for another traveler (approved 18 Dec 2026, additive). Every decision is kept as a
+   * suggestion; `changes` (dates, party, home airport, budget) are applied and the staleness checks re-plan only what
+   * they touch. Takes the share token, not a trip id: only trips their owner shared can be copied.
+   */
+  forkTrip(db: Db, args: { ownerId: string; shareToken: string; changes?: ForkChanges }): Promise<{ tripId: string }>;
   /** Applies one action atomically (per-trip advisory lock): events, slot changes, new tasks, card ops. */
   dispatch(db: Db, args: { tripId: string; userId: string; action: Action }): Promise<{ ok: true; seq: number } | { ok: false; error: string }>;
   getTripView(db: Db, args: { tripId: string; userId: string }): Promise<TripView | null>;

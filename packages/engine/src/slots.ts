@@ -44,6 +44,21 @@ export function likelyOption(s: TripState, slotId: string): OptionRec | null {
 }
 
 /**
+ * The pick to judge a plan by: the decision while it holds, else the recommendation on offer. Unlike
+ * `likelyOption`, a stale decision does not count: its inputs changed (a copy with new dates still holds the
+ * original's flights until they are re-researched), so findings about it would be about a trip nobody is taking.
+ */
+export function currentOption(s: TripState, slotId: string): OptionRec | null {
+  const slot = s.slot(slotId);
+  if (!slot) return null;
+  if (slot.status === "stale") {
+    const proposed = s.optionsOf(slotId).filter((o) => o.status === "proposed");
+    return proposed.find((o) => o.role === "best_fit") ?? proposed[0] ?? null;
+  }
+  return likelyOption(s, slotId);
+}
+
+/**
  * The day plan dining is researched against: the decided plan, or (speculatively) the one on offer.
  * Null while the plan itself is still being composed.
  */

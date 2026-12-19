@@ -6,6 +6,7 @@ import type { Db, EngineApi } from "./contracts";
 import { intakeIn } from "./context";
 import { jsonb } from "./db";
 import { getDossier, getSharedDossier, isUuid } from "./dossier";
+import { forkTrip } from "./fork";
 import { EngineError } from "./errors";
 import { bookingFileInfo } from "./files";
 import { loadFlags } from "./flags";
@@ -90,4 +91,4 @@ async function listTrips(db: Db, args: { userId: string }): Promise<TripSummary[
   return rows.map((r) => summaryOf(r as unknown as Parameters<typeof summaryOf>[0]));
 }
 
-export const engine: EngineApi = { createTrip, dispatch, getTripView, listTrips, getDossier, getSharedDossier, listMemories, deleteMemory };
+export const engine: EngineApi = { createTrip, forkTrip, dispatch, getTripView, listTrips, getDossier, getSharedDossier, listMemories, deleteMemory };
